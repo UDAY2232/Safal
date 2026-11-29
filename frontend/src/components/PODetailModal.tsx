@@ -883,64 +883,70 @@ export const PODetailModal: React.FC<PODetailModalProps> = ({
             </div>
           )}
           {/* Metadata Cards */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-8 gap-2.5 bg-gray-50 p-3 rounded-xl border border-gray-100">
-            <div>
-              <span className="text-gray-400 font-medium block">{isCD ? 'Buyer / Customer' : isVendorPO ? 'Vendor Name' : 'Supplier'}</span>
-              <strong className="text-gray-800 text-xs block mt-0.5 truncate">{supplierDisplayName}</strong>
-              {!isCD && isVendorPO && (
-                <span className="text-[10px] text-emerald-700 font-mono font-bold block">{vendorIdDisplay}</span>
-              )}
-            </div>
-            <div>
-              <span className="text-gray-400 font-medium block">Order Date</span>
-              <strong className="text-gray-800 text-xs block mt-0.5">
-                {order.poDate ? new Date(order.poDate).toLocaleDateString('en-GB') : (order.createdAt ? new Date(order.createdAt).toLocaleDateString('en-GB') : '-')}
-              </strong>
-            </div>
-            <div>
-              <span className="text-gray-400 font-medium block">Created By</span>
-              <strong className="text-gray-800 text-xs block mt-0.5 truncate">
-                {isVendorPO ? 'Vendor' : createdByDisplayName}
-              </strong>
-              {!isCD && (
-                <span className="text-[10px] text-gray-500 font-medium block">
-                  {isVendorPO ? 'Vendor Portal' : 'Admin / Staff'}
-                </span>
-              )}
-            </div>
-            <div>
-              <span className="text-emerald-700 font-semibold block">Origin Farm/Area</span>
-              <strong className="text-emerald-800 text-xs block mt-0.5 font-bold truncate">
-                {order.orderPersonPlace || 'Warangal'}
-              </strong>
-            </div>
-            <div>
-              <span className="text-blue-700 font-semibold block">Destination Hub</span>
-              <strong className="text-blue-900 text-xs block mt-0.5 font-black truncate">
-                {getDestinationHub(order, 'Warangal Regional Hub')}
-              </strong>
-            </div>
-            <div>
-              <span className="text-gray-400 font-medium block">PO Base Amount</span>
-              <strong className="text-[#087A3E] text-xs block mt-0.5 font-bold">
-                ₹{order.grandTotal.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
-              </strong>
-            </div>
-            <div>
-              <span className="text-purple-700 font-medium block">Commission Rate</span>
-              <strong className="text-purple-900 text-xs block mt-0.5 font-bold">
-                {isVendorPO ? '6% (5% + 1%)' : '0% (Exempt)'}
-              </strong>
-            </div>
-            <div>
-              <span className="text-teal-700 font-medium block">Net Settlement</span>
-              <strong className="text-teal-900 text-xs block mt-0.5 font-bold">
-                {isVendorPO
-                  ? `₹${(order.netPayableAmount !== undefined && order.netPayableAmount !== null ? Number(order.netPayableAmount) : Math.round(Number(order.grandTotal || 0) * 0.94)).toLocaleString('en-IN', { minimumFractionDigits: 2 })}`
-                  : `₹${Number(order.grandTotal || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}`}
-              </strong>
-            </div>
-          </div>
+          {(() => {
+            const settle = (order as any).settlementDetails;
+            const hasSettlement = Boolean(
+              settle?.hasSettlementEntry ||
+              settle?.settlementCompleted ||
+              (order.status === 'CLOSED' && Number(order.pendingAmount || 0) === 0)
+            );
+            return (
+              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 lg:grid-cols-7 gap-2.5 bg-gray-50 p-3 rounded-xl border border-gray-100">
+                <div>
+                  <span className="text-gray-400 font-medium block">{isCD ? 'Buyer / Customer' : isVendorPO ? 'Vendor Name' : 'Supplier'}</span>
+                  <strong className="text-gray-800 text-xs block mt-0.5 truncate">{supplierDisplayName}</strong>
+                  {!isCD && isVendorPO && (
+                    <span className="text-[10px] text-emerald-700 font-mono font-bold block">{vendorIdDisplay}</span>
+                  )}
+                </div>
+                <div>
+                  <span className="text-gray-400 font-medium block">Order Date</span>
+                  <strong className="text-gray-800 text-xs block mt-0.5">
+                    {order.poDate ? new Date(order.poDate).toLocaleDateString('en-GB') : (order.createdAt ? new Date(order.createdAt).toLocaleDateString('en-GB') : '-')}
+                  </strong>
+                </div>
+                <div>
+                  <span className="text-gray-400 font-medium block">Created By</span>
+                  <strong className="text-gray-800 text-xs block mt-0.5 truncate">
+                    {isVendorPO ? 'Vendor' : createdByDisplayName}
+                  </strong>
+                  {!isCD && (
+                    <span className="text-[10px] text-gray-500 font-medium block">
+                      {isVendorPO ? 'Vendor Portal' : 'Admin / Staff'}
+                    </span>
+                  )}
+                </div>
+                <div>
+                  <span className="text-emerald-700 font-semibold block">Origin Farm/Area</span>
+                  <strong className="text-emerald-800 text-xs block mt-0.5 font-bold truncate">
+                    {order.orderPersonPlace || 'Warangal'}
+                  </strong>
+                </div>
+                <div>
+                  <span className="text-blue-700 font-semibold block">Destination Hub</span>
+                  <strong className="text-blue-900 text-xs block mt-0.5 font-black truncate">
+                    {getDestinationHub(order, 'Warangal Regional Hub')}
+                  </strong>
+                </div>
+                <div>
+                  <span className="text-gray-400 font-medium block">PO Base Amount</span>
+                  <strong className="text-[#087A3E] text-xs block mt-0.5 font-bold">
+                    ₹{order.grandTotal.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                  </strong>
+                </div>
+                {(!isVendor || hasSettlement) && (
+                  <div>
+                    <span className="text-teal-700 font-medium block">Net Settlement</span>
+                    <strong className="text-teal-900 text-xs block mt-0.5 font-bold">
+                      {isVendorPO
+                        ? `₹${(order.netPayableAmount !== undefined && order.netPayableAmount !== null ? Number(order.netPayableAmount) : Math.round(Number(order.grandTotal || 0) * 0.94)).toLocaleString('en-IN', { minimumFractionDigits: 2 })}`
+                        : `₹${Number(order.grandTotal || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}`}
+                    </strong>
+                  </div>
+                )}
+              </div>
+            );
+          })()}
 
           {/* Rejection alert if applicable */}
           {(order.rejectionReason || order.status === 'REJECTED') && (
