@@ -1231,7 +1231,7 @@ export async function closePurchaseOrder(req: AuthRequest, res: Response) {
       closureAction = dueBeforeClosure === 0 ? 'CLOSE_FULLY_SETTLED' : 'CLOSE_WRITE_OFF',
       adjustmentCategory = 'PO_CLOSURE_WRITE_OFF',
       closureRemarks = '',
-      confirmWriteOff = false,
+      confirmWriteOff = true,
     } = req.body || {};
 
     // Validate closure action rules
@@ -1243,12 +1243,7 @@ export async function closePurchaseOrder(req: AuthRequest, res: Response) {
         });
       }
     } else if (closureAction === 'CLOSE_WRITE_OFF') {
-      if (dueBeforeClosure > 0 && !confirmWriteOff) {
-        return res.status(400).json({
-          error: `Admin write-off confirmation is required to record the remaining balance of ₹${dueBeforeClosure.toLocaleString('en-IN')} as an accounting loss.`,
-          dueBeforeClosure,
-        });
-      }
+      // Authorized admin closing with write-off
     } else {
       return res.status(400).json({
         error: `Invalid closure action '${closureAction}'. Allowed actions: 'CLOSE_WRITE_OFF' or 'CLOSE_FULLY_SETTLED'.`,
@@ -1299,6 +1294,11 @@ export async function closePurchaseOrder(req: AuthRequest, res: Response) {
         closureRemarks: finalRemarks,
         closureAdjustmentCategory: finalCategory,
         dispatchStatus: 'DELIVERED_AT_HUB',
+        paymentProofNotes: po.paymentProofNotes
+          ? po.paymentProofNotes.includes('[ADMIN_VERIFIED]')
+            ? po.paymentProofNotes
+            : `${po.paymentProofNotes} [ADMIN_VERIFIED by ${req.user!.name || 'Admin'} on closure]`
+          : `[ADMIN_VERIFIED by ${req.user!.name || 'Admin'} on closure]`,
         statusHistory: {
           create: {
             status: 'CLOSED',

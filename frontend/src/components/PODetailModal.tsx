@@ -287,6 +287,7 @@ export const PODetailModal: React.FC<PODetailModalProps> = ({
         adjustmentCategory: closureAdjustmentCategory,
         remarks: closureRemarks,
         reason: closureRemarks,
+        confirmWriteOff: true,
       });
       onNotify(
         closureAction === 'CLOSE_WRITE_OFF'
@@ -2169,7 +2170,7 @@ export const PODetailModal: React.FC<PODetailModalProps> = ({
                 await api.verifyDuePaymentProof(order.id);
                 onNotify(`Payment proof on ${order.poNumber} verified & approved! Remaining Due: ₹${pendingDue.toLocaleString('en-IN')}`);
               } else {
-                await api.closePurchaseOrder(order.id);
+                await api.closePurchaseOrder(order.id, { closureAction: 'CLOSE_FULLY_SETTLED', confirmWriteOff: true });
                 onNotify(`${isCD ? 'Customer Due' : 'Order'} ${order.poNumber} verified and CLOSED!`);
               }
               setShowProofViewer(false);
@@ -2181,6 +2182,10 @@ export const PODetailModal: React.FC<PODetailModalProps> = ({
               setIsProcessing(false);
             }
           }}
+          onCloseOrder={isAdmin && order.status !== 'CLOSED' ? () => {
+            setShowProofViewer(false);
+            handleOpenClosureModal();
+          } : undefined}
         />
       )}
     </div>

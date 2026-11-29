@@ -311,19 +311,27 @@ export const PurchaseOrdersPage: React.FC<PurchaseOrdersPageProps> = ({
     return (Date.now() - orderTime) < ONE_DAY_MS;
   }) : [];
 
+  const isProofVerified = (o: any) =>
+    Boolean(o.paymentProofNotes?.includes('[ADMIN_VERIFIED]') || o.paymentProofNotes?.includes('adminVerified'));
+
   // Amount Update Pending Verification: CDs where payment settlement proof was uploaded and awaiting Admin verification & closure
   const amountUpdatePendingOrders = orders.filter((o) => {
-    return !isOrderRejected(o) && Boolean(o.paymentProofUrl) && o.status !== 'CLOSED' && !o.paymentProofNotes?.includes('[ADMIN_VERIFIED]');
+    if (isOrderRejected(o) || o.status === 'CLOSED' || o.status === 'CANCELLED') return false;
+    return Boolean(o.paymentProofUrl) && !isProofVerified(o);
   });
 
   // New Orders awaiting initial approval (created but not yet approved)
   const newApprovalOrders = orders.filter((o) => {
-    return !isOrderRejected(o) && o.status === 'PENDING_APPROVAL' && !o.paymentProofUrl;
+    if (isOrderRejected(o) || o.status === 'CLOSED' || o.status === 'CANCELLED') return false;
+    return o.status === 'PENDING_APPROVAL';
   });
 
-  // Pending verification records (awaiting Admin/Accountant approval or with proof)
+  // Pending verification records (awaiting Admin/Accountant approval or with unverified proof)
   const pendingVerificationOrders = orders.filter((o) => {
-    return !isOrderRejected(o) && (o.status === 'PENDING_APPROVAL' || (Boolean(o.paymentProofUrl) && o.status !== 'CLOSED'));
+    if (isOrderRejected(o) || o.status === 'CLOSED' || o.status === 'CANCELLED') return false;
+    if (o.status === 'PENDING_APPROVAL') return true;
+    if (Boolean(o.paymentProofUrl) && !isProofVerified(o)) return true;
+    return false;
   });
 
   const displayedOrders =
@@ -1874,7 +1882,7 @@ export const PurchaseOrdersPage: React.FC<PurchaseOrdersPageProps> = ({
                               </span>
                             ) : order.paymentProofUrl ? (
                               <div className="inline-flex flex-col items-center">
-                                {isCD && order.paymentProofNotes?.includes('[ADMIN_VERIFIED]') ? (
+                                {isProofVerified(order) ? (
                                   <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black bg-emerald-100 text-emerald-900 border border-emerald-300 shadow-2xs">
                                     Payment Verified (Open)
                                   </span>
@@ -2020,25 +2028,40 @@ export const PurchaseOrdersPage: React.FC<PurchaseOrdersPageProps> = ({
                                 >
                                   <CheckCircle2 size={12} /> Close CD
                                 </button>
-                              ) : !isCD && pendingDue === 0 && order.status === 'OPEN' && isAdmin ? (
-                                <button
-                                  type="button"
-                                  onClick={async (e) => {
-                                    e.stopPropagation();
-                                    try {
-                                      onNotify(`Closing ${order.poNumber}...`);
-                                      await api.closePurchaseOrder(order.id);
-                                      onNotify(`Order ${order.poNumber} verified and formally CLOSED!`);
-                                      loadOrders();
-                                    } catch (err: any) {
-                                      alert(err.message || 'Failed to close order');
-                                    }
-                                  }}
-                                  className="px-2.5 py-1 bg-[#064D2B] hover:bg-[#087A3E] text-white rounded-lg font-bold text-[11px] inline-flex items-center gap-1 transition shadow-xs cursor-pointer"
-                                  title="Approve and close PO"
-                                >
-                                  <CheckCircle2 size={12} /> Close PO
-                                </button>
+                              ) : !isCD && !isClosed && isAdmin ? (
+                                <>
+                                  {order.paymentProofUrl && !isProofVerified(order) && (
+                                    <button
+                                      type="button"
+                                      onClick={async (e) => {
+                                        e.stopPropagation();
+                                        try {
+                                          onNotify(`Verifying payment proof for ${order.poNumber}...`);
+                                          await api.verifyDuePaymentProof(order.id);
+                                          onNotify(`Payment proof on ${order.poNumber} verified!`);
+                                          loadOrders();
+                                        } catch (err: any) {
+                                          alert(err.message || 'Failed to verify payment proof');
+                                        }
+                                      }}
+                                      className="px-2.5 py-1 bg-emerald-700 hover:bg-emerald-800 text-white rounded-lg font-bold text-[11px] inline-flex items-center gap-1 transition shadow-xs cursor-pointer"
+                                      title="Verify and approve this payment proof"
+                                    >
+                                      <CheckCircle2 size={12} /> Verify Proof
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setSelectedPO(order);
+                                    }}
+                                    className="px-2.5 py-1 bg-slate-900 hover:bg-black text-white rounded-lg font-bold text-[11px] inline-flex items-center gap-1 transition shadow-xs cursor-pointer"
+                                    title="Settle and close this Purchase Order"
+                                  >
+                                    <CheckCircle size={12} /> Close PO / Settle
+                                  </button>
+                                </>
                               ) : null}
                               {order.paymentProofUrl && (
                                 <button
@@ -2338,15 +2361,20 @@ export const PurchaseOrdersPage: React.FC<PurchaseOrdersPageProps> = ({
                 await api.verifyDuePaymentProof(proofViewerOrder.id);
                 onNotify(`Payment proof on ${proofViewerOrder.poNumber} verified & approved! Remaining Due: ₹${pend.toLocaleString('en-IN')}`);
               } else {
-                await api.closePurchaseOrder(proofViewerOrder.id);
-                onNotify(`Customer Due ${proofViewerOrder.poNumber} verified and formally CLOSED!`);
+                await api.closePurchaseOrder(proofViewerOrder.id, { closureAction: 'CLOSE_FULLY_SETTLED', confirmWriteOff: true });
+                onNotify(`${isCD ? 'Customer Due' : 'Purchase Order'} ${proofViewerOrder.poNumber} verified and formally CLOSED!`);
               }
               setProofViewerOrder(null);
               loadOrders();
             } catch (err: any) {
-              onNotify(err.message || 'Failed to approve CD');
+              onNotify(err.message || 'Failed to approve proof');
             }
           }}
+          onCloseOrder={isAdmin && proofViewerOrder.status !== 'CLOSED' ? () => {
+            const orderToClose = proofViewerOrder;
+            setProofViewerOrder(null);
+            setSelectedPO(orderToClose);
+          } : undefined}
         />
       )}
     </div>

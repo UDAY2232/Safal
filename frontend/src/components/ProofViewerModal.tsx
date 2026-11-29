@@ -36,6 +36,7 @@ interface ProofViewerModalProps {
   isApproving?: boolean;
   approveLabel?: string;
   proofs?: PaymentProofItem[];
+  onCloseOrder?: () => void;
 }
 
 export const ProofViewerModal: React.FC<ProofViewerModalProps> = ({
@@ -52,6 +53,7 @@ export const ProofViewerModal: React.FC<ProofViewerModalProps> = ({
   isApproving = false,
   approveLabel,
   proofs,
+  onCloseOrder,
 }) => {
   const [zoom, setZoom] = useState(1);
   const [loadError, setLoadError] = useState(false);
@@ -432,6 +434,16 @@ export const ProofViewerModal: React.FC<ProofViewerModalProps> = ({
           </div>
 
           <div className="flex items-center gap-2">
+            {onCloseOrder && (
+              <button
+                type="button"
+                onClick={onCloseOrder}
+                className="px-4 py-2 bg-slate-900 hover:bg-black text-white rounded-xl font-bold text-xs inline-flex items-center gap-1.5 shadow-md transition cursor-pointer"
+                title="Settle and close this Purchase Order"
+              >
+                <CheckCircle2 size={16} /> Close PO / Settle
+              </button>
+            )}
             {canApprove && onApprove && (
               <button
                 type="button"
