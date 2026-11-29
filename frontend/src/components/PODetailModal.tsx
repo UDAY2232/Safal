@@ -1107,6 +1107,15 @@ export const PODetailModal: React.FC<PODetailModalProps> = ({
               (order.status === 'CLOSED' && Number(order.pendingAmount || 0) === 0)
             );
 
+            // Do not show commission & settlement statement to vendors before Safal performs the settlement
+            if (isVendor && !hasSettlement) {
+              return null;
+            }
+
+            if (isVendor && !isVendorPO) {
+              return null;
+            }
+
             if (isVendorPO) {
               const safalComm = order.safalCommissionAmount !== undefined && order.safalCommissionAmount !== null
                 ? Number(order.safalCommissionAmount)
