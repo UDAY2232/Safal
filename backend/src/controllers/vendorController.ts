@@ -1680,8 +1680,39 @@ export async function disburseVendorAdvance(req: AuthRequest, res: Response) {
       return res.status(404).json({ error: 'Purchase Order not found' });
     }
 
-    const file = req.file;
-    const advanceProofUrl = file ? `/uploads/${file.filename}` : (req.body.advanceProofUrl || null);
+    const rawFiles: Express.Multer.File[] = Array.isArray(req.files)
+      ? (req.files as Express.Multer.File[])
+      : (req.file ? [req.file] : []);
+
+    const newProofUrls = rawFiles.map((f) => `/uploads/${f.filename}`);
+
+    let existingProofUrls: string[] = [];
+    if (req.body.existingProofUrls) {
+      try {
+        existingProofUrls = typeof req.body.existingProofUrls === 'string'
+          ? JSON.parse(req.body.existingProofUrls)
+          : (Array.isArray(req.body.existingProofUrls) ? req.body.existingProofUrls : [req.body.existingProofUrls]);
+      } catch {
+        existingProofUrls = [String(req.body.existingProofUrls)];
+      }
+    } else if (req.body.advanceProofUrl && !newProofUrls.includes(req.body.advanceProofUrl)) {
+      existingProofUrls = [req.body.advanceProofUrl];
+    }
+
+    // Recover existing stored proofs if any
+    if (existingProofUrls.length === 0 && po.financialRecord?.costNotes) {
+      try {
+        const prevCostNotes = JSON.parse(po.financialRecord.costNotes);
+        if (Array.isArray(prevCostNotes.advanceProofUrls) && prevCostNotes.advanceProofUrls.length > 0) {
+          existingProofUrls = prevCostNotes.advanceProofUrls;
+        } else if (prevCostNotes.advanceProofUrl) {
+          existingProofUrls = [prevCostNotes.advanceProofUrl];
+        }
+      } catch {}
+    }
+
+    const allProofUrls = Array.from(new Set([...existingProofUrls, ...newProofUrls])).filter(Boolean);
+    const advanceProofUrl = allProofUrls[0] || po.paymentProofUrl || null;
 
     const grandTotal = Number(po.grandTotal || 0);
     const advanceAmount = Number(rawAdvanceAmount) > 0 ? Number(rawAdvanceAmount) : Math.round(grandTotal * 0.70);
@@ -1703,10 +1734,42 @@ export async function disburseVendorAdvance(req: AuthRequest, res: Response) {
       advancePaymentUtr: utrNumber || `RTGS-${Date.now()}`,
       advancePayingHub: hubName,
       advanceProofUrl,
+      advanceProofUrls: allProofUrls,
       advanceNotes: notes || `Advance payment disbursed by ${hubName}`,
       advanceDisbursedAt: new Date().toISOString(),
       advanceDisbursedBy: req.user.name,
     };
+
+    // Update paymentProofNotes JSON so extractPaymentProofs(po) returns all slips in ProofViewerModal
+    let paymentProofObj: any = { adminVerified: true, verifiedBy: req.user.name, verifiedAt: new Date().toISOString(), proofs: [] };
+    if (po.paymentProofNotes) {
+      try {
+        const parsed = JSON.parse(po.paymentProofNotes);
+        if (parsed && Array.isArray(parsed.proofs)) {
+          paymentProofObj = parsed;
+        }
+      } catch {}
+    }
+
+    for (let i = 0; i < allProofUrls.length; i++) {
+      const url = allProofUrls[i];
+      const exists = paymentProofObj.proofs.some((p: any) => p.url === url);
+      if (!exists) {
+        paymentProofObj.proofs.push({
+          id: `adv_proof_${Date.now()}_${i}`,
+          url,
+          amount: i === 0 ? advanceAmount : 0,
+          paymentMode,
+          reference: utrNumber || `RTGS-${Date.now()}`,
+          notes: `Advance payment slip #${i + 1}`,
+          submittedBy: req.user.name,
+          submittedAt: new Date().toISOString(),
+          verified: true,
+          verifiedBy: req.user.name,
+          verifiedAt: new Date().toISOString(),
+        });
+      }
+    }
 
     const updated = await prisma.$transaction(async (tx) => {
       if (po.financialRecord) {
@@ -1734,12 +1797,12 @@ export async function disburseVendorAdvance(req: AuthRequest, res: Response) {
           advanceAmount,
           pendingAmount: po.status === 'CLOSED' ? 0 : pendingBalance,
           paymentProofUrl: advanceProofUrl || po.paymentProofUrl,
-          paymentProofNotes: utrNumber ? `Advance UTR: ${utrNumber}` : po.paymentProofNotes,
+          paymentProofNotes: JSON.stringify(paymentProofObj),
           statusHistory: {
             create: {
               status: po.status,
               changedById: req.user!.id,
-              comment: `Advance payment of ₹${advanceAmount.toLocaleString('en-IN')} disbursed by ${hubName} via ${paymentMode}. UTR: ${utrNumber || 'N/A'}.`,
+              comment: `Advance payment of ₹${advanceAmount.toLocaleString('en-IN')} (${allProofUrls.length} slip${allProofUrls.length > 1 ? 's' : ''}) disbursed by ${hubName} via ${paymentMode}. UTR: ${utrNumber || 'N/A'}.`,
             },
           },
         },
@@ -1831,8 +1894,39 @@ export async function settleVendorBalance(req: AuthRequest, res: Response) {
       return res.status(404).json({ error: 'Purchase Order not found' });
     }
 
-    const file = req.file;
-    const settlementProofUrl = file ? `/uploads/${file.filename}` : (req.body.settlementProofUrl || null);
+    const rawFiles: Express.Multer.File[] = Array.isArray(req.files)
+      ? (req.files as Express.Multer.File[])
+      : (req.file ? [req.file] : []);
+
+    const newProofUrls = rawFiles.map((f) => `/uploads/${f.filename}`);
+
+    let existingProofUrls: string[] = [];
+    if (req.body.existingProofUrls) {
+      try {
+        existingProofUrls = typeof req.body.existingProofUrls === 'string'
+          ? JSON.parse(req.body.existingProofUrls)
+          : (Array.isArray(req.body.existingProofUrls) ? req.body.existingProofUrls : [req.body.existingProofUrls]);
+      } catch {
+        existingProofUrls = [String(req.body.existingProofUrls)];
+      }
+    } else if (req.body.settlementProofUrl && !newProofUrls.includes(req.body.settlementProofUrl)) {
+      existingProofUrls = [req.body.settlementProofUrl];
+    }
+
+    // Recover existing stored settlement proofs if any
+    if (existingProofUrls.length === 0 && po.financialRecord?.revenueNotes) {
+      try {
+        const prevRevNotes = JSON.parse(po.financialRecord.revenueNotes);
+        if (Array.isArray(prevRevNotes.finalSettlementProofUrls) && prevRevNotes.finalSettlementProofUrls.length > 0) {
+          existingProofUrls = prevRevNotes.finalSettlementProofUrls;
+        } else if (prevRevNotes.finalSettlementProofUrl) {
+          existingProofUrls = [prevRevNotes.finalSettlementProofUrl];
+        }
+      } catch {}
+    }
+
+    const allProofUrls = Array.from(new Set([...existingProofUrls, ...newProofUrls])).filter(Boolean);
+    const settlementProofUrl = allProofUrls[0] || null;
 
     const grandTotal = Number(po.grandTotal || 0);
     const advanceAmount = Number(po.advanceAmount || 0);
@@ -1902,6 +1996,7 @@ export async function settleVendorBalance(req: AuthRequest, res: Response) {
       finalPaymentUtr: utrNumber || `RTGS-${Date.now()}`,
       finalSettlingHub: hubName,
       finalSettlementProofUrl: settlementProofUrl,
+      finalSettlementProofUrls: allProofUrls,
       finalSettlementNotes: notes || `Settled by ${hubName} with 5% Admin Share & 1% APMC Mandi Cess`,
       settledAt: new Date().toISOString(),
       settledBy: req.user.name,
@@ -1910,6 +2005,37 @@ export async function settleVendorBalance(req: AuthRequest, res: Response) {
       mandiCessPaid: apmcShareAmount,
       realizedProfitLoss: finalProfitLoss,
     };
+
+    // Append settlement proofs to paymentProofNotes JSON
+    let paymentProofObj: any = { adminVerified: true, verifiedBy: req.user.name, verifiedAt: new Date().toISOString(), proofs: [] };
+    if (po.paymentProofNotes) {
+      try {
+        const parsed = JSON.parse(po.paymentProofNotes);
+        if (parsed && Array.isArray(parsed.proofs)) {
+          paymentProofObj = parsed;
+        }
+      } catch {}
+    }
+
+    for (let i = 0; i < allProofUrls.length; i++) {
+      const url = allProofUrls[i];
+      const exists = paymentProofObj.proofs.some((p: any) => p.url === url);
+      if (!exists) {
+        paymentProofObj.proofs.push({
+          id: `settle_proof_${Date.now()}_${i}`,
+          url,
+          amount: i === 0 ? finalBalancePaid : 0,
+          paymentMode,
+          reference: utrNumber || `RTGS-SETTLE-${Date.now()}`,
+          notes: `Settlement payment slip #${i + 1}`,
+          submittedBy: req.user.name,
+          submittedAt: new Date().toISOString(),
+          verified: true,
+          verifiedBy: req.user.name,
+          verifiedAt: new Date().toISOString(),
+        });
+      }
+    }
 
     const updated = await prisma.$transaction(async (tx) => {
       if (existingFin) {
@@ -1947,13 +2073,13 @@ export async function settleVendorBalance(req: AuthRequest, res: Response) {
           dispatchStatus: 'DELIVERED_AT_HUB',
           pendingAmount: remainingBalanceDue,
           paymentProofUrl: settlementProofUrl || po.paymentProofUrl,
-          paymentProofNotes: utrNumber ? `Final Settlement UTR: ${utrNumber}` : po.paymentProofNotes,
+          paymentProofNotes: JSON.stringify(paymentProofObj),
           statusHistory: {
             create: {
               status: updatedStatus,
               changedById: req.user!.id,
               comment: isFullySettled
-                ? `Final settlement of ₹${finalBalancePaid.toLocaleString('en-IN')} paid by ${hubName} (5% Admin Share: ₹${adminShareAmount.toLocaleString('en-IN')}, 1% APMC Cess: ₹${apmcShareAmount.toLocaleString('en-IN')}). Consignment Cleared ✓.`
+                ? `Final settlement of ₹${finalBalancePaid.toLocaleString('en-IN')} (${allProofUrls.length} slip${allProofUrls.length > 1 ? 's' : ''}) paid by ${hubName} (5% Admin Share: ₹${adminShareAmount.toLocaleString('en-IN')}, 1% APMC Cess: ₹${apmcShareAmount.toLocaleString('en-IN')}). Consignment Cleared ✓.`
                 : `Partial payment of ₹${finalBalancePaid.toLocaleString('en-IN')} paid by ${hubName}. Remaining Due: ₹${remainingBalanceDue.toLocaleString('en-IN')} (Consignment remains OPEN).`,
             },
           },

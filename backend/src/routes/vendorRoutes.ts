@@ -62,13 +62,13 @@ router.put('/admin/:id', authenticateToken, updateVendorByAdmin);
 router.post(
   '/admin/po/:id/disburse-advance',
   authenticateToken,
-  upload.single('advanceProof'),
+  upload.any(),
   disburseVendorAdvance
 );
 router.post(
   '/admin/po/:id/settle-balance',
   authenticateToken,
-  upload.single('settlementProof'),
+  upload.any(),
   settleVendorBalance
 );
 router.post(

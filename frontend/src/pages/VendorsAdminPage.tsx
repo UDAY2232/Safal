@@ -48,12 +48,21 @@ import {
 } from 'lucide-react';
 import { api } from '../services/api';
 import { useAuth } from '../context/AuthContext';
-import { VENDOR_WHITELISTED_LOCATIONS } from '../types';
+import { VENDOR_WHITELISTED_LOCATIONS, PaymentProofItem } from '../types';
 import { CreatePOModal } from '../components/CreatePOModal';
 import { PODetailModal } from '../components/PODetailModal';
 import { StatusBadge } from '../components/StatusBadge';
 import { VendorPhotoCaptureModal } from '../components/VendorPhotoCaptureModal';
+import { ProofViewerModal } from '../components/ProofViewerModal';
 import { resolvePhotoUrl, compressImageFile } from '../utils/imageUtils';
+
+export interface SlipAttachment {
+  id: string;
+  url: string;
+  name: string;
+  file?: File;
+  isExisting: boolean;
+}
 
 interface VendorsAdminPageProps {
   onNotify: (msg: string) => void;
@@ -142,6 +151,7 @@ export const VendorsAdminPage: React.FC<VendorsAdminPageProps> = ({
   const [advanceNotes, setAdvanceNotes] = useState<string>('');
   const [advanceProofFile, setAdvanceProofFile] = useState<File | null>(null);
   const [advanceProofPreview, setAdvanceProofPreview] = useState<string | null>(null);
+  const [advanceSlips, setAdvanceSlips] = useState<SlipAttachment[]>([]);
   const [isSubmittingAdvance, setIsSubmittingAdvance] = useState<boolean>(false);
 
   // Final Mandi Settlement Modal State (5% Admin Share + 1% APMC Cess)
@@ -154,6 +164,13 @@ export const VendorsAdminPage: React.FC<VendorsAdminPageProps> = ({
   const [settlementNotes, setSettlementNotes] = useState<string>('');
   const [settlementProofFile, setSettlementProofFile] = useState<File | null>(null);
   const [settlementProofPreview, setSettlementProofPreview] = useState<string | null>(null);
+  const [settlementSlips, setSettlementSlips] = useState<SlipAttachment[]>([]);
+  const [proofViewerTarget, setProofViewerTarget] = useState<{
+    poNumber: string;
+    supplierName?: string;
+    proofs: PaymentProofItem[];
+    primaryUrl?: string;
+  } | null>(null);
   const [settlementClosingPrice, setSettlementClosingPrice] = useState<number | string>('');
   const [settlementTransport, setSettlementTransport] = useState<number | string>('');
   const [settlementLabor, setSettlementLabor] = useState<number | string>('');
@@ -781,6 +798,32 @@ export const VendorsAdminPage: React.FC<VendorsAdminPageProps> = ({
     setAdvanceNotes(op.settlementDetails?.advanceNotes || '');
     setAdvanceProofFile(null);
     setAdvanceProofPreview(op.settlementDetails?.advanceProofUrl || null);
+
+    // Collect all existing advance slip URLs (both single & multiple)
+    const existingUrls: string[] = [];
+    if (Array.isArray(op.settlementDetails?.advanceProofUrls) && op.settlementDetails.advanceProofUrls.length > 0) {
+      existingUrls.push(...op.settlementDetails.advanceProofUrls);
+    } else if (op.settlementDetails?.advanceProofUrl) {
+      existingUrls.push(op.settlementDetails.advanceProofUrl);
+    } else if (op.paymentProofUrl) {
+      existingUrls.push(op.paymentProofUrl);
+    }
+
+    if (Array.isArray(op.paymentProofs)) {
+      for (const p of op.paymentProofs) {
+        if (p.url && !existingUrls.includes(p.url)) {
+          existingUrls.push(p.url);
+        }
+      }
+    }
+
+    const initialSlips: SlipAttachment[] = existingUrls.filter(Boolean).map((u, idx) => ({
+      id: `existing_adv_${idx}_${Date.now()}`,
+      url: u,
+      name: `Slip #${idx + 1}`,
+      isExisting: true,
+    }));
+    setAdvanceSlips(initialSlips);
   };
 
   const handleSubmitAdvance = async () => {
@@ -789,8 +832,8 @@ export const VendorsAdminPage: React.FC<VendorsAdminPageProps> = ({
       onNotify('Please enter the bank transfer UTR or Reference Number');
       return;
     }
-    if (!advanceProofFile && !advanceProofPreview) {
-      onNotify('Mandatory: Please upload or capture the Advance Payment bank receipt proof (RTGS / NEFT receipt).');
+    if (advanceSlips.length === 0 && !advanceProofFile && !advanceProofPreview) {
+      onNotify('Mandatory: Please upload or capture at least one Advance Payment bank receipt proof (RTGS / NEFT receipt).');
       return;
     }
     try {
@@ -802,11 +845,21 @@ export const VendorsAdminPage: React.FC<VendorsAdminPageProps> = ({
       fd.append('paymentDate', advancePaymentDate);
       fd.append('payingHub', advancePayingHub);
       fd.append('notes', advanceNotes);
-      if (advanceProofFile) {
+
+      const existingUrls = advanceSlips.filter((s) => s.isExisting).map((s) => s.url);
+      fd.append('existingProofUrls', JSON.stringify(existingUrls));
+
+      const newFiles = advanceSlips.filter((s) => !s.isExisting && s.file).map((s) => s.file!);
+      for (const file of newFiles) {
+        fd.append('advanceProof', file);
+      }
+      if (advanceProofFile && !newFiles.includes(advanceProofFile)) {
         fd.append('advanceProof', advanceProofFile);
       }
+
       await api.disburseVendorAdvance(selectedPOForAdvance.id, fd);
-      onNotify(`Advance of ₹${Number(advanceAmountInput).toLocaleString('en-IN')} disbursed by ${advancePayingHub}! Vendor dashboard updated with receipt proof.`);
+      const totalSlips = advanceSlips.length || (advanceProofFile ? 1 : 0);
+      onNotify(`Advance of ₹${Number(advanceAmountInput).toLocaleString('en-IN')} (${totalSlips} slip${totalSlips > 1 ? 's' : ''}) disbursed by ${advancePayingHub}! Vendor dashboard updated with receipt proofs.`);
       setSelectedPOForAdvance(null);
       await loadVendorsAndOperations();
     } catch (err: any) {
@@ -834,6 +887,22 @@ export const VendorsAdminPage: React.FC<VendorsAdminPageProps> = ({
     setSettlementProofFile(null);
     setSettlementProofPreview(null);
 
+    // Collect all existing settlement slip URLs
+    const existingSettlementUrls: string[] = [];
+    if (Array.isArray(op.settlementDetails?.finalSettlementProofUrls) && op.settlementDetails.finalSettlementProofUrls.length > 0) {
+      existingSettlementUrls.push(...op.settlementDetails.finalSettlementProofUrls);
+    } else if (op.settlementDetails?.finalSettlementProofUrl) {
+      existingSettlementUrls.push(op.settlementDetails.finalSettlementProofUrl);
+    }
+
+    const initialSettlementSlips: SlipAttachment[] = existingSettlementUrls.filter(Boolean).map((u, idx) => ({
+      id: `existing_settle_${idx}_${Date.now()}`,
+      url: u,
+      name: `Settlement Slip #${idx + 1}`,
+      isExisting: true,
+    }));
+    setSettlementSlips(initialSettlementSlips);
+
     const fin = getConsignmentFinancials(op);
     setSettlementClosingPrice(op.financialRecord?.linkedRevenue ? Math.round(Number(op.financialRecord.linkedRevenue) / Math.max(1, fin.totalQty)) : fin.closingRate);
     setSettlementTransport(op.financialRecord?.allocatedTransportCost ? Number(op.financialRecord.allocatedTransportCost) : fin.transportCost);
@@ -846,7 +915,7 @@ export const VendorsAdminPage: React.FC<VendorsAdminPageProps> = ({
       onNotify('Please enter the settlement UTR or transaction reference number');
       return;
     }
-    if (!settlementProofFile && !settlementProofPreview) {
+    if (settlementSlips.length === 0 && !settlementProofFile && !settlementProofPreview) {
       onNotify('Mandatory: Please upload or capture the Final Mandi Settlement receipt proof.');
       return;
     }
@@ -868,9 +937,18 @@ export const VendorsAdminPage: React.FC<VendorsAdminPageProps> = ({
       if (settlementLabor !== '') {
         fd.append('allocatedLaborCost', String(settlementLabor));
       }
-      if (settlementProofFile) {
+
+      const existingUrls = settlementSlips.filter((s) => s.isExisting).map((s) => s.url);
+      fd.append('existingProofUrls', JSON.stringify(existingUrls));
+
+      const newFiles = settlementSlips.filter((s) => !s.isExisting && s.file).map((s) => s.file!);
+      for (const file of newFiles) {
+        fd.append('settlementProof', file);
+      }
+      if (settlementProofFile && !newFiles.includes(settlementProofFile)) {
         fd.append('settlementProof', settlementProofFile);
       }
+
       await api.settleVendorBalance(selectedPOForSettlement.id, fd);
       onNotify(`Consignment ${selectedPOForSettlement.poNumber} settled and marked as CLEARED ✓! 5% Admin Share & 1% APMC Cess deducted.`);
       setSelectedPOForSettlement(null);
@@ -1902,32 +1980,58 @@ export const VendorsAdminPage: React.FC<VendorsAdminPageProps> = ({
                                 <span className="font-bold text-emerald-800 font-mono block">
                                   ₹{settle.advanceAmount.toLocaleString('en-IN')}
                                 </span>
-                                {settle.advanceProofUrl ? (
+                                {settle.advanceProofUrl || (settle.advanceProofUrls && settle.advanceProofUrls.length > 0) ? (
                                   <div className="flex items-center justify-end gap-1 mt-0.5 flex-wrap">
                                     <span className="text-[9px] font-bold text-emerald-800 bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-200 inline-flex items-center gap-0.5">
                                       <CheckCircle2 size={9} /> PAID ({settle.advancePayingHub || hub})
                                     </span>
                                     <div className="flex items-center gap-1">
-                                      <button
-                                        type="button"
-                                        onClick={() =>
-                                          setPreviewDoc({
-                                            url: resolvePhotoUrl(settle.advanceProofUrl!),
-                                            title: `${poCode} - Advance Payment Receipt (${settle.advancePayingHub || hub})`,
-                                          })
-                                        }
-                                        className="px-1.5 py-0.5 rounded bg-emerald-100 hover:bg-emerald-200 text-emerald-900 text-[9px] font-extrabold inline-flex items-center gap-0.5 cursor-pointer shadow-2xs"
-                                        title="View Advance Bank Receipt Slip"
-                                      >
-                                        <Eye size={9} /> Slip
-                                      </button>
+                                      {(() => {
+                                        const proofs: string[] = (settle.advanceProofUrls && settle.advanceProofUrls.length > 0)
+                                          ? settle.advanceProofUrls
+                                          : (settle.advanceProofUrl ? [settle.advanceProofUrl] : []);
+                                        return (
+                                          <button
+                                            type="button"
+                                            onClick={() => {
+                                              if (proofs.length === 1) {
+                                                setPreviewDoc({
+                                                  url: resolvePhotoUrl(proofs[0]),
+                                                  title: `${poCode} - Advance Payment Receipt (${settle.advancePayingHub || hub})`,
+                                                });
+                                              } else {
+                                                setProofViewerTarget({
+                                                  poNumber: poCode,
+                                                  supplierName: vendorName,
+                                                  primaryUrl: proofs[0],
+                                                  proofs: proofs.map((u: string, idx: number) => ({
+                                                    id: `adv_slip_${idx}`,
+                                                    url: resolvePhotoUrl(u),
+                                                    amount: idx === 0 ? settle.advanceAmount : 0,
+                                                    paymentMode: settle.advancePaymentMode || 'Bank Transfer (RTGS / NEFT)',
+                                                    reference: settle.advancePaymentUtr || 'N/A',
+                                                    notes: `Advance Payment Slip #${idx + 1}`,
+                                                    submittedBy: settle.advanceDisbursedBy || 'Safal Hub Accounts',
+                                                    submittedAt: settle.advanceDisbursedAt || new Date().toISOString(),
+                                                    verified: true,
+                                                  })),
+                                                });
+                                              }
+                                            }}
+                                            className="px-1.5 py-0.5 rounded bg-emerald-100 hover:bg-emerald-200 text-emerald-900 text-[9px] font-extrabold inline-flex items-center gap-0.5 cursor-pointer shadow-2xs"
+                                            title="View Advance Bank Receipt Slip(s)"
+                                          >
+                                            <Eye size={9} /> {proofs.length > 1 ? `${proofs.length} Slips` : 'Slip'}
+                                          </button>
+                                        );
+                                      })()}
                                       <button
                                         type="button"
                                         onClick={() => openAdvanceModal(op)}
                                         className="px-1 py-0.5 rounded bg-gray-100 hover:bg-gray-200 text-gray-700 text-[9px] font-bold cursor-pointer"
-                                        title="Edit or replace advance receipt slip"
+                                        title="Add more slips or edit advance payout"
                                       >
-                                        Edit
+                                        Edit / + Slips
                                       </button>
                                     </div>
                                   </div>
@@ -1963,6 +2067,10 @@ export const VendorsAdminPage: React.FC<VendorsAdminPageProps> = ({
                                 ? settle.finalBalanceDue
                                 : (settle.calculatedPotentialDue || Math.max(0, fin.baseCost - Math.round(fin.baseCost * 0.06) - settle.advanceAmount));
 
+                              const settleProofs: string[] = (settle.finalSettlementProofUrls && settle.finalSettlementProofUrls.length > 0)
+                                ? settle.finalSettlementProofUrls
+                                : (settle.finalSettlementProofUrl ? [settle.finalSettlementProofUrl] : []);
+
                               return (
                                 <div>
                                   <span className="font-bold text-gray-900 font-mono block">
@@ -1971,18 +2079,37 @@ export const VendorsAdminPage: React.FC<VendorsAdminPageProps> = ({
                                   <span className="text-[9px] font-medium text-gray-500 block mt-0.5">
                                     {isReallySettled ? 'Settled (5% Admin & 1% APMC) ✓' : 'Net Due (Less 5% Admin + 1% APMC)'}
                                   </span>
-                                  {isReallySettled && settle.finalSettlementProofUrl && (
+                                  {isReallySettled && settleProofs.length > 0 && (
                                     <button
                                       type="button"
-                                      onClick={() =>
-                                        setPreviewDoc({
-                                          url: settle.finalSettlementProofUrl!,
-                                          title: `${poCode} - Final Mandi Settlement Receipt (${settle.finalSettlingHub || hub})`,
-                                        })
-                                      }
+                                      onClick={() => {
+                                        if (settleProofs.length === 1) {
+                                          setPreviewDoc({
+                                            url: settleProofs[0],
+                                            title: `${poCode} - Final Mandi Settlement Receipt (${settle.finalSettlingHub || hub})`,
+                                          });
+                                        } else {
+                                          setProofViewerTarget({
+                                            poNumber: poCode,
+                                            supplierName: vendorName,
+                                            primaryUrl: settleProofs[0],
+                                            proofs: settleProofs.map((u: string, idx: number) => ({
+                                              id: `settle_slip_${idx}`,
+                                              url: resolvePhotoUrl(u),
+                                              amount: idx === 0 ? settle.finalBalancePaid : 0,
+                                              paymentMode: settle.finalPaymentMode || 'Bank Transfer (RTGS / NEFT)',
+                                              reference: settle.finalPaymentUtr || 'N/A',
+                                              notes: `Final Settlement Slip #${idx + 1}`,
+                                              submittedBy: settle.settledBy || 'Safal Admin',
+                                              submittedAt: settle.settledAt || new Date().toISOString(),
+                                              verified: true,
+                                            })),
+                                          });
+                                        }
+                                      }}
                                       className="text-[9px] font-bold text-blue-700 hover:underline inline-flex items-center gap-0.5 mt-0.5 cursor-pointer"
                                     >
-                                      <Eye size={9} /> Settlement Slip ↗
+                                      <Eye size={9} /> {settleProofs.length > 1 ? `${settleProofs.length} Settlement Slips ↗` : 'Settlement Slip ↗'}
                                     </button>
                                   )}
                                 </div>
@@ -4377,24 +4504,24 @@ export const VendorsAdminPage: React.FC<VendorsAdminPageProps> = ({
                 </div>
 
                 {/* Upload Payment Receipt / RTGS Counterfoil */}
-                <div className="p-3.5 bg-gray-50 border border-gray-200 rounded-2xl space-y-2.5">
-                  <div className="flex items-center justify-between">
+                <div className="p-3.5 bg-gray-50 border border-gray-200 rounded-2xl space-y-3">
+                  <div className="flex items-center justify-between flex-wrap gap-2">
                     <div>
                       <div className="flex items-center gap-1.5">
                         <strong className="text-gray-900 text-xs block">
-                          Upload Advance Payment Receipt / Bank Counterfoil Photo
+                          Upload Advance Payment Receipts / Slips
                         </strong>
                         <span className="px-2 py-0.5 rounded text-[9px] font-black bg-rose-100 text-rose-800 border border-rose-300">
                           Mandatory *
                         </span>
                       </div>
                       <span className="text-[10px] text-gray-500">
-                        Take a photo or upload screenshot of the bank transfer slip. Stamped automatically with time &amp; GPS.
+                        Upload single or multiple payment proofs (e.g. installment 1, installment 2, bank counterfoil, RTGS receipt). Any number of files supported.
                       </span>
                     </div>
-                    {advanceProofPreview && (
+                    {advanceSlips.length > 0 && (
                       <span className="text-[10px] font-bold text-emerald-800 bg-emerald-100 px-2 py-0.5 rounded border border-emerald-300">
-                        Receipt Attached ✓
+                        {advanceSlips.length} {advanceSlips.length === 1 ? 'Receipt Attached ✓' : 'Receipts Attached ✓'}
                       </span>
                     )}
                   </div>
@@ -4402,52 +4529,86 @@ export const VendorsAdminPage: React.FC<VendorsAdminPageProps> = ({
                   <div className="flex items-center gap-2 flex-wrap">
                     <button
                       type="button"
-                      onClick={() => setActiveCameraTarget('advance')}
+                      onClick={() => advanceFileInputRef.current?.click()}
                       className="px-3.5 py-2 bg-emerald-800 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shadow-xs active:scale-95"
                     >
-                      <Camera size={14} /> Open Camera (Live Capture)
+                      <Upload size={14} /> + Choose Slips / Files
                     </button>
                     <button
                       type="button"
-                      onClick={() => advanceFileInputRef.current?.click()}
+                      onClick={() => setActiveCameraTarget('advance')}
                       className="px-3.5 py-2 bg-white hover:bg-gray-100 text-gray-800 border border-gray-300 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shadow-xs active:scale-95"
                     >
-                      <Upload size={14} /> Choose from Files
+                      <Camera size={14} /> Capture via Camera
                     </button>
+                    {advanceSlips.length > 0 && (
+                      <span className="text-[11px] text-gray-500 font-medium">
+                        {advanceSlips.length} slip{advanceSlips.length > 1 ? 's' : ''} added
+                      </span>
+                    )}
                   </div>
 
-                  {advanceProofPreview && (
-                    <div className="relative rounded-xl border border-gray-200 bg-white p-2 flex items-center justify-between gap-3">
-                      <div className="flex items-center gap-2 min-w-0">
-                        <img
-                          src={advanceProofPreview}
-                          alt="Receipt Preview"
-                          className="w-12 h-12 object-cover rounded-lg border border-gray-200 flex-shrink-0 cursor-pointer"
-                          onClick={() => setPreviewDoc({ url: advanceProofPreview, title: 'Advance Payment Receipt Proof' })}
-                        />
-                        <div className="min-w-0">
-                          <strong className="text-xs text-gray-900 block truncate">
-                            Advance Payment Proof Attached
-                          </strong>
-                          <button
-                            type="button"
-                            onClick={() => setPreviewDoc({ url: advanceProofPreview, title: 'Advance Payment Receipt Proof' })}
-                            className="text-[10px] text-emerald-700 font-bold hover:underline inline-flex items-center gap-0.5"
+                  {advanceSlips.length > 0 && (
+                    <div className="space-y-2 mt-2">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-60 overflow-y-auto pr-1">
+                        {advanceSlips.map((slip, sIdx) => (
+                          <div
+                            key={slip.id}
+                            className="relative rounded-xl border border-gray-200 bg-white p-2 flex items-center justify-between gap-2 shadow-2xs hover:border-emerald-300 transition"
                           >
-                            <Eye size={10} /> View Fullscreen
-                          </button>
-                        </div>
+                            <div className="flex items-center gap-2 min-w-0 flex-1">
+                              {slip.url.endsWith('.pdf') ? (
+                                <div
+                                  onClick={() => setPreviewDoc({ url: resolvePhotoUrl(slip.url), title: `Advance Slip #${sIdx + 1}` })}
+                                  className="w-12 h-12 rounded-lg bg-red-50 border border-red-200 text-red-600 flex flex-col items-center justify-center cursor-pointer flex-shrink-0"
+                                >
+                                  <FileText size={18} />
+                                  <span className="text-[8px] font-bold">PDF</span>
+                                </div>
+                              ) : (
+                                <img
+                                  src={resolvePhotoUrl(slip.url)}
+                                  alt={`Slip #${sIdx + 1}`}
+                                  className="w-12 h-12 object-cover rounded-lg border border-gray-200 flex-shrink-0 cursor-pointer hover:opacity-85 transition"
+                                  onClick={() => setPreviewDoc({ url: resolvePhotoUrl(slip.url), title: `Advance Payment Receipt Proof #${sIdx + 1}` })}
+                                />
+                              )}
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center gap-1">
+                                  <span className="text-[10px] font-black px-1.5 py-0.2 rounded bg-gray-100 text-gray-700">
+                                    #{sIdx + 1}
+                                  </span>
+                                  <strong className="text-xs text-gray-900 block truncate" title={slip.name}>
+                                    {slip.name || `Slip #${sIdx + 1}`}
+                                  </strong>
+                                </div>
+                                <div className="flex items-center gap-2 mt-0.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => setPreviewDoc({ url: resolvePhotoUrl(slip.url), title: `Advance Payment Receipt Proof #${sIdx + 1}` })}
+                                    className="text-[10px] text-emerald-700 font-bold hover:underline inline-flex items-center gap-0.5 cursor-pointer"
+                                  >
+                                    <Eye size={10} /> View
+                                  </button>
+                                  {slip.isExisting && (
+                                    <span className="text-[9px] text-gray-400 font-medium">Saved</span>
+                                  )}
+                                </div>
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setAdvanceSlips((prev) => prev.filter((_, idx) => idx !== sIdx));
+                              }}
+                              className="w-6 h-6 rounded-full bg-red-50 hover:bg-red-100 text-red-600 flex items-center justify-center cursor-pointer flex-shrink-0 transition"
+                              title="Remove this slip"
+                            >
+                              <X size={13} />
+                            </button>
+                          </div>
+                        ))}
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setAdvanceProofFile(null);
-                          setAdvanceProofPreview(null);
-                        }}
-                        className="text-xs text-red-600 hover:text-red-800 font-bold px-2 py-1 bg-red-50 hover:bg-red-100 rounded-lg cursor-pointer"
-                      >
-                        Remove
-                      </button>
                     </div>
                   )}
                 </div>
@@ -4799,24 +4960,24 @@ export const VendorsAdminPage: React.FC<VendorsAdminPageProps> = ({
                 </div>
 
                 {/* Upload Final Settlement Receipt / RTGS Slip */}
-                <div className="p-3.5 bg-gray-50 border border-gray-200 rounded-2xl space-y-2.5">
-                  <div className="flex items-center justify-between">
+                <div className="p-3.5 bg-gray-50 border border-gray-200 rounded-2xl space-y-3">
+                  <div className="flex items-center justify-between flex-wrap gap-2">
                     <div>
                       <div className="flex items-center gap-1.5">
                         <strong className="text-gray-900 text-xs block">
-                          Upload Final Settlement Payment Slip / Bank Transfer Proof
+                          Upload Final Settlement Payment Slips / Bank Transfer Proof
                         </strong>
                         <span className="px-2 py-0.5 rounded text-[9px] font-black bg-rose-100 text-rose-800 border border-rose-300">
                           Mandatory *
                         </span>
                       </div>
                       <span className="text-[10px] text-gray-500">
-                        Take a photo or upload screenshot of final settlement transfer receipt. Stamped with time &amp; GPS.
+                        Upload single or multiple payment proofs for final settlement. Any number of files supported.
                       </span>
                     </div>
-                    {settlementProofPreview && (
+                    {settlementSlips.length > 0 && (
                       <span className="text-[10px] font-bold text-emerald-800 bg-emerald-100 px-2 py-0.5 rounded border border-emerald-300">
-                        Receipt Attached ✓
+                        {settlementSlips.length} {settlementSlips.length === 1 ? 'Receipt Attached ✓' : 'Receipts Attached ✓'}
                       </span>
                     )}
                   </div>
@@ -4824,52 +4985,86 @@ export const VendorsAdminPage: React.FC<VendorsAdminPageProps> = ({
                   <div className="flex items-center gap-2 flex-wrap">
                     <button
                       type="button"
-                      onClick={() => setActiveCameraTarget('settlement')}
+                      onClick={() => settlementFileInputRef.current?.click()}
                       className="px-3.5 py-2 bg-emerald-800 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shadow-xs active:scale-95"
                     >
-                      <Camera size={14} /> Open Camera (Live Capture)
+                      <Upload size={14} /> + Choose Slips / Files
                     </button>
                     <button
                       type="button"
-                      onClick={() => settlementFileInputRef.current?.click()}
+                      onClick={() => setActiveCameraTarget('settlement')}
                       className="px-3.5 py-2 bg-white hover:bg-gray-100 text-gray-800 border border-gray-300 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shadow-xs active:scale-95"
                     >
-                      <Upload size={14} /> Choose from Files
+                      <Camera size={14} /> Capture via Camera
                     </button>
+                    {settlementSlips.length > 0 && (
+                      <span className="text-[11px] text-gray-500 font-medium">
+                        {settlementSlips.length} slip{settlementSlips.length > 1 ? 's' : ''} added
+                      </span>
+                    )}
                   </div>
 
-                  {settlementProofPreview && (
-                    <div className="relative rounded-xl border border-gray-200 bg-white p-2 flex items-center justify-between gap-3">
-                      <div className="flex items-center gap-2 min-w-0">
-                        <img
-                          src={settlementProofPreview}
-                          alt="Settlement Receipt Preview"
-                          className="w-12 h-12 object-cover rounded-lg border border-gray-200 flex-shrink-0 cursor-pointer"
-                          onClick={() => setPreviewDoc({ url: settlementProofPreview, title: 'Final Settlement Receipt Proof' })}
-                        />
-                        <div className="min-w-0">
-                          <strong className="text-xs text-gray-900 block truncate">
-                            Final Settlement Proof Attached
-                          </strong>
-                          <button
-                            type="button"
-                            onClick={() => setPreviewDoc({ url: settlementProofPreview, title: 'Final Settlement Receipt Proof' })}
-                            className="text-[10px] text-emerald-700 font-bold hover:underline inline-flex items-center gap-0.5"
+                  {settlementSlips.length > 0 && (
+                    <div className="space-y-2 mt-2">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-60 overflow-y-auto pr-1">
+                        {settlementSlips.map((slip, sIdx) => (
+                          <div
+                            key={slip.id}
+                            className="relative rounded-xl border border-gray-200 bg-white p-2 flex items-center justify-between gap-2 shadow-2xs hover:border-emerald-300 transition"
                           >
-                            <Eye size={10} /> View Fullscreen
-                          </button>
-                        </div>
+                            <div className="flex items-center gap-2 min-w-0 flex-1">
+                              {slip.url.endsWith('.pdf') ? (
+                                <div
+                                  onClick={() => setPreviewDoc({ url: resolvePhotoUrl(slip.url), title: `Settlement Slip #${sIdx + 1}` })}
+                                  className="w-12 h-12 rounded-lg bg-red-50 border border-red-200 text-red-600 flex flex-col items-center justify-center cursor-pointer flex-shrink-0"
+                                >
+                                  <FileText size={18} />
+                                  <span className="text-[8px] font-bold">PDF</span>
+                                </div>
+                              ) : (
+                                <img
+                                  src={resolvePhotoUrl(slip.url)}
+                                  alt={`Settlement Slip #${sIdx + 1}`}
+                                  className="w-12 h-12 object-cover rounded-lg border border-gray-200 flex-shrink-0 cursor-pointer hover:opacity-85 transition"
+                                  onClick={() => setPreviewDoc({ url: resolvePhotoUrl(slip.url), title: `Final Settlement Receipt Proof #${sIdx + 1}` })}
+                                />
+                              )}
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center gap-1">
+                                  <span className="text-[10px] font-black px-1.5 py-0.2 rounded bg-gray-100 text-gray-700">
+                                    #{sIdx + 1}
+                                  </span>
+                                  <strong className="text-xs text-gray-900 block truncate" title={slip.name}>
+                                    {slip.name || `Settlement Slip #${sIdx + 1}`}
+                                  </strong>
+                                </div>
+                                <div className="flex items-center gap-2 mt-0.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => setPreviewDoc({ url: resolvePhotoUrl(slip.url), title: `Final Settlement Receipt Proof #${sIdx + 1}` })}
+                                    className="text-[10px] text-emerald-700 font-bold hover:underline inline-flex items-center gap-0.5 cursor-pointer"
+                                  >
+                                    <Eye size={10} /> View
+                                  </button>
+                                  {slip.isExisting && (
+                                    <span className="text-[9px] text-gray-400 font-medium">Saved</span>
+                                  )}
+                                </div>
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSettlementSlips((prev) => prev.filter((_, idx) => idx !== sIdx));
+                              }}
+                              className="w-6 h-6 rounded-full bg-red-50 hover:bg-red-100 text-red-600 flex items-center justify-center cursor-pointer flex-shrink-0 transition"
+                              title="Remove this slip"
+                            >
+                              <X size={13} />
+                            </button>
+                          </div>
+                        ))}
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setSettlementProofFile(null);
-                          setSettlementProofPreview(null);
-                        }}
-                        className="text-xs text-red-600 hover:text-red-800 font-bold px-2 py-1 bg-red-50 hover:bg-red-100 rounded-lg cursor-pointer"
-                      >
-                        Remove
-                      </button>
                     </div>
                   )}
                 </div>
@@ -5229,9 +5424,25 @@ export const VendorsAdminPage: React.FC<VendorsAdminPageProps> = ({
           }
           onCapture={(file, previewUrl) => {
             if (activeCameraTarget === 'advance') {
+              const newSlip: SlipAttachment = {
+                id: `cam_adv_${Date.now()}`,
+                url: previewUrl,
+                name: `Camera Receipt #${advanceSlips.length + 1}`,
+                file,
+                isExisting: false,
+              };
+              setAdvanceSlips((prev) => [...prev, newSlip]);
               setAdvanceProofFile(file);
               setAdvanceProofPreview(previewUrl);
             } else {
+              const newSlip: SlipAttachment = {
+                id: `cam_settle_${Date.now()}`,
+                url: previewUrl,
+                name: `Camera Receipt #${settlementSlips.length + 1}`,
+                file,
+                isExisting: false,
+              };
+              setSettlementSlips((prev) => [...prev, newSlip]);
               setSettlementProofFile(file);
               setSettlementProofPreview(previewUrl);
             }
@@ -5240,35 +5451,78 @@ export const VendorsAdminPage: React.FC<VendorsAdminPageProps> = ({
         />
       )}
 
-      {/* Hidden file inputs for admin uploads */}
+      {/* Hidden file inputs for admin uploads (Multiple Files Supported) */}
       <input
         ref={advanceFileInputRef}
         type="file"
+        multiple
         accept="image/*,application/pdf"
         style={{ display: 'none' }}
         onChange={async (e) => {
-          const rawFile = e.target.files?.[0];
-          if (rawFile) {
-            const file = await compressImageFile(rawFile);
-            setAdvanceProofFile(file);
-            setAdvanceProofPreview(URL.createObjectURL(file));
+          const rawFiles = Array.from(e.target.files || []);
+          if (rawFiles.length > 0) {
+            const newSlips: SlipAttachment[] = [];
+            for (let i = 0; i < rawFiles.length; i++) {
+              const raw = rawFiles[i];
+              const file = await compressImageFile(raw);
+              newSlips.push({
+                id: `new_adv_${Date.now()}_${i}`,
+                url: URL.createObjectURL(file),
+                name: file.name || `Slip #${advanceSlips.length + i + 1}`,
+                file,
+                isExisting: false,
+              });
+            }
+            setAdvanceSlips((prev) => [...prev, ...newSlips]);
+            if (newSlips[0]?.file) {
+              setAdvanceProofFile(newSlips[0].file);
+              setAdvanceProofPreview(newSlips[0].url);
+            }
           }
+          e.target.value = '';
         }}
       />
       <input
         ref={settlementFileInputRef}
         type="file"
+        multiple
         accept="image/*,application/pdf"
         style={{ display: 'none' }}
         onChange={async (e) => {
-          const rawFile = e.target.files?.[0];
-          if (rawFile) {
-            const file = await compressImageFile(rawFile);
-            setSettlementProofFile(file);
-            setSettlementProofPreview(URL.createObjectURL(file));
+          const rawFiles = Array.from(e.target.files || []);
+          if (rawFiles.length > 0) {
+            const newSlips: SlipAttachment[] = [];
+            for (let i = 0; i < rawFiles.length; i++) {
+              const raw = rawFiles[i];
+              const file = await compressImageFile(raw);
+              newSlips.push({
+                id: `new_settle_${Date.now()}_${i}`,
+                url: URL.createObjectURL(file),
+                name: file.name || `Settlement Slip #${settlementSlips.length + i + 1}`,
+                file,
+                isExisting: false,
+              });
+            }
+            setSettlementSlips((prev) => [...prev, ...newSlips]);
+            if (newSlips[0]?.file) {
+              setSettlementProofFile(newSlips[0].file);
+              setSettlementProofPreview(newSlips[0].url);
+            }
           }
+          e.target.value = '';
         }}
       />
+
+      {/* Multi-Slip Gallery Viewer Modal */}
+      {proofViewerTarget && (
+        <ProofViewerModal
+          proofUrl={proofViewerTarget.primaryUrl || null}
+          orderNumber={proofViewerTarget.poNumber}
+          supplierName={proofViewerTarget.supplierName}
+          proofs={proofViewerTarget.proofs}
+          onClose={() => setProofViewerTarget(null)}
+        />
+      )}
     </div>
   );
 };

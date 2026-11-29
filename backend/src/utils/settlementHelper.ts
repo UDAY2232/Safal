@@ -18,6 +18,7 @@ export interface ConsignmentSettlementDetails {
   advancePaymentUtr?: string;
   advancePayingHub?: string;
   advanceProofUrl?: string | null;
+  advanceProofUrls?: string[];
   advanceNotes?: string;
   advanceDisbursedAt?: string;
   advanceDisbursedBy?: string;
@@ -40,6 +41,7 @@ export interface ConsignmentSettlementDetails {
   finalPaymentUtr?: string;
   finalSettlingHub?: string;
   finalSettlementProofUrl?: string | null;
+  finalSettlementProofUrls?: string[];
   finalSettlementNotes?: string;
   settledAt?: string;
   settledBy?: string;
@@ -123,7 +125,26 @@ export function enrichPOWithSettlementDetails(po: any): any {
   const isOld55Percent = rawAdv > 0 && Math.abs(rawAdv - Math.round(grandTotal * 0.55)) <= 5;
   const advanceAmount = rawAdv > 0 && !isOld55Percent ? rawAdv : autoAdvance;
 
+  // Collect all advance proof URLs (single or multiple)
+  let advanceProofUrls: string[] = [];
+  if (Array.isArray(storedAdvance?.advanceProofUrls) && storedAdvance.advanceProofUrls.length > 0) {
+    advanceProofUrls = storedAdvance.advanceProofUrls;
+  } else if (storedAdvance?.advanceProofUrl) {
+    advanceProofUrls = [storedAdvance.advanceProofUrl];
+  } else if (po.paymentProofUrl) {
+    advanceProofUrls = [po.paymentProofUrl];
+  }
+
+  // Collect all final settlement proof URLs
+  let finalSettlementProofUrls: string[] = [];
+  if (Array.isArray(storedSettlement?.finalSettlementProofUrls) && storedSettlement.finalSettlementProofUrls.length > 0) {
+    finalSettlementProofUrls = storedSettlement.finalSettlementProofUrls;
+  } else if (storedSettlement?.finalSettlementProofUrl) {
+    finalSettlementProofUrls = [storedSettlement.finalSettlementProofUrl];
+  }
+
   const hasAdvanceSlip = Boolean(
+    advanceProofUrls.length > 0 ||
     storedAdvance?.advanceProofUrl ||
     po.paymentProofUrl
   );
@@ -178,7 +199,8 @@ export function enrichPOWithSettlementDetails(po: any): any {
     advancePaymentMode: storedAdvance?.advancePaymentMode || 'Bank Transfer (RTGS / NEFT)',
     advancePaymentUtr: storedAdvance?.advancePaymentUtr || po.paymentProofNotes || 'RTGS-MANDI-ADV',
     advancePayingHub: storedAdvance?.advancePayingHub || po.orderPersonPlace || 'Warangal Hub',
-    advanceProofUrl: storedAdvance?.advanceProofUrl || null,
+    advanceProofUrl: advanceProofUrls[0] || storedAdvance?.advanceProofUrl || null,
+    advanceProofUrls,
     advanceNotes: storedAdvance?.advanceNotes || 'Consignment advance payment cleared for mandi transit',
     advanceDisbursedAt: storedAdvance?.advanceDisbursedAt || (po.dispatchDate ? new Date(po.dispatchDate).toISOString() : new Date().toISOString()),
     advanceDisbursedBy: storedAdvance?.advanceDisbursedBy || 'Safal Regional Hub Accounts',
@@ -200,7 +222,8 @@ export function enrichPOWithSettlementDetails(po: any): any {
     finalPaymentMode: storedSettlement?.finalPaymentMode || (settlementCompleted ? 'Bank Transfer (RTGS / NEFT)' : undefined),
     finalPaymentUtr: storedSettlement?.finalPaymentUtr || (settlementCompleted ? 'RTGS-MANDI-SETTLE' : undefined),
     finalSettlingHub: storedSettlement?.finalSettlingHub || po.orderPersonPlace || 'Warangal Hub',
-    finalSettlementProofUrl: storedSettlement?.finalSettlementProofUrl || null,
+    finalSettlementProofUrl: finalSettlementProofUrls[0] || storedSettlement?.finalSettlementProofUrl || null,
+    finalSettlementProofUrls,
     finalSettlementNotes: storedSettlement?.finalSettlementNotes || (settlementCompleted ? 'Cleared after Safal Mandi Sales Realization & Settlements' : undefined),
     settledAt: storedSettlement?.settledAt || (settlementCompleted ? new Date().toISOString() : undefined),
     settledBy: storedSettlement?.settledBy || (settlementCompleted ? 'Safal Admin' : undefined),
