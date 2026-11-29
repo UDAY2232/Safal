@@ -129,6 +129,12 @@ export const PurchaseOrdersPage: React.FC<PurchaseOrdersPageProps> = ({
     return () => clearInterval(interval);
   }, [status, financialStatus]);
 
+  useEffect(() => {
+    if (isVendor && (activeSection === 'vendor' || activeSection === 'admin')) {
+      setActiveSection('all');
+    }
+  }, [isVendor, activeSection]);
+
   // Deep-link from System Notifications: auto-search and open modal
   useEffect(() => {
     if (initialOpenProof) {
@@ -435,11 +441,11 @@ export const PurchaseOrdersPage: React.FC<PurchaseOrdersPageProps> = ({
                 : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
             }`}
           >
-            <ShoppingCart size={15} /> {isCD ? `All Customer Dues (${orders.length})` : `All Purchase Orders (${orders.length})`}
+            <ShoppingCart size={15} /> {isCD ? `All Customer Dues (${orders.length})` : (isVendor ? `My Purchase Orders (${orders.length})` : `All Purchase Orders (${orders.length})`)}
           </button>
 
-          {/* Tab 2: Vendor-Created POs Section */}
-          {!isCD && (
+          {/* Tab 2: Vendor-Created POs Section (Admin / Accountant Only) */}
+          {!isCD && !isVendor && (
             <button
               type="button"
               onClick={() => setActiveSection('vendor')}
@@ -456,8 +462,8 @@ export const PurchaseOrdersPage: React.FC<PurchaseOrdersPageProps> = ({
             </button>
           )}
 
-          {/* Tab 3: Admin-Created POs Section */}
-          {!isCD && (
+          {/* Tab 3: Admin-Created POs Section (Admin / Accountant Only) */}
+          {!isCD && !isVendor && (
             <button
               type="button"
               onClick={() => setActiveSection('admin')}
@@ -538,7 +544,7 @@ export const PurchaseOrdersPage: React.FC<PurchaseOrdersPageProps> = ({
           )}
         </div>
 
-        {activeSection === 'vendor' && (
+        {!isVendor && activeSection === 'vendor' && (
           <div className="text-xs text-emerald-900 font-bold px-3 py-1.5 bg-emerald-50/80 rounded-xl border border-emerald-300 flex items-center justify-between gap-2 whitespace-nowrap mt-1">
             <div className="flex items-center gap-1.5">
               <span className="w-2.5 h-2.5 rounded-full bg-emerald-600 animate-pulse" />
@@ -551,7 +557,7 @@ export const PurchaseOrdersPage: React.FC<PurchaseOrdersPageProps> = ({
             </span>
           </div>
         )}
-        {activeSection === 'admin' && (
+        {!isVendor && activeSection === 'admin' && (
           <div className="text-xs text-gray-800 font-bold px-3 py-1.5 bg-gray-50 rounded-xl border border-gray-300 flex items-center justify-between gap-2 whitespace-nowrap mt-1">
             <div className="flex items-center gap-1.5">
               <span className="w-2.5 h-2.5 rounded-full bg-gray-600" />
