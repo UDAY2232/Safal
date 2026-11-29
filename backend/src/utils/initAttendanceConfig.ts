@@ -1,5 +1,14 @@
 import { prisma } from '../config/db.js';
 
+export const OFFICIAL_OFFICE_LOCATION = {
+  name: 'SAFAL Head Office (Sri Sri Sri Ford Service)',
+  address: 'Sri Sri Sri Ford Service, Kakatiya Colony, Hanamkonda, Telangana – 506011',
+  latitude: 18.0094182,
+  longitude: 79.5793840,
+  allowedRadiusMeters: 100,
+  googleMapsUrl: 'https://www.google.com/maps?q=18.0094182,79.5793840',
+};
+
 export async function ensureAttendancePolicyAndWorkplaces() {
   try {
     // 1. Ensure Attendance Policy Configuration
@@ -10,54 +19,55 @@ export async function ensureAttendancePolicyAndWorkplaces() {
           gracePeriodMinutes: 59, // Under 1 hour is ₹0
           penaltyPerHourAmount: 100, // ₹100 per hour
           requireGps: true,
-          maxAllowedAccuracyMeters: 150,
+          maxAllowedAccuracyMeters: 100, // Maximum allowed GPS accuracy radius in meters
         },
       });
       console.log('[Attendance Policy] Seeded default late arrival penalty policy (₹100/hr, <60m grace).');
+    } else if (existingPolicy.maxAllowedAccuracyMeters > 100) {
+      await prisma.attendancePolicyConfig.update({
+        where: { id: existingPolicy.id },
+        data: { maxAllowedAccuracyMeters: 100 },
+      });
     }
 
-    // 2. Ensure Default Authorized Workplace Geofences
-    const defaultWorkplaces = [
-      {
-        name: 'SAFAL Head Office & Operations Facility',
-        address: '3-4-693/5/1/A/1, Raipura, Kakatiya colony, Hanamkonda, Telangana, 506011',
-        latitude: 18.0065,
-        longitude: 79.5584,
-        allowedRadiusMeters: 100,
+    // 2. Ensure Official Authorized Attendance Geofence
+    // Location: Sri Sri Sri Ford Service, Kakatiya Colony, Hanamkonda, Telangana – 506011
+    // Latitude: 18.0094182, Longitude: 79.5793840, Radius: 100m
+    const officialWp = await prisma.workplaceLocation.findFirst({
+      where: {
+        OR: [
+          { name: OFFICIAL_OFFICE_LOCATION.name },
+          { name: 'SAFAL Head Office & Operations Facility' },
+          { address: { contains: 'Kakatiya colony', mode: 'insensitive' } },
+        ],
       },
-      {
-        name: 'Warangal Regional Hub & Cold Storage',
-        address: 'Industrial Estate, Warangal, Telangana, 506007',
-        latitude: 17.9784,
-        longitude: 79.5941,
-        allowedRadiusMeters: 150,
-      },
-      {
-        name: 'Hyderabad Regional Logistics Hub',
-        address: 'Kothapet Fruit Market, Dilsukhnagar, Hyderabad, 500035',
-        latitude: 17.3688,
-        longitude: 78.5392,
-        allowedRadiusMeters: 200,
-      },
-    ];
+    });
 
-    for (const wp of defaultWorkplaces) {
-      const exists = await prisma.workplaceLocation.findUnique({
-        where: { name: wp.name },
+    if (officialWp) {
+      await prisma.workplaceLocation.update({
+        where: { id: officialWp.id },
+        data: {
+          name: OFFICIAL_OFFICE_LOCATION.name,
+          address: OFFICIAL_OFFICE_LOCATION.address,
+          latitude: OFFICIAL_OFFICE_LOCATION.latitude,
+          longitude: OFFICIAL_OFFICE_LOCATION.longitude,
+          allowedRadiusMeters: 100,
+          isActive: true,
+        },
       });
-      if (!exists) {
-        await prisma.workplaceLocation.create({
-          data: {
-            name: wp.name,
-            address: wp.address,
-            latitude: wp.latitude,
-            longitude: wp.longitude,
-            allowedRadiusMeters: wp.allowedRadiusMeters,
-            isActive: true,
-          },
-        });
-        console.log(`[Workplace Geofence] Created workplace location: ${wp.name}`);
-      }
+      console.log(`[Workplace Geofence] Updated official workplace location to Sri Sri Sri Ford Service: ${OFFICIAL_OFFICE_LOCATION.latitude}, ${OFFICIAL_OFFICE_LOCATION.longitude}`);
+    } else {
+      await prisma.workplaceLocation.create({
+        data: {
+          name: OFFICIAL_OFFICE_LOCATION.name,
+          address: OFFICIAL_OFFICE_LOCATION.address,
+          latitude: OFFICIAL_OFFICE_LOCATION.latitude,
+          longitude: OFFICIAL_OFFICE_LOCATION.longitude,
+          allowedRadiusMeters: 100,
+          isActive: true,
+        },
+      });
+      console.log(`[Workplace Geofence] Created official workplace location: ${OFFICIAL_OFFICE_LOCATION.name}`);
     }
   } catch (e) {
     console.warn('[Attendance Policy] Error initializing attendance config:', e);

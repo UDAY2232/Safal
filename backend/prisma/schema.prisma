@@ -525,7 +525,7 @@ model AttendanceRecord {
   clockInIp            String?
   notes                String?
 
-  // GPS & Geofence Verification Fields
+  // GPS & Geofence Verification Fields (Office In)
   latitude             Decimal?                      @db.Decimal(10, 7)
   longitude            Decimal?                      @db.Decimal(10, 7)
   gpsAccuracyMeters    Decimal?                      @db.Decimal(8, 2)
@@ -534,6 +534,13 @@ model AttendanceRecord {
   workplaceName        String?
   distanceMeters       Int?
   locationStatus       String                        @default("VERIFIED") // VERIFIED, OUT_OF_BOUNDS, GPS_ACCURACY_LOW, MANUAL_EXCEPTION
+
+  // GPS & Geofence Verification Fields (Office Out)
+  clockOutLatitude          Decimal?                 @db.Decimal(10, 7)
+  clockOutLongitude         Decimal?                 @db.Decimal(10, 7)
+  clockOutGpsAccuracyMeters Decimal?                 @db.Decimal(8, 2)
+  clockOutDistanceMeters    Int?
+  clockOutLocationStatus    String?                  @default("VERIFIED") // VERIFIED, OUT_OF_BOUNDS, GPS_ACCURACY_LOW
 
   // Shift & Late Arrival Penalty Fields
   assignedShiftName    String?

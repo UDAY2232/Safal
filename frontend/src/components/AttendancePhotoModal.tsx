@@ -5,16 +5,26 @@ import {
   RotateCcw,
   CheckCircle2,
   AlertTriangle,
-  Upload,
   MapPin,
   Clock,
-  ShieldCheck,
   Compass,
   Navigation,
   RefreshCw,
+  ExternalLink,
+  ShieldCheck,
+  ShieldAlert,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { api } from '../services/api';
+
+export const OFFICIAL_OFFICE_LOCATION = {
+  name: 'SAFAL Head Office (Sri Sri Sri Ford Service)',
+  address: 'Sri Sri Sri Ford Service, Kakatiya Colony, Hanamkonda, Telangana – 506011',
+  latitude: 18.0094182,
+  longitude: 79.5793840,
+  allowedRadiusMeters: 100,
+  googleMapsUrl: 'https://www.google.com/maps?q=18.0094182,79.5793840',
+};
 
 export interface GpsLocationData {
   latitude?: number;
@@ -59,15 +69,13 @@ export const AttendancePhotoModal: React.FC<AttendancePhotoModalProps> = ({
 
   // GPS State
   const [gpsStatus, setGpsStatus] = useState<'locating' | 'ready' | 'error' | 'denied'>('locating');
-  const [gpsError, setGpsError] = useState<string | null>(null);
   const [coords, setCoords] = useState<{ latitude: number; longitude: number; accuracy: number } | null>(null);
-  const [workplaces, setWorkplaces] = useState<any[]>([]);
-  const [nearestWorkplace, setNearestWorkplace] = useState<any | null>(null);
-  const [distanceToWorkplace, setDistanceToWorkplace] = useState<number | null>(null);
+  const [distanceToOffice, setDistanceToOffice] = useState<number | null>(null);
   const [isInGeofence, setIsInGeofence] = useState<boolean | null>(null);
+  const [isAccuracyPoor, setIsAccuracyPoor] = useState<boolean>(false);
+  const [serverOffice, setServerOffice] = useState<any>(OFFICIAL_OFFICE_LOCATION);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   // Update clock string for live watermark preview
   useEffect(() => {
@@ -91,44 +99,58 @@ export const AttendancePhotoModal: React.FC<AttendancePhotoModalProps> = ({
     return () => clearInterval(interval);
   }, []);
 
-  // Fetch workplace geofences
+  // Fetch official workplace geofences from backend
   useEffect(() => {
     if (!isOpen) return;
     api
       .getWorkplaces()
       .then((res) => {
-        if (res?.workplaces) {
-          setWorkplaces(res.workplaces);
+        if (res?.officialOfficeLocation) {
+          setServerOffice(res.officialOfficeLocation);
         }
       })
       .catch((err) => console.warn('Could not fetch workplaces:', err));
   }, [isOpen]);
 
-  // Request high-accuracy GPS position
+  // Request fresh high-accuracy GPS position
   const requestGpsPosition = () => {
     if (!navigator.geolocation) {
       setGpsStatus('error');
-      setGpsError('Geolocation is not supported by your browser.');
       return;
     }
 
     setGpsStatus('locating');
-    setGpsError(null);
+    setCoords(null);
+    setDistanceToOffice(null);
+    setIsInGeofence(null);
+    setIsAccuracyPoor(false);
 
     navigator.geolocation.getCurrentPosition(
       (pos) => {
         const { latitude, longitude, accuracy } = pos.coords;
         setCoords({ latitude, longitude, accuracy });
         setGpsStatus('ready');
+
+        // Check GPS accuracy (max allowed: 100 meters)
+        const accuracyPoor = accuracy > 100;
+        setIsAccuracyPoor(accuracyPoor);
+
+        // Always compare employee GPS coordinates against the fixed company location:
+        // Sri Sri Sri Ford Service, Kakatiya Colony, Hanamkonda (18.0094182, 79.5793840)
+        const officeLat = Number(serverOffice?.latitude || OFFICIAL_OFFICE_LOCATION.latitude);
+        const officeLng = Number(serverOffice?.longitude || OFFICIAL_OFFICE_LOCATION.longitude);
+        const radius = Number(serverOffice?.allowedRadiusMeters || OFFICIAL_OFFICE_LOCATION.allowedRadiusMeters || 100);
+
+        const dist = calculateDistance(latitude, longitude, officeLat, officeLng);
+        setDistanceToOffice(dist);
+        setIsInGeofence(dist <= radius && !accuracyPoor);
       },
       (err) => {
         console.warn('GPS error:', err);
         if (err.code === err.PERMISSION_DENIED) {
           setGpsStatus('denied');
-          setGpsError('Location permission denied. Please enable GPS location in your browser settings.');
         } else {
           setGpsStatus('error');
-          setGpsError(`Unable to acquire GPS position: ${err.message}`);
         }
       },
       {
@@ -138,49 +160,6 @@ export const AttendancePhotoModal: React.FC<AttendancePhotoModalProps> = ({
       }
     );
   };
-
-  // Evaluate geofence when coordinates or workplaces update
-  useEffect(() => {
-    if (!coords) return;
-
-    // Default SAFAL coordinates if workplaces list empty
-    const locationsToTest = workplaces.length > 0 ? workplaces : [
-      {
-        id: 'default-hq',
-        name: 'SAFAL Head Office & Operations Facility',
-        address: '3-4-693/5/1/A/1, Raipura, Kakatiya colony, Hanamkonda',
-        latitude: 18.0065,
-        longitude: 79.5584,
-        allowedRadiusMeters: 100,
-      },
-    ];
-
-    let nearest = locationsToTest[0];
-    let minD = calculateDistance(
-      coords.latitude,
-      coords.longitude,
-      Number(nearest.latitude),
-      Number(nearest.longitude)
-    );
-
-    for (let i = 1; i < locationsToTest.length; i++) {
-      const wp = locationsToTest[i];
-      const d = calculateDistance(
-        coords.latitude,
-        coords.longitude,
-        Number(wp.latitude),
-        Number(wp.longitude)
-      );
-      if (d < minD) {
-        minD = d;
-        nearest = wp;
-      }
-    }
-
-    setNearestWorkplace(nearest);
-    setDistanceToWorkplace(minD);
-    setIsInGeofence(minD <= (nearest.allowedRadiusMeters || 100));
-  }, [coords, workplaces]);
 
   // Start webcam and GPS when modal opens
   useEffect(() => {
@@ -204,7 +183,7 @@ export const AttendancePhotoModal: React.FC<AttendancePhotoModalProps> = ({
     setCameraError(null);
     try {
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-        throw new Error('Camera access not supported by your browser. Please use file capture below.');
+        throw new Error('Camera access not supported by your browser');
       }
       const mediaStream = await navigator.mediaDevices.getUserMedia({
         video: {
@@ -220,9 +199,8 @@ export const AttendancePhotoModal: React.FC<AttendancePhotoModalProps> = ({
       }
     } catch (err: any) {
       console.warn('Webcam permission error:', err);
-      setCameraError(
-        'Camera permission was denied or camera is unavailable. You can capture or upload an office photo using the device camera button below.'
-      );
+      // Requirement 5: Camera permission is required for attendance verification.
+      setCameraError('Camera permission is required for attendance verification.');
     }
   };
 
@@ -235,9 +213,9 @@ export const AttendancePhotoModal: React.FC<AttendancePhotoModalProps> = ({
 
   /**
    * Stamps real-time timestamp, staff name, GPS coordinates, and workplace geofence info
-   * directly onto the photo
+   * directly onto the fresh captured selfie (strictly live camera).
    */
-  const stampPhotoWatermark = (imageElement: HTMLVideoElement | HTMLImageElement): string => {
+  const stampPhotoWatermark = (imageElement: HTMLVideoElement): string => {
     const canvas = document.createElement('canvas');
     const width = 640;
     const height = 480;
@@ -246,56 +224,56 @@ export const AttendancePhotoModal: React.FC<AttendancePhotoModalProps> = ({
     const ctx = canvas.getContext('2d');
     if (!ctx) return '';
 
-    // Draw the camera frame / image
+    // Draw the live camera frame
     ctx.drawImage(imageElement, 0, 0, width, height);
 
-    // Draw dark translucent banner at the bottom for tamper-proof watermark
-    const bannerHeight = 98;
-    ctx.fillStyle = 'rgba(6, 45, 25, 0.90)';
+    // Draw dark translucent banner at bottom for tamper-proof watermark
+    const bannerHeight = 100;
+    ctx.fillStyle = 'rgba(6, 45, 25, 0.92)';
     ctx.fillRect(0, height - bannerHeight, width, bannerHeight);
 
-    // Accent line above banner
-    ctx.fillStyle = isInGeofence ? '#10B981' : '#F59E0B';
-    ctx.fillRect(0, height - bannerHeight, width, 3);
+    // Accent line above banner (Green if verified, Amber if outside)
+    ctx.fillStyle = isInGeofence ? '#10B981' : '#EF4444';
+    ctx.fillRect(0, height - bannerHeight, width, 4);
 
-    // Stamp text: Brand & Timestamp
+    // Header: Brand & Timestamp
     ctx.fillStyle = '#FFFFFF';
-    ctx.font = 'bold 14px sans-serif';
-    ctx.fillText('SAFAL EXPORT AND IMPORT PVT LTD', 16, height - 72);
+    ctx.font = 'bold 13px sans-serif';
+    ctx.fillText('SAFAL EXPORT AND IMPORT PVT LTD', 16, height - 74);
 
     ctx.fillStyle = '#6EE7B7';
-    ctx.font = 'bold 12px monospace';
-    ctx.fillText(`📅 ${currentTimeStr}`, 16, height - 52);
+    ctx.font = 'bold 11px monospace';
+    ctx.fillText(`📅 ${currentTimeStr}`, 16, height - 56);
 
-    // Stamp text: Staff Info & Shift
+    // Staff Info & Punch Type
     const staffId = user?.employee?.employeeId || user?.accountantProfile?.accountantId || 'STAFF';
     ctx.fillStyle = '#F3F4F6';
     ctx.font = '11px sans-serif';
     ctx.fillText(
-      `👤 ${user?.name || 'Employee'} (${staffId}) · ${type === 'in' ? 'PUNCH IN (ARRIVAL)' : 'PUNCH OUT (DEPARTURE)'}`,
+      `👤 ${user?.name || 'Employee'} (${staffId}) · ${type === 'in' ? 'OFFICE IN (ARRIVAL)' : 'OFFICE OUT (DEPARTURE)'}`,
       16,
-      height - 32
+      height - 38
     );
 
-    // Stamp text: GPS verification coordinates & geofence distance
-    ctx.fillStyle = coords ? (isInGeofence ? '#A7F3D0' : '#FDE68A') : '#D1D5DB';
+    // GPS Details: Coords, Accuracy & Distance to Ford Service Pin
+    ctx.fillStyle = coords ? (isInGeofence ? '#A7F3D0' : '#FECACA') : '#D1D5DB';
     ctx.font = '10px monospace';
     const gpsText = coords
-      ? `📍 GPS: ${coords.latitude.toFixed(5)}, ${coords.longitude.toFixed(5)} (±${Math.round(coords.accuracy)}m) · ${nearestWorkplace?.name || 'SAFAL Hub'} (${distanceToWorkplace ?? 0}m)`
+      ? `📍 GPS: ${coords.latitude.toFixed(6)}, ${coords.longitude.toFixed(6)} (±${Math.round(coords.accuracy)}m) · ${distanceToOffice ?? 0}m from Sri Sri Sri Ford Service`
       : '📍 GPS: Locating Device Coordinates...';
-    ctx.fillText(gpsText, 16, height - 12);
+    ctx.fillText(gpsText, 16, height - 16);
 
-    // Stamp badge on right: Verified status
+    // Right-hand verification badge
     ctx.textAlign = 'right';
-    ctx.fillStyle = isInGeofence ? '#10B981' : '#F59E0B';
+    ctx.fillStyle = isInGeofence ? '#10B981' : '#EF4444';
     ctx.font = 'bold 11px sans-serif';
-    ctx.fillText(isInGeofence ? '✔ GEOFENCE VERIFIED' : '⚠ GEOFENCE PENDING', width - 16, height - 68);
+    ctx.fillText(isInGeofence ? '✔ GEOFENCE VERIFIED (<=100m)' : '✖ OUTSIDE GEOFENCE (>100m)', width - 16, height - 70);
 
     ctx.fillStyle = '#A7F3D0';
     ctx.font = '10px sans-serif';
-    ctx.fillText(nearestWorkplace?.name ? `${nearestWorkplace.name.slice(0, 28)}` : 'Raipura, Hanamkonda', width - 16, height - 48);
+    ctx.fillText('Sri Sri Sri Ford Service, Hanamkonda', width - 16, height - 50);
 
-    return canvas.toDataURL('image/jpeg', 0.9);
+    return canvas.toDataURL('image/jpeg', 0.92);
   };
 
   const handleCaptureFromVideo = () => {
@@ -305,42 +283,23 @@ export const AttendancePhotoModal: React.FC<AttendancePhotoModalProps> = ({
     stopCamera();
   };
 
-  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-
-    const reader = new FileReader();
-    reader.onload = (event) => {
-      const img = new Image();
-      img.onload = () => {
-        const stamped = stampPhotoWatermark(img);
-        setCapturedPhoto(stamped);
-        stopCamera();
-      };
-      img.src = event.target?.result as string;
-    };
-    reader.readAsDataURL(file);
-  };
-
   const handleRetake = () => {
     setCapturedPhoto(null);
     startCamera();
   };
 
   const handleConfirmSubmit = async () => {
-    if (!capturedPhoto) return;
+    if (!capturedPhoto || !isInGeofence) return;
 
-    const locationName = nearestWorkplace?.name
-      ? `${nearestWorkplace.name} (GPS Verified)`
-      : 'SAFAL Operations Facility, Hanamkonda';
+    const locationName = `${serverOffice?.name || OFFICIAL_OFFICE_LOCATION.name} (GPS Verified ${distanceToOffice}m)`;
 
     const gpsData: GpsLocationData = {
       latitude: coords?.latitude,
       longitude: coords?.longitude,
       accuracy: coords?.accuracy,
-      workplaceLocationId: nearestWorkplace?.id,
-      workplaceName: nearestWorkplace?.name,
-      distanceMeters: distanceToWorkplace ?? undefined,
+      workplaceLocationId: serverOffice?.id,
+      workplaceName: serverOffice?.name || OFFICIAL_OFFICE_LOCATION.name,
+      distanceMeters: distanceToOffice ?? undefined,
     };
 
     await onSubmit(capturedPhoto, locationName, gpsData);
@@ -348,6 +307,27 @@ export const AttendancePhotoModal: React.FC<AttendancePhotoModalProps> = ({
   };
 
   if (!isOpen) return null;
+
+  // Compute status message in accordance with Section 5 requirements
+  let statusMessage = '';
+  let statusBadgeTone = 'blue';
+
+  if (gpsStatus === 'denied' || gpsStatus === 'error') {
+    statusMessage = 'Please enable device location to continue.';
+    statusBadgeTone = 'rose';
+  } else if (gpsStatus === 'locating') {
+    statusMessage = 'Acquiring high-accuracy GPS coordinates...';
+    statusBadgeTone = 'blue';
+  } else if (isAccuracyPoor) {
+    statusMessage = 'Unable to verify your location accurately. Please retry outdoors.';
+    statusBadgeTone = 'amber';
+  } else if (isInGeofence) {
+    statusMessage = 'Location verified. You can mark attendance.';
+    statusBadgeTone = 'green';
+  } else {
+    statusMessage = 'Attendance denied. You must be physically present at the approved SAFAL office location.';
+    statusBadgeTone = 'rose';
+  }
 
   return (
     <div className="modal-backdrop">
@@ -357,15 +337,13 @@ export const AttendancePhotoModal: React.FC<AttendancePhotoModalProps> = ({
           <div>
             <div className="flex items-center gap-2 text-emerald-700 text-xs font-bold uppercase tracking-wider mb-1">
               <Camera size={15} />
-              <span>{type === 'in' ? 'GPS Workplace Verification & Photo' : 'Office Departure Verification'}</span>
+              <span>{type === 'in' ? 'Exact GPS Geofencing · Office In' : 'Exact GPS Geofencing · Office Out'}</span>
             </div>
             <h2 className="text-xl font-extrabold text-gray-900">
-              {type === 'in' ? 'Record Office Arrival (GPS Verified IN)' : 'Record Office Departure (Office Out)'}
+              {type === 'in' ? 'Record Arrival (Office In)' : 'Record Departure (Office Out)'}
             </h2>
             <p className="text-xs text-gray-500 mt-0.5">
-              {type === 'in'
-                ? 'Your device GPS coordinates and live photo verify attendance within the registered workplace geofence. Lateness is calculated from your assigned shift.'
-                : 'Take a live departure photo to complete your daily shift hours and conclude attendance.'}
+              Attendance is strictly restricted to <strong>100 metres</strong> within Sri Sri Sri Ford Service, Kakatiya Colony, Hanamkonda.
             </p>
           </div>
           <button
@@ -378,90 +356,121 @@ export const AttendancePhotoModal: React.FC<AttendancePhotoModalProps> = ({
 
         {/* Content Body */}
         <div className="overflow-y-auto flex-1 py-3 space-y-3 text-xs">
-          {/* GPS Live Geofence Banner */}
+          {/* Reference Location Info Card */}
+          <div className="p-2.5 bg-emerald-50/70 border border-emerald-200 rounded-xl flex items-center justify-between gap-2 text-xs">
+            <div className="flex items-center gap-2 min-w-0">
+              <MapPin size={16} className="text-emerald-700 shrink-0" />
+              <div className="truncate">
+                <span className="font-bold text-emerald-950 block truncate">
+                  Approved Location: {OFFICIAL_OFFICE_LOCATION.name}
+                </span>
+                <span className="text-[11px] text-emerald-800">
+                  {OFFICIAL_OFFICE_LOCATION.address} (Radius: 100m)
+                </span>
+              </div>
+            </div>
+            <a
+              href={OFFICIAL_OFFICE_LOCATION.googleMapsUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="px-2.5 py-1 rounded-lg bg-white border border-emerald-300 text-emerald-800 text-[11px] font-bold hover:bg-emerald-100 transition inline-flex items-center gap-1 shrink-0"
+              title="Open office pin on Google Maps"
+            >
+              <span>Map Pin</span>
+              <ExternalLink size={11} />
+            </a>
+          </div>
+
+          {/* Section 5: Exact Attendance Restriction Banner */}
           <div
-            className={`p-3 rounded-xl border flex items-center justify-between gap-3 text-xs ${
-              gpsStatus === 'ready'
-                ? isInGeofence
-                  ? 'bg-emerald-50/80 border-emerald-300 text-emerald-950'
-                  : 'bg-amber-50 border-amber-300 text-amber-950'
-                : gpsStatus === 'locating'
-                ? 'bg-blue-50 border-blue-200 text-blue-900'
-                : 'bg-rose-50 border-rose-300 text-rose-900'
+            className={`p-3.5 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs ${
+              statusBadgeTone === 'green'
+                ? 'bg-emerald-50 border-emerald-300 text-emerald-950'
+                : statusBadgeTone === 'amber'
+                ? 'bg-amber-50 border-amber-300 text-amber-950'
+                : statusBadgeTone === 'rose'
+                ? 'bg-rose-50 border-rose-300 text-rose-950'
+                : 'bg-blue-50 border-blue-200 text-blue-900'
             }`}
           >
-            <div className="flex items-center gap-2.5">
+            <div className="flex items-start gap-2.5">
               <div
-                className={`w-8 h-8 rounded-lg flex items-center justify-center font-bold text-white ${
-                  gpsStatus === 'ready'
-                    ? isInGeofence
-                      ? 'bg-emerald-600'
-                      : 'bg-amber-500'
-                    : gpsStatus === 'locating'
-                    ? 'bg-blue-600'
-                    : 'bg-rose-600'
+                className={`w-8 h-8 rounded-lg flex items-center justify-center font-bold text-white shrink-0 mt-0.5 ${
+                  statusBadgeTone === 'green'
+                    ? 'bg-emerald-600'
+                    : statusBadgeTone === 'amber'
+                    ? 'bg-amber-500'
+                    : statusBadgeTone === 'rose'
+                    ? 'bg-rose-600'
+                    : 'bg-blue-600'
                 }`}
               >
                 {gpsStatus === 'locating' ? (
                   <RefreshCw size={16} className="animate-spin" />
+                ) : isInGeofence ? (
+                  <ShieldCheck size={18} />
                 ) : (
-                  <Compass size={16} />
+                  <ShieldAlert size={18} />
                 )}
               </div>
               <div>
-                <div className="font-extrabold flex items-center gap-2">
-                  <span>
-                    {gpsStatus === 'ready'
-                      ? isInGeofence
-                        ? `Inside Workplace Geofence (${distanceToWorkplace}m away)`
-                        : `Outside Authorized Geofence (${distanceToWorkplace}m away)`
-                      : gpsStatus === 'locating'
-                      ? 'Acquiring High-Accuracy GPS Fix...'
-                      : 'GPS Location Unavailable'}
-                  </span>
-                  {gpsStatus === 'ready' && (
-                    <span className="text-[10px] px-1.5 py-0.5 rounded-full font-mono bg-white/70 border border-current">
-                      ±{Math.round(coords?.accuracy || 0)}m
+                <div className="font-black text-sm flex items-center gap-2 flex-wrap">
+                  <span>{statusMessage}</span>
+                  {coords && (
+                    <span className="text-[10px] px-1.5 py-0.5 rounded-full font-mono bg-white/80 border border-current">
+                      GPS Accuracy: ±{Math.round(coords.accuracy)}m
                     </span>
                   )}
                 </div>
-                <p className="text-[11px] opacity-85 mt-0.5">
-                  {nearestWorkplace
-                    ? `${nearestWorkplace.name} · Allowed radius: ${nearestWorkplace.allowedRadiusMeters || 100}m`
-                    : 'Locating closest SAFAL office or warehouse...'}
-                </p>
+                <div className="text-[11px] mt-1 space-y-0.5 opacity-90">
+                  {coords ? (
+                    <div>
+                      <span>Your GPS: <b>{coords.latitude.toFixed(6)}, {coords.longitude.toFixed(6)}</b></span>
+                      {distanceToOffice !== null && (
+                        <span className="ml-2">
+                          · Distance from Office: <b className={isInGeofence ? 'text-emerald-800' : 'text-rose-700'}>{distanceToOffice} metres</b> (Max: 100m)
+                        </span>
+                      )}
+                    </div>
+                  ) : (
+                    <span>Requesting high-accuracy device GPS coordinates...</span>
+                  )}
+                </div>
               </div>
             </div>
 
             <button
               type="button"
               onClick={requestGpsPosition}
-              className="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-white shadow-xs border border-gray-200 hover:bg-gray-50 flex items-center gap-1 transition"
-              title="Refresh GPS"
+              className="px-3 py-1.5 rounded-lg text-xs font-bold bg-white shadow-xs border border-gray-300 hover:bg-gray-50 flex items-center justify-center gap-1.5 transition shrink-0 self-start sm:self-center"
+              title="Refresh GPS Position"
             >
-              <Navigation size={12} />
+              <Navigation size={13} />
               <span>Retry GPS</span>
             </button>
           </div>
 
-          {/* Viewport / Photo Frame */}
-          <div className="relative w-full aspect-4/3 max-h-[330px] bg-black rounded-2xl overflow-hidden border-2 border-emerald-700/40 shadow-inner flex items-center justify-center">
+          {/* Viewport / Live Selfie Camera Frame (Strictly Live Camera, No File Upload) */}
+          <div className="relative w-full aspect-4/3 max-h-[320px] bg-black rounded-2xl overflow-hidden border-2 border-emerald-700/40 shadow-inner flex items-center justify-center">
             {capturedPhoto ? (
               <img
                 src={capturedPhoto}
-                alt="Captured Office Selfie"
+                alt="Captured Live Office Selfie"
                 className="w-full h-full object-cover"
               />
             ) : cameraError ? (
               <div className="p-6 text-center text-white space-y-3 max-w-md">
                 <AlertTriangle size={36} className="text-amber-400 mx-auto" />
-                <p className="text-xs text-gray-200">{cameraError}</p>
+                <p className="text-sm font-bold text-rose-300">{cameraError}</p>
+                <p className="text-xs text-gray-300">
+                  To prevent unauthorized proxy attendance, old gallery photo uploads are not permitted. Please allow camera access in your browser and click retry.
+                </p>
                 <button
                   type="button"
-                  onClick={() => fileInputRef.current?.click()}
+                  onClick={startCamera}
                   className="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl font-bold text-xs shadow-md transition inline-flex items-center gap-2"
                 >
-                  <Upload size={16} /> Open Camera / Take Photo
+                  <RefreshCw size={14} /> Retry Camera Permission
                 </button>
               </div>
             ) : (
@@ -475,40 +484,33 @@ export const AttendancePhotoModal: React.FC<AttendancePhotoModalProps> = ({
                   onLoadedMetadata={() => videoRef.current?.play()}
                 />
                 {/* Live Target Reticle Overlay */}
-                <div className="absolute inset-0 pointer-events-none border-2 border-white/20 m-5 rounded-2xl flex flex-col justify-between p-3">
-                  <div className="flex justify-between items-center text-[11px] font-bold text-white bg-black/40 backdrop-blur-xs px-3 py-1 rounded-full w-fit">
+                <div className="absolute inset-0 pointer-events-none border-2 border-white/20 m-4 rounded-2xl flex flex-col justify-between p-3">
+                  <div className="flex justify-between items-center text-[11px] font-bold text-white bg-black/50 backdrop-blur-xs px-3 py-1 rounded-full w-fit">
                     <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse mr-2" />
-                    <span>Live Camera · {currentTimeStr}</span>
+                    <span>Live Camera Selfie · {currentTimeStr}</span>
                   </div>
-                  <div className="text-[11px] text-emerald-200 text-center bg-black/50 backdrop-blur-xs py-1 rounded-lg">
-                    Look at the camera and click Capture Office Photo
+                  <div className="text-[11px] text-emerald-200 text-center bg-black/60 backdrop-blur-xs py-1.5 px-3 rounded-lg">
+                    {isInGeofence
+                      ? '✔ Within 100m geofence! Position your face and capture selfie.'
+                      : '⚠ You must be within 100m of Sri Sri Sri Ford Service to mark attendance.'}
                   </div>
                 </div>
               </>
             )}
-
-            <input
-              type="file"
-              ref={fileInputRef}
-              accept="image/*"
-              capture="user"
-              className="hidden"
-              onChange={handleFileUpload}
-            />
           </div>
 
           {/* Stamped Info Preview Box */}
-          <div className="p-3 bg-emerald-50/70 border border-emerald-200 rounded-xl flex flex-wrap items-center justify-between gap-3 text-xs">
+          <div className="p-3 bg-gray-50 border border-gray-200 rounded-xl flex flex-wrap items-center justify-between gap-3 text-xs">
             <div className="flex items-center gap-2">
               <Clock size={14} className="text-emerald-700" />
               <span className="text-gray-600 font-medium">Punch Timestamp:</span>
-              <span className="font-mono font-bold text-emerald-950">{currentTimeStr}</span>
+              <span className="font-mono font-bold text-gray-900">{currentTimeStr}</span>
             </div>
             <div className="flex items-center gap-2">
-              <MapPin size={14} className="text-emerald-700" />
-              <span className="text-gray-600 font-medium">Nearest Workplace:</span>
-              <span className="font-bold text-emerald-950">
-                {nearestWorkplace?.name || 'SAFAL Raipura Hanamkonda'}
+              <Compass size={14} className="text-emerald-700" />
+              <span className="text-gray-600 font-medium">Permitted Geofence:</span>
+              <span className="font-bold text-gray-900">
+                100m Radius Around Ford Service
               </span>
             </div>
           </div>
@@ -516,15 +518,11 @@ export const AttendancePhotoModal: React.FC<AttendancePhotoModalProps> = ({
 
         {/* Action Controls */}
         <div className="modal-actions pt-3 border-t border-gray-100 flex flex-wrap items-center justify-between gap-2 flex-shrink-0">
-          <div>
-            {!capturedPhoto && (
-              <button
-                type="button"
-                onClick={() => fileInputRef.current?.click()}
-                className="text-xs font-semibold text-gray-600 hover:text-emerald-700 flex items-center gap-1.5 p-2 rounded-lg hover:bg-gray-100 transition"
-              >
-                <Upload size={14} /> Upload from Phone / Device Camera
-              </button>
+          <div className="text-xs text-gray-500">
+            {capturedPhoto && !isInGeofence && (
+              <span className="text-rose-600 font-bold">
+                Cannot submit: Outside 100m geofence ({distanceToOffice}m away).
+              </span>
             )}
           </div>
 
@@ -546,13 +544,24 @@ export const AttendancePhotoModal: React.FC<AttendancePhotoModalProps> = ({
                   disabled={isSubmitting}
                   className="secondary-button !min-h-[40px] flex items-center gap-1.5"
                 >
-                  <RotateCcw size={14} /> Retake
+                  <RotateCcw size={14} /> Retake Selfie
                 </button>
                 <button
                   type="button"
                   onClick={handleConfirmSubmit}
-                  disabled={isSubmitting}
-                  className="primary-button !min-h-[40px] !py-2 !px-4 flex items-center gap-2 shadow-md hover:shadow-lg"
+                  disabled={isSubmitting || !isInGeofence || isAccuracyPoor}
+                  className={`primary-button !min-h-[40px] !py-2 !px-5 flex items-center gap-2 shadow-md transition ${
+                    !isInGeofence || isAccuracyPoor
+                      ? '!bg-gray-400 !border-gray-400 cursor-not-allowed opacity-60'
+                      : 'hover:shadow-lg'
+                  }`}
+                  title={
+                    !isInGeofence
+                      ? 'Attendance denied. You must be physically present at the approved SAFAL office location.'
+                      : isAccuracyPoor
+                      ? 'Unable to verify your location accurately. Please retry outdoors.'
+                      : 'Submit attendance'
+                  }
                 >
                   <CheckCircle2 size={16} />
                   <span>
@@ -568,11 +577,22 @@ export const AttendancePhotoModal: React.FC<AttendancePhotoModalProps> = ({
               <button
                 type="button"
                 onClick={handleCaptureFromVideo}
-                disabled={!stream}
-                className="primary-button !min-h-[40px] !py-2.5 !px-6 flex items-center gap-2 shadow-md hover:shadow-lg cursor-pointer"
+                disabled={!stream || !isInGeofence || isAccuracyPoor}
+                className={`primary-button !min-h-[40px] !py-2.5 !px-6 flex items-center gap-2 shadow-md transition ${
+                  !stream || !isInGeofence || isAccuracyPoor
+                    ? '!bg-gray-400 !border-gray-400 cursor-not-allowed opacity-60'
+                    : 'hover:shadow-lg cursor-pointer'
+                }`}
+                title={
+                  !isInGeofence
+                    ? 'Attendance denied. You must be physically present at the approved SAFAL office location.'
+                    : isAccuracyPoor
+                    ? 'Unable to verify your location accurately. Please retry outdoors.'
+                    : 'Capture live selfie'
+                }
               >
                 <Camera size={16} />
-                <span>Capture Office Selfie</span>
+                <span>Capture Live Selfie</span>
               </button>
             )}
           </div>

@@ -25,6 +25,7 @@ import {
   DollarSign,
   HelpCircle,
   Sliders,
+  ExternalLink,
 } from 'lucide-react';
 import { api } from '../services/api';
 import { AttendancePunchWidget } from '../components/AttendancePunchWidget';
@@ -68,6 +69,9 @@ export const AttendancePage: React.FC<AttendancePageProps> = ({ user }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [rosterData, setRosterData] = useState<any>(null);
   const [rosterLoading, setRosterLoading] = useState(false);
+
+  // Inspection Modal for Admin GPS Geofence & Evidence
+  const [evidenceRecord, setEvidenceRecord] = useState<any | null>(null);
 
   // Admin Penalty Reports & Management state
   const [penaltyReport, setPenaltyReport] = useState<any>(null);
@@ -395,7 +399,29 @@ export const AttendancePage: React.FC<AttendancePageProps> = ({ user }) => {
   // CSV Export
   const handleExportCSV = () => {
     if (activeTab === 'admin' && rosterData?.roster) {
-      const headers = ['Employee Code', 'Full Name', 'Department', 'Designation', 'Status', 'In Time', 'Out Time', 'Duration (Mins)', 'Workplace', 'GPS Lat', 'GPS Lng', 'Late Mins', 'Penalty (₹)'];
+      const headers = [
+        'Employee Code',
+        'Full Name',
+        'Department',
+        'Designation',
+        'Status',
+        'In Time',
+        'Out Time',
+        'Duration (Mins)',
+        'Approved Workplace',
+        'In GPS Lat',
+        'In GPS Lng',
+        'In Distance (m)',
+        'In Accuracy (m)',
+        'In Status',
+        'Out GPS Lat',
+        'Out GPS Lng',
+        'Out Distance (m)',
+        'Out Accuracy (m)',
+        'Out Status',
+        'Late Mins',
+        'Penalty (₹)',
+      ];
       const rows = rosterData.roster.map((r: any) => [
         `"${r.employeeCode}"`,
         `"${r.fullName}"`,
@@ -405,9 +431,17 @@ export const AttendancePage: React.FC<AttendancePageProps> = ({ user }) => {
         `"${r.attendance?.clockInTime ? formatTime(r.attendance.clockInTime) : 'N/A'}"`,
         `"${r.attendance?.clockOutTime ? formatTime(r.attendance.clockOutTime) : 'N/A'}"`,
         `"${r.attendance?.totalMinutes || 0}"`,
-        `"${r.attendance?.workplaceName || 'N/A'}"`,
+        `"${r.attendance?.workplaceName || 'Sri Sri Sri Ford Service'}"`,
         `"${r.attendance?.latitude || ''}"`,
         `"${r.attendance?.longitude || ''}"`,
+        `"${r.attendance?.distanceMeters ?? ''}"`,
+        `"${r.attendance?.gpsAccuracyMeters ? Math.round(Number(r.attendance.gpsAccuracyMeters)) : ''}"`,
+        `"${r.attendance?.locationStatus || ''}"`,
+        `"${r.attendance?.clockOutLatitude || ''}"`,
+        `"${r.attendance?.clockOutLongitude || ''}"`,
+        `"${r.attendance?.clockOutDistanceMeters ?? ''}"`,
+        `"${r.attendance?.clockOutGpsAccuracyMeters ? Math.round(Number(r.attendance.clockOutGpsAccuracyMeters)) : ''}"`,
+        `"${r.attendance?.clockOutLocationStatus || ''}"`,
         `"${r.attendance?.lateMinutes || 0}"`,
         `"${r.attendance?.penaltyAmount || 0}"`,
       ]);
@@ -1003,8 +1037,8 @@ export const AttendancePage: React.FC<AttendancePageProps> = ({ user }) => {
                         <th className="py-3 px-3">Workplace Geofence</th>
                         <th className="py-3 px-3">Status</th>
                         <th className="py-3 px-3">Late Penalty</th>
-                        <th className="py-3 px-3 text-center">Photo Verification</th>
-                        <th className="py-3 px-4">Remarks</th>
+                        <th className="py-3 px-3 text-center">Live Photos</th>
+                        <th className="py-3 px-4 text-center">Verification Evidence</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-gray-100">
@@ -1055,11 +1089,17 @@ export const AttendancePage: React.FC<AttendancePageProps> = ({ user }) => {
                                 {att ? (
                                   <>
                                     <div className="font-semibold text-gray-800 text-[11px] truncate max-w-[150px]">
-                                      {att.workplaceName || 'SAFAL Raipura Hanamkonda'}
+                                      {att.workplaceName || 'Sri Sri Sri Ford Service'}
                                     </div>
                                     <div className="mt-0.5">
                                       {getLocationBadge(att.locationStatus, att.distanceMeters)}
                                     </div>
+                                    {att.latitude && att.longitude && (
+                                      <div className="text-[10px] text-gray-500 font-mono mt-0.5">
+                                        {Number(att.latitude).toFixed(4)}, {Number(att.longitude).toFixed(4)}
+                                        {att.gpsAccuracyMeters ? ` (±${Math.round(Number(att.gpsAccuracyMeters))}m)` : ''}
+                                      </div>
+                                    )}
                                   </>
                                 ) : (
                                   <span className="text-gray-400 text-[10px]">—</span>
@@ -1089,7 +1129,7 @@ export const AttendancePage: React.FC<AttendancePageProps> = ({ user }) => {
                                           photoUrl: att.photoUrl,
                                           title: 'Office Arrival (In) Photo',
                                           time: formatTime(att.clockInTime),
-                                          location: att.location || att.workplaceName,
+                                          location: att.location || att.workplaceName || 'Sri Sri Sri Ford Service',
                                           staffName: staff.fullName,
                                         })
                                       }
@@ -1115,7 +1155,7 @@ export const AttendancePage: React.FC<AttendancePageProps> = ({ user }) => {
                                           photoUrl: att.clockOutPhotoUrl,
                                           title: 'Office Departure (Out) Photo',
                                           time: formatTime(att.clockOutTime),
-                                          location: att.location || att.workplaceName,
+                                          location: att.location || att.workplaceName || 'Sri Sri Sri Ford Service',
                                           staffName: staff.fullName,
                                         })
                                       }
@@ -1138,8 +1178,20 @@ export const AttendancePage: React.FC<AttendancePageProps> = ({ user }) => {
                                   )}
                                 </div>
                               </td>
-                              <td className="py-3 px-4 text-gray-600 text-[11px] max-w-xs truncate">
-                                {att?.notes || (staff.displayStatus === 'ABSENT' ? 'Not clocked in yet' : '')}
+                              <td className="py-3 px-3 text-center">
+                                {att ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => setEvidenceRecord(staff)}
+                                    className="px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-300 font-bold text-[11px] inline-flex items-center gap-1 transition shadow-2xs cursor-pointer"
+                                    title="Inspect exact GPS coordinates, live camera proof & geofence radius"
+                                  >
+                                    <ShieldCheck size={13} className="text-emerald-700" />
+                                    <span>Inspect Evidence</span>
+                                  </button>
+                                ) : (
+                                  <span className="text-gray-400 text-[11px] italic">Not Clocked In</span>
+                                )}
                               </td>
                             </tr>
                           );
@@ -1787,6 +1839,286 @@ export const AttendancePage: React.FC<AttendancePageProps> = ({ user }) => {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* GPS Geofence & Live Photo Evidence Inspection Modal */}
+      {evidenceRecord && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs overflow-y-auto">
+          <div className="bg-white rounded-3xl max-w-4xl w-full p-6 shadow-2xl border border-emerald-200 animate-in fade-in zoom-in duration-150 my-8">
+            <div className="flex items-start justify-between border-b border-gray-100 pb-4">
+              <div>
+                <div className="flex items-center gap-2">
+                  <span className="p-2 rounded-xl bg-emerald-100 text-[#087A3E]">
+                    <ShieldCheck size={22} />
+                  </span>
+                  <div>
+                    <h3 className="text-lg font-black text-gray-900">
+                      GPS Geofence & Photo Verification Evidence
+                    </h3>
+                    <p className="text-xs text-gray-500 font-medium">
+                      Tamper-proof physical attendance audit record for{' '}
+                      <span className="font-bold text-gray-900">{evidenceRecord.fullName}</span> (
+                      <span className="font-mono text-emerald-800">{evidenceRecord.employeeCode}</span> · {evidenceRecord.department})
+                    </p>
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEvidenceRecord(null)}
+                className="p-2 text-gray-400 hover:text-gray-700 hover:bg-gray-100 rounded-full transition cursor-pointer"
+              >
+                <X size={20} />
+              </button>
+            </div>
+
+            {/* Official Approved Geofence Reference Card */}
+            <div className="mt-4 p-3.5 bg-emerald-50/70 rounded-2xl border border-emerald-200 text-xs flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <MapPin className="text-[#087A3E] shrink-0" size={20} />
+                <div>
+                  <div className="font-bold text-emerald-950">
+                    Official Reference Pin: Sri Sri Sri Ford Service, Kakatiya Colony, Hanamkonda – 506011
+                  </div>
+                  <div className="text-[11px] text-emerald-800 font-mono">
+                    Approved Coordinates: 18.0094182, 79.5793840 · Strict Geofence Radius: 100 Metres
+                  </div>
+                </div>
+              </div>
+              <a
+                href="https://www.google.com/maps?q=18.0094182,79.5793840"
+                target="_blank"
+                rel="noreferrer"
+                className="px-3 py-1.5 bg-white text-emerald-900 rounded-xl border border-emerald-300 font-bold text-xs inline-flex items-center gap-1.5 shadow-2xs hover:bg-emerald-100/50 transition"
+              >
+                <ExternalLink size={13} />
+                <span>Open Reference Pin in Google Maps</span>
+              </a>
+            </div>
+
+            {/* In & Out Verification Cards */}
+            {evidenceRecord.attendance ? (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mt-4">
+                {/* Office In Card */}
+                <div className="p-4 rounded-2xl border border-emerald-200 bg-white shadow-2xs space-y-3">
+                  <div className="flex items-center justify-between pb-2 border-b border-gray-100">
+                    <div className="flex items-center gap-2">
+                      <span className="w-2.5 h-2.5 rounded-full bg-emerald-500"></span>
+                      <h4 className="font-bold text-gray-900 text-sm">Office In (Arrival Verification)</h4>
+                    </div>
+                    <span className="font-mono font-bold text-emerald-900 bg-emerald-50 px-2 py-0.5 rounded text-xs">
+                      {evidenceRecord.attendance.clockInTime ? formatTime(evidenceRecord.attendance.clockInTime) : '--:--'}
+                    </span>
+                  </div>
+
+                  {evidenceRecord.attendance.photoUrl ? (
+                    <div className="relative group rounded-xl overflow-hidden border border-emerald-300 bg-gray-900">
+                      <img
+                        src={resolvePhotoUrl(evidenceRecord.attendance.photoUrl)}
+                        alt="Arrival Selfie"
+                        className="w-full h-48 object-cover cursor-pointer group-hover:opacity-90 transition"
+                        onClick={() =>
+                          setLightboxData({
+                            photoUrl: evidenceRecord.attendance.photoUrl,
+                            title: 'Office In (Arrival) Live Verification Selfie',
+                            time: formatTime(evidenceRecord.attendance.clockInTime),
+                            location: evidenceRecord.attendance.workplaceName || 'Sri Sri Sri Ford Service',
+                            staffName: evidenceRecord.fullName,
+                          })
+                        }
+                      />
+                      <div className="absolute top-2 left-2 px-2 py-0.5 rounded bg-emerald-700/90 text-white font-mono text-[10px] font-bold">
+                        Live Webcam Selfie
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="h-48 rounded-xl border-2 border-dashed border-gray-200 flex flex-col items-center justify-center text-gray-400 text-xs">
+                      <Camera size={28} className="mb-1 opacity-50" />
+                      <span>No selfie recorded</span>
+                    </div>
+                  )}
+
+                  <div className="space-y-1.5 text-xs">
+                    <div className="flex justify-between py-1 border-b border-gray-50">
+                      <span className="text-gray-500">Employee GPS Coordinates:</span>
+                      <span className="font-mono font-bold text-gray-900">
+                        {evidenceRecord.attendance.latitude ? `${evidenceRecord.attendance.latitude}, ${evidenceRecord.attendance.longitude}` : 'N/A'}
+                      </span>
+                    </div>
+                    <div className="flex justify-between py-1 border-b border-gray-50">
+                      <span className="text-gray-500">Distance from Office Pin:</span>
+                      <span className="font-mono font-bold text-gray-900">
+                        {evidenceRecord.attendance.distanceMeters !== undefined && evidenceRecord.attendance.distanceMeters !== null
+                          ? `${evidenceRecord.attendance.distanceMeters} metres`
+                          : 'N/A'}
+                      </span>
+                    </div>
+                    <div className="flex justify-between py-1 border-b border-gray-50">
+                      <span className="text-gray-500">Device GPS Accuracy:</span>
+                      <span className="font-mono font-bold text-gray-900">
+                        {evidenceRecord.attendance.gpsAccuracyMeters
+                          ? `±${Math.round(Number(evidenceRecord.attendance.gpsAccuracyMeters))} metres`
+                          : 'N/A'}
+                      </span>
+                    </div>
+                    <div className="flex justify-between py-1 items-center">
+                      <span className="text-gray-500">Geofence Compliance:</span>
+                      {Number(evidenceRecord.attendance.distanceMeters ?? 999) <= 100 ? (
+                        <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-bold text-[11px] inline-flex items-center gap-1">
+                          <CheckCircle2 size={12} />
+                          Verified Inside 100m
+                        </span>
+                      ) : (
+                        <span className="px-2 py-0.5 rounded-full bg-rose-100 text-rose-800 font-bold text-[11px] inline-flex items-center gap-1">
+                          <AlertTriangle size={12} />
+                          Flagged Outside 100m
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  {evidenceRecord.attendance.latitude && evidenceRecord.attendance.longitude && (
+                    <a
+                      href={`https://www.google.com/maps?q=${evidenceRecord.attendance.latitude},${evidenceRecord.attendance.longitude}`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="w-full py-1.5 px-3 bg-gray-50 hover:bg-emerald-50 text-gray-700 hover:text-emerald-900 rounded-xl border border-gray-200 font-bold text-xs inline-flex items-center justify-center gap-1.5 transition cursor-pointer"
+                    >
+                      <MapPin size={13} className="text-emerald-700" />
+                      <span>Inspect GPS Coordinates on Google Maps</span>
+                    </a>
+                  )}
+                </div>
+
+                {/* Office Out Card */}
+                <div className="p-4 rounded-2xl border border-blue-200 bg-white shadow-2xs space-y-3">
+                  <div className="flex items-center justify-between pb-2 border-b border-gray-100">
+                    <div className="flex items-center gap-2">
+                      <span className="w-2.5 h-2.5 rounded-full bg-blue-500"></span>
+                      <h4 className="font-bold text-gray-900 text-sm">Office Out (Departure Verification)</h4>
+                    </div>
+                    <span className="font-mono font-bold text-blue-900 bg-blue-50 px-2 py-0.5 rounded text-xs">
+                      {evidenceRecord.attendance.clockOutTime ? formatTime(evidenceRecord.attendance.clockOutTime) : 'Shift In Progress'}
+                    </span>
+                  </div>
+
+                  {evidenceRecord.attendance.clockOutPhotoUrl ? (
+                    <div className="relative group rounded-xl overflow-hidden border border-blue-300 bg-gray-900">
+                      <img
+                        src={resolvePhotoUrl(evidenceRecord.attendance.clockOutPhotoUrl)}
+                        alt="Departure Selfie"
+                        className="w-full h-48 object-cover cursor-pointer group-hover:opacity-90 transition"
+                        onClick={() =>
+                          setLightboxData({
+                            photoUrl: evidenceRecord.attendance.clockOutPhotoUrl,
+                            title: 'Office Out (Departure) Live Verification Selfie',
+                            time: formatTime(evidenceRecord.attendance.clockOutTime),
+                            location: evidenceRecord.attendance.workplaceName || 'Sri Sri Sri Ford Service',
+                            staffName: evidenceRecord.fullName,
+                          })
+                        }
+                      />
+                      <div className="absolute top-2 left-2 px-2 py-0.5 rounded bg-blue-700/90 text-white font-mono text-[10px] font-bold">
+                        Live Webcam Selfie
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="h-48 rounded-xl border-2 border-dashed border-gray-200 flex flex-col items-center justify-center text-gray-400 text-xs">
+                      <Camera size={28} className="mb-1 opacity-50" />
+                      <span>{evidenceRecord.attendance.clockOutTime ? 'No photo recorded' : 'Awaiting clock-out punch'}</span>
+                    </div>
+                  )}
+
+                  <div className="space-y-1.5 text-xs">
+                    <div className="flex justify-between py-1 border-b border-gray-50">
+                      <span className="text-gray-500">Departure GPS Coordinates:</span>
+                      <span className="font-mono font-bold text-gray-900">
+                        {evidenceRecord.attendance.clockOutLatitude ? `${evidenceRecord.attendance.clockOutLatitude}, ${evidenceRecord.attendance.clockOutLongitude}` : 'N/A'}
+                      </span>
+                    </div>
+                    <div className="flex justify-between py-1 border-b border-gray-50">
+                      <span className="text-gray-500">Distance from Office Pin:</span>
+                      <span className="font-mono font-bold text-gray-900">
+                        {evidenceRecord.attendance.clockOutDistanceMeters !== undefined && evidenceRecord.attendance.clockOutDistanceMeters !== null
+                          ? `${evidenceRecord.attendance.clockOutDistanceMeters} metres`
+                          : 'N/A'}
+                      </span>
+                    </div>
+                    <div className="flex justify-between py-1 border-b border-gray-50">
+                      <span className="text-gray-500">Device GPS Accuracy:</span>
+                      <span className="font-mono font-bold text-gray-900">
+                        {evidenceRecord.attendance.clockOutGpsAccuracyMeters
+                          ? `±${Math.round(Number(evidenceRecord.attendance.clockOutGpsAccuracyMeters))} metres`
+                          : 'N/A'}
+                      </span>
+                    </div>
+                    <div className="flex justify-between py-1 items-center">
+                      <span className="text-gray-500">Geofence Compliance:</span>
+                      {evidenceRecord.attendance.clockOutTime ? (
+                        Number(evidenceRecord.attendance.clockOutDistanceMeters ?? 999) <= 100 ? (
+                          <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-bold text-[11px] inline-flex items-center gap-1">
+                            <CheckCircle2 size={12} />
+                            Verified Inside 100m
+                          </span>
+                        ) : (
+                          <span className="px-2 py-0.5 rounded-full bg-rose-100 text-rose-800 font-bold text-[11px] inline-flex items-center gap-1">
+                            <AlertTriangle size={12} />
+                            Flagged Outside 100m
+                          </span>
+                        )
+                      ) : (
+                        <span className="text-gray-400 italic text-[11px]">Shift Still Active</span>
+                      )}
+                    </div>
+                  </div>
+
+                  {evidenceRecord.attendance.clockOutLatitude && evidenceRecord.attendance.clockOutLongitude && (
+                    <a
+                      href={`https://www.google.com/maps?q=${evidenceRecord.attendance.clockOutLatitude},${evidenceRecord.attendance.clockOutLongitude}`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="w-full py-1.5 px-3 bg-gray-50 hover:bg-blue-50 text-gray-700 hover:text-blue-900 rounded-xl border border-gray-200 font-bold text-xs inline-flex items-center justify-center gap-1.5 transition cursor-pointer"
+                    >
+                      <MapPin size={13} className="text-blue-700" />
+                      <span>Inspect GPS Coordinates on Google Maps</span>
+                    </a>
+                  )}
+                </div>
+              </div>
+            ) : (
+              <div className="py-12 text-center text-gray-400 text-sm">
+                No attendance punch record found for this employee on the selected date.
+              </div>
+            )}
+
+            {/* Audit & Penalty Summary */}
+            <div className="mt-4 p-3 rounded-2xl bg-gray-50 border border-gray-200 flex flex-wrap items-center justify-between text-xs text-gray-600 gap-2">
+              <div className="flex items-center gap-2">
+                <CheckCircle2 size={16} className="text-emerald-700" />
+                <span>
+                  <strong>Anti-Spoofing Security:</strong> Live device camera only · Gallery/file uploads strictly disabled · Device GPS verified at 18.0094182, 79.5793840.
+                </span>
+              </div>
+              <div>
+                Late Penalty Applied:{' '}
+                <strong className={evidenceRecord.attendance?.penaltyAmount > 0 ? 'text-rose-700' : 'text-emerald-800'}>
+                  ₹{evidenceRecord.attendance?.penaltyAmount || 0}
+                </strong>
+                {evidenceRecord.attendance?.penaltyWaived && ' (Waived by Admin)'}
+              </div>
+            </div>
+
+            <div className="mt-4 flex justify-end">
+              <button
+                type="button"
+                onClick={() => setEvidenceRecord(null)}
+                className="px-5 py-2 rounded-xl bg-gray-900 hover:bg-gray-800 text-white font-bold text-xs transition cursor-pointer"
+              >
+                Close Inspection
+              </button>
+            </div>
           </div>
         </div>
       )}

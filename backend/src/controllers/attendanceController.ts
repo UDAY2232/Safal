@@ -7,6 +7,20 @@ import { createAuditLog } from '../services/auditService.js';
 import { getEmployeeShiftConfig } from '../utils/shiftConfig.js';
 
 /**
+ * Official Attendance Reference Location:
+ * Sri Sri Sri Ford Service, Kakatiya Colony, Hanamkonda, Telangana – 506011.
+ * Latitude: 18.0094182, Longitude: 79.5793840, Allowed Radius: 100m
+ */
+export const OFFICIAL_OFFICE_LOCATION = {
+  name: 'SAFAL Head Office (Sri Sri Sri Ford Service)',
+  address: 'Sri Sri Sri Ford Service, Kakatiya Colony, Hanamkonda, Telangana – 506011',
+  latitude: 18.0094182,
+  longitude: 79.5793840,
+  allowedRadiusMeters: 100,
+  googleMapsUrl: 'https://www.google.com/maps?q=18.0094182,79.5793840',
+};
+
+/**
  * Returns YYYY-MM-DD date in Asia/Kolkata timezone as a UTC Date object
  */
 export function getTodayDate(inputDate?: string): Date {
@@ -166,79 +180,72 @@ export async function clockIn(req: AuthRequest, res: Response) {
       });
     }
 
-    // 4. GPS & Geofence Verification
+    // 4. Exact GPS Geofence Verification against Approved Office Location
+    // Sri Sri Sri Ford Service, Kakatiya Colony, Hanamkonda, Telangana – 506011 (18.0094182, 79.5793840, Radius: 100m)
     const rawLat = req.body.latitude ? parseFloat(req.body.latitude) : null;
     const rawLng = req.body.longitude ? parseFloat(req.body.longitude) : null;
     const rawAccuracy = req.body.gpsAccuracyMeters || req.body.accuracy ? parseFloat(req.body.gpsAccuracyMeters || req.body.accuracy) : null;
-    const specifiedWorkplaceId = req.body.workplaceLocationId;
 
-    let workplaceLocationId: string | null = null;
-    let workplaceName: string = 'SAFAL Head Office & Operations Facility';
-    let distanceMeters: number | null = null;
+    if (rawLat === null || rawLng === null || isNaN(rawLat) || isNaN(rawLng)) {
+      return res.status(400).json({
+        message: 'Please enable device location to continue.',
+      });
+    }
+
+    const maxAllowedAccuracy = policy?.maxAllowedAccuracyMeters || 100;
+    if (rawAccuracy !== null && !isNaN(rawAccuracy) && rawAccuracy > maxAllowedAccuracy) {
+      return res.status(400).json({
+        message: 'Unable to verify your location accurately. Please retry outdoors.',
+        details: { accuracy: rawAccuracy, maxAllowed: maxAllowedAccuracy },
+      });
+    }
+
+    // Always compare employee GPS coordinates against the fixed company location
+    const distanceMeters = calculateHaversineDistance(
+      rawLat,
+      rawLng,
+      OFFICIAL_OFFICE_LOCATION.latitude,
+      OFFICIAL_OFFICE_LOCATION.longitude
+    );
+
+    const allowedRadius = OFFICIAL_OFFICE_LOCATION.allowedRadiusMeters; // 100 meters
     let locationStatus = 'VERIFIED';
 
-    if (policy.requireGps) {
-      if (rawLat === null || rawLng === null || isNaN(rawLat) || isNaN(rawLng)) {
-        return res.status(400).json({
-          message: 'GPS location is required to verify workplace attendance. Please enable location services on your device.',
-        });
-      }
-
-      if (rawAccuracy !== null && !isNaN(rawAccuracy) && rawAccuracy > policy.maxAllowedAccuracyMeters) {
-        return res.status(400).json({
-          message: `GPS signal accuracy too low (±${Math.round(rawAccuracy)}m). Required accuracy is within ±${policy.maxAllowedAccuracyMeters}m. Please ensure GPS/High Accuracy is enabled and retry.`,
-        });
-      }
-
-      // Query active workplace locations
-      const activeWorkplaces = await prisma.workplaceLocation.findMany({
-        where: { isActive: true },
+    if (distanceMeters > allowedRadius) {
+      locationStatus = 'OUT_OF_BOUNDS';
+      return res.status(400).json({
+        message: 'Attendance denied. You must be physically present at the approved SAFAL office location.',
+        details: {
+          workplaceName: OFFICIAL_OFFICE_LOCATION.name,
+          address: OFFICIAL_OFFICE_LOCATION.address,
+          distanceMeters,
+          allowedRadiusMeters: allowedRadius,
+          latitude: rawLat,
+          longitude: rawLng,
+          officeLatitude: OFFICIAL_OFFICE_LOCATION.latitude,
+          officeLongitude: OFFICIAL_OFFICE_LOCATION.longitude,
+          googleMapsUrl: OFFICIAL_OFFICE_LOCATION.googleMapsUrl,
+        },
       });
+    }
 
-      if (activeWorkplaces.length > 0) {
-        // Find closest authorized workplace
-        let closestWp = activeWorkplaces[0];
-        let minDistance = calculateHaversineDistance(
-          rawLat,
-          rawLng,
-          Number(closestWp.latitude),
-          Number(closestWp.longitude)
-        );
+    const officialWp = await prisma.workplaceLocation.findFirst({
+      where: {
+        OR: [
+          { name: OFFICIAL_OFFICE_LOCATION.name },
+          { address: { contains: 'Kakatiya', mode: 'insensitive' } },
+        ],
+      },
+    });
+    const workplaceLocationId = officialWp?.id || null;
+    const workplaceName = OFFICIAL_OFFICE_LOCATION.name;
 
-        for (let i = 1; i < activeWorkplaces.length; i++) {
-          const wp = activeWorkplaces[i];
-          const dist = calculateHaversineDistance(
-            rawLat,
-            rawLng,
-            Number(wp.latitude),
-            Number(wp.longitude)
-          );
-          if (dist < minDistance) {
-            minDistance = dist;
-            closestWp = wp;
-          }
-        }
-
-        workplaceLocationId = closestWp.id;
-        workplaceName = closestWp.name;
-        distanceMeters = minDistance;
-
-        // Verify if within allowed radius
-        const allowedRadius = closestWp.allowedRadiusMeters || 100;
-        if (minDistance > allowedRadius) {
-          locationStatus = 'OUT_OF_BOUNDS';
-          return res.status(400).json({
-            message: `Attendance rejected: You are ${minDistance} meters away from ${closestWp.name} (Allowed workplace radius: ${allowedRadius}m). Attendance must be recorded at an authorized SAFAL workplace.`,
-            details: {
-              workplaceName: closestWp.name,
-              distanceMeters: minDistance,
-              allowedRadiusMeters: allowedRadius,
-              latitude: rawLat,
-              longitude: rawLng,
-            },
-          });
-        }
-      }
+    // Check mandatory live selfie photo
+    const uploadedPhoto = processAttendancePhoto(req.body.photo || req.body.image, req.file);
+    if (!uploadedPhoto) {
+      return res.status(400).json({
+        message: 'Camera permission is required for attendance verification.',
+      });
     }
 
     // 5. Determine Individual Employee Shift Configuration & Timing
@@ -273,14 +280,13 @@ export async function clockIn(req: AuthRequest, res: Response) {
       req.socket.remoteAddress ||
       'Office Network';
 
-    const uploadedPhoto = processAttendancePhoto(req.body.photo || req.body.image, req.file);
     const locationDisplay =
       req.body.location ||
-      (workplaceName ? `${workplaceName} (GPS Verified)` : 'SAFAL Operations Facility, Hanamkonda');
+      `${OFFICIAL_OFFICE_LOCATION.name} (GPS Verified ${distanceMeters}m)`;
 
     let notes = isLate
-      ? `Late arrival by ${lateMinutes}m at ${timeFormatted} (Assigned Shift: ${shift.displayTiming} · ${shift.shiftName}).`
-      : `On-time arrival at ${timeFormatted} (Assigned Shift: ${shift.displayTiming} · ${shift.shiftName}).`;
+      ? `Late arrival by ${lateMinutes}m at ${timeFormatted} (Assigned Shift: ${shift.displayTiming} · ${shift.shiftName} · GPS Verified ${distanceMeters}m).`
+      : `On-time arrival at ${timeFormatted} (Assigned Shift: ${shift.displayTiming} · ${shift.shiftName} · GPS Verified ${distanceMeters}m).`;
 
     if (penaltyAmount > 0) {
       notes += ` Automatic late penalty generated: ₹${penaltyAmount} (${Math.floor(lateMinutes / 60)} completed hours late).`;
@@ -353,9 +359,9 @@ export async function clockIn(req: AuthRequest, res: Response) {
     return res.status(201).json({
       message: isLate
         ? penaltyAmount > 0
-          ? `Attendance verified! Late arrival by ${lateMinutes} minutes (${Math.floor(lateMinutes / 60)}h). Late penalty of ₹${penaltyAmount} logged.`
-          : `Attendance verified! Late arrival by ${lateMinutes} minutes (within grace period). No penalty applied.`
-        : `Attendance verified! Recorded at ${timeFormatted}. You're on time!`,
+          ? `Location verified. Late arrival by ${lateMinutes}m (${Math.floor(lateMinutes / 60)}h late). Late penalty of ₹${penaltyAmount} logged.`
+          : `Location verified. Late arrival by ${lateMinutes}m (within grace period). No penalty applied.`
+        : `Location verified. You can mark attendance. On-time arrival recorded at ${timeFormatted}!`,
       attendance: record,
       deduction: deductionRecord,
       shift,
@@ -408,6 +414,61 @@ export async function clockOut(req: AuthRequest, res: Response) {
       });
     }
 
+    // 4. Exact GPS Geofence Verification against Approved Office Location for Office Out
+    // Sri Sri Sri Ford Service, Kakatiya Colony, Hanamkonda, Telangana – 506011 (18.0094182, 79.5793840, Radius: 100m)
+    const rawLat = req.body.latitude ? parseFloat(req.body.latitude) : null;
+    const rawLng = req.body.longitude ? parseFloat(req.body.longitude) : null;
+    const rawAccuracy = req.body.gpsAccuracyMeters || req.body.accuracy ? parseFloat(req.body.gpsAccuracyMeters || req.body.accuracy) : null;
+
+    let policy = await prisma.attendancePolicyConfig.findFirst();
+    const maxAllowedAccuracy = policy?.maxAllowedAccuracyMeters || 100;
+
+    if (rawLat === null || rawLng === null || isNaN(rawLat) || isNaN(rawLng)) {
+      return res.status(400).json({
+        message: 'Please enable device location to continue.',
+      });
+    }
+
+    if (rawAccuracy !== null && !isNaN(rawAccuracy) && rawAccuracy > maxAllowedAccuracy) {
+      return res.status(400).json({
+        message: 'Unable to verify your location accurately. Please retry outdoors.',
+        details: { accuracy: rawAccuracy, maxAllowed: maxAllowedAccuracy },
+      });
+    }
+
+    // Always compare employee GPS coordinates against the fixed company location
+    const distanceMeters = calculateHaversineDistance(
+      rawLat,
+      rawLng,
+      OFFICIAL_OFFICE_LOCATION.latitude,
+      OFFICIAL_OFFICE_LOCATION.longitude
+    );
+
+    const allowedRadius = OFFICIAL_OFFICE_LOCATION.allowedRadiusMeters; // 100 meters
+    if (distanceMeters > allowedRadius) {
+      return res.status(400).json({
+        message: 'Attendance denied. You must be physically present at the approved SAFAL office location.',
+        details: {
+          workplaceName: OFFICIAL_OFFICE_LOCATION.name,
+          address: OFFICIAL_OFFICE_LOCATION.address,
+          distanceMeters,
+          allowedRadiusMeters: allowedRadius,
+          latitude: rawLat,
+          longitude: rawLng,
+          officeLatitude: OFFICIAL_OFFICE_LOCATION.latitude,
+          officeLongitude: OFFICIAL_OFFICE_LOCATION.longitude,
+          googleMapsUrl: OFFICIAL_OFFICE_LOCATION.googleMapsUrl,
+        },
+      });
+    }
+
+    const uploadedOutPhoto = processAttendancePhoto(req.body.photo || req.body.image, req.file);
+    if (!uploadedOutPhoto) {
+      return res.status(400).json({
+        message: 'Camera permission is required for attendance verification.',
+      });
+    }
+
     // Calculate total minutes worked
     const diffMs = now.getTime() - existing.clockInTime.getTime();
     const totalMinutes = Math.max(0, Math.round(diffMs / (1000 * 60)));
@@ -431,16 +492,19 @@ export async function clockOut(req: AuthRequest, res: Response) {
     const mins = totalMinutes % 60;
     const durationStr = `${hours}h ${mins}m`;
 
-    const uploadedOutPhoto = processAttendancePhoto(req.body.photo || req.body.image, req.file);
-
     const updated = await prisma.attendanceRecord.update({
       where: { id: existing.id },
       data: {
         clockOutTime: now,
         totalMinutes,
         status: finalStatus,
-        ...(uploadedOutPhoto ? { clockOutPhotoUrl: uploadedOutPhoto } : {}),
-        notes: `${existing.notes ? existing.notes + ' | ' : ''}Office Out at ${timeFormatted} (Worked: ${durationStr} / ${shift.displayTiming} · ${shift.shiftName})`,
+        clockOutPhotoUrl: uploadedOutPhoto,
+        clockOutLatitude: rawLat,
+        clockOutLongitude: rawLng,
+        clockOutGpsAccuracyMeters: rawAccuracy,
+        clockOutDistanceMeters: distanceMeters,
+        clockOutLocationStatus: 'VERIFIED',
+        notes: `${existing.notes ? existing.notes + ' | ' : ''}Office Out at ${timeFormatted} (Worked: ${durationStr} / ${shift.displayTiming} · ${shift.shiftName} · GPS Verified ${distanceMeters}m)`,
       },
       include: {
         user: { select: { id: true, name: true, email: true, role: true } },
@@ -456,11 +520,11 @@ export async function clockOut(req: AuthRequest, res: Response) {
       action: 'CLOCK_OUT',
       entityType: 'ATTENDANCE',
       entityId: updated.id,
-      details: `${userPayload.name} clocked out at ${timeFormatted}. Total duration: ${durationStr}`,
+      details: `${userPayload.name} clocked out at ${timeFormatted}. Total duration: ${durationStr} (GPS Verified ${distanceMeters}m)`,
     });
 
     return res.json({
-      message: `Clocked Out at ${timeFormatted}. Shift completed (${durationStr}). Have a great evening!`,
+      message: `Location verified. Office Out recorded at ${timeFormatted}. Shift completed (${durationStr}). Have a great evening!`,
       attendance: updated,
     });
   } catch (error: any) {
@@ -534,11 +598,12 @@ export async function getTodayStatus(req: AuthRequest, res: Response) {
       isClockedOut: !!record?.clockOutTime,
       shiftConfig,
       workplaces,
+      officialOfficeLocation: OFFICIAL_OFFICE_LOCATION,
       policy: policy || {
         gracePeriodMinutes: 59,
         penaltyPerHourAmount: 100,
         requireGps: true,
-        maxAllowedAccuracyMeters: 150,
+        maxAllowedAccuracyMeters: 100,
       },
       officeOverview: {
         totalPresent: totalPresentCount,
@@ -1295,6 +1360,7 @@ export async function getAllAttendanceRecords(req: AuthRequest, res: Response) {
         absentCount,
         totalLatePenalties,
       },
+      officialOfficeLocation: OFFICIAL_OFFICE_LOCATION,
       roster,
     });
   } catch (error: any) {
@@ -1311,7 +1377,10 @@ export async function getWorkplaces(req: AuthRequest, res: Response) {
     const workplaces = await prisma.workplaceLocation.findMany({
       orderBy: { createdAt: 'asc' },
     });
-    return res.json({ workplaces });
+    return res.json({
+      workplaces,
+      officialOfficeLocation: OFFICIAL_OFFICE_LOCATION,
+    });
   } catch (error: any) {
     console.warn('Could not query workplace locations:', error?.message);
     return res.json({

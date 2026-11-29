@@ -98,7 +98,14 @@ export const AttendancePunchWidget: React.FC<AttendancePunchWidgetProps> = ({
           message: res.message || 'Office arrival photo verified! Attendance recorded successfully.',
         });
       } else {
-        const res = await api.clockOutAttendance({ photo: photoBase64, location });
+        const res = await api.clockOutAttendance({
+          photo: photoBase64,
+          location,
+          latitude: gpsData?.latitude,
+          longitude: gpsData?.longitude,
+          gpsAccuracyMeters: gpsData?.accuracy,
+          workplaceLocationId: gpsData?.workplaceLocationId,
+        });
         setFeedback({
           type: 'success',
           message: res.message || 'Office departure photo verified! Shift completed successfully.',
