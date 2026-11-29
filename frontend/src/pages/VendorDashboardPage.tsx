@@ -81,6 +81,9 @@ export function getDestinationHub(po: any, fallback: string = 'Warangal Regional
   return fallback;
 }
 
+export const isPORejected = (p: any) =>
+  Boolean(p) && (p.status === 'REJECTED' || Boolean(p.rejectionReason && String(p.rejectionReason).trim() !== ''));
+
 interface VendorDashboardPageProps {
   onNotify: (msg: string) => void;
   onCreatePO?: () => void;
