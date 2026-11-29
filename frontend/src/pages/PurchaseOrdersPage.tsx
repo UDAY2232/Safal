@@ -598,7 +598,7 @@ export const PurchaseOrdersPage: React.FC<PurchaseOrdersPageProps> = ({
       </div>
 
       {/* 2. Stat Cards Dynamic Based on Section - Side by Side (5-Columns on Large Screens) */}
-      {activeSection === 'vendor' ? (
+      {!isVendor && activeSection === 'vendor' ? (
         /* VENDOR POs DEDICATED STAT CARDS */
         <section className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5 sm:gap-3.5 lg:gap-4">
           <div className="stat-card blue flex flex-col justify-between p-3.5 rounded-2xl bg-[#EEF5FF] border border-[#D4E5FB] shadow-2xs min-w-0">
@@ -1309,7 +1309,7 @@ export const PurchaseOrdersPage: React.FC<PurchaseOrdersPageProps> = ({
             </table>
           </div>
         </section>
-      ) : activeSection === 'vendor' ? (
+      ) : (!isVendor && activeSection === 'vendor') ? (
         /* VENDOR-CREATED PO TABLE (SAFAL 5%, APMC 1%, Total 6%, Net Amount) */
         <section className="bg-white rounded-2xl border border-[#D5E3D8] shadow-sm overflow-hidden">
           <div className="p-4 bg-gradient-to-r from-emerald-50 via-teal-50/40 to-white border-b border-[#D5E3D8] flex items-center justify-between flex-wrap gap-3">

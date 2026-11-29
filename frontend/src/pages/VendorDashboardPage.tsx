@@ -3343,7 +3343,7 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
                   <th className="py-3 px-3 text-center font-bold border-r border-[#085A33]">Destination Hub</th>
                   <th className="py-3 px-3 text-right font-bold border-r border-[#085A33]">Gross Value</th>
                   <th className="py-3 px-3 text-right font-bold border-r border-[#085A33]">Advance Amount</th>
-                  <th className="py-3 px-3 text-right font-bold border-r border-[#085A33]">Charges (6%)</th>
+                  <th className="py-3 px-3 text-right font-bold border-r border-[#085A33]">Settlement Charges</th>
                   <th className="py-3 px-3 text-right font-bold border-r border-[#085A33]">Net Balance Due</th>
                   <th className="py-3 px-3 text-center font-bold border-r border-[#085A33]">Vendor Profit</th>
                   <th className="py-3 px-3 text-center font-bold border-r border-[#085A33]">Status</th>
@@ -3499,7 +3499,7 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
                             )}
                           </td>
 
-                          {/* Charges (6% Mandi: 5% Safal + 1% APMC) - ONLY SHOWN AFTER SAFAL SETTLES */}
+                          {/* Settlement Charges - ONLY SHOWN AFTER SAFAL SETTLES */}
                           <td className="text-right py-3.5 px-3 border-r border-gray-100 whitespace-nowrap">
                             {po.status === 'REJECTED' ? (
                               <div>
@@ -3514,14 +3514,14 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
                                   -₹{totalDeductions.toLocaleString('en-IN')}
                                 </strong>
                                 <span className="text-[9px] font-bold text-gray-500 bg-gray-50 px-1.5 py-0.5 rounded border border-gray-200 inline-block mt-0.5">
-                                  5% Safal (-₹{adminShare.toLocaleString('en-IN')}) + 1% APMC (-₹{apmcShare.toLocaleString('en-IN')})
+                                  Safal Mandi Deductions
                                 </span>
                               </div>
                             ) : (
                               <div>
-                                <strong className="text-gray-400 font-mono text-xs block">₹0.00</strong>
+                                <strong className="text-gray-400 font-mono text-xs block">-</strong>
                                 <span className="text-[9px] font-bold text-gray-400 bg-gray-50 px-1.5 py-0.5 rounded border border-gray-200 inline-block mt-0.5">
-                                  Awaiting Mandi Settlement
+                                  Pending Settlement
                                 </span>
                               </div>
                             )}
@@ -5223,40 +5223,6 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
                   placeholder="e.g. Cold storage packed Grade A Apples ready for farm pickup to Warangal regional hub"
                   className="w-full h-10 px-3 border border-gray-300 rounded-xl text-xs font-medium text-gray-900 bg-white focus:border-emerald-600 focus:outline-none"
                 />
-              </div>
-
-              {/* Vendor Commission Breakdown Preview */}
-              <div className="p-3.5 bg-gradient-to-r from-emerald-50 via-teal-50/50 to-white border-2 border-emerald-300 rounded-2xl space-y-2">
-                <div className="flex items-center justify-between pb-1.5 border-b border-emerald-200 flex-wrap gap-2">
-                  <div className="flex items-center gap-1.5">
-                    <Building2 size={15} className="text-[#087A3E]" />
-                    <strong className="text-xs font-black uppercase tracking-wider text-emerald-950 font-['Manrope']">
-                      Wholesale Mandi Commission Structure (Vendor PO)
-                    </strong>
-                  </div>
-                  <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-900 border border-emerald-300">
-                    Total Deductions: 6%
-                  </span>
-                </div>
-
-                <div className="grid grid-cols-3 gap-2 text-xs">
-                  <div className="p-2 rounded-xl bg-white border border-gray-200">
-                    <span className="text-[10px] text-gray-500 font-bold block">SAFAL Platform Share</span>
-                    <strong className="text-xs font-black text-amber-900 block mt-0.5">5.00% (Fixed)</strong>
-                  </div>
-                  <div className="p-2 rounded-xl bg-white border border-gray-200">
-                    <span className="text-[10px] text-gray-500 font-bold block">APMC Mandi Cess</span>
-                    <strong className="text-xs font-black text-blue-900 block mt-0.5">1.00% (Fixed)</strong>
-                  </div>
-                  <div className="p-2 rounded-xl bg-emerald-100/70 border border-emerald-300">
-                    <span className="text-[10px] text-emerald-900 font-bold block">Net Vendor Payable</span>
-                    <strong className="text-xs font-black text-[#064D2B] block mt-0.5">94.00% of Consignment</strong>
-                  </div>
-                </div>
-
-                <p className="text-[11px] text-gray-600 leading-tight">
-                  📌 <strong>How it works:</strong> In accordance with APMC wholesale mandi trading regulations, SAFAL applies 5% administrative brokerage and 1% market fee on the realized sale proceeds. 70% advance is disbursed upon truck departure and verified bilty, and the net remaining 24% is settled upon mandi auction realization. Commission rates cannot be manually modified.
-                </p>
               </div>
 
               {/* Modal Footer */}
