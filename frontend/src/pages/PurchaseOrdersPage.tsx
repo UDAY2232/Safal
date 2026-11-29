@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import {
   FileText,
   Hourglass,
+  CheckCircle,
   CheckCircle2,
   Coins,
   Search,
@@ -2059,7 +2060,7 @@ export const PurchaseOrdersPage: React.FC<PurchaseOrdersPageProps> = ({
                                     className="px-2.5 py-1 bg-slate-900 hover:bg-black text-white rounded-lg font-bold text-[11px] inline-flex items-center gap-1 transition shadow-xs cursor-pointer"
                                     title="Settle and close this Purchase Order"
                                   >
-                                    <CheckCircle size={12} /> Close PO / Settle
+                                    <CheckCircle2 size={12} /> Close PO / Settle
                                   </button>
                                 </>
                               ) : null}
