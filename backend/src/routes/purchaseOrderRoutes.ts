@@ -7,6 +7,7 @@ import {
   approvePurchaseOrder,
   rejectPurchaseOrder,
   closePurchaseOrder,
+  editClosedPurchaseOrder,
   verifyDuePaymentProof,
   updateFinancialRecords,
   downloadPurchaseOrderPDF,
@@ -27,6 +28,8 @@ router.get('/', getPurchaseOrders);
 router.get('/:id/pdf', downloadPurchaseOrderPDF);
 router.get('/:id(*)/pdf', downloadPurchaseOrderPDF);
 router.get('/:id(*)', getPurchaseOrderById);
+router.put('/:id/closed-edit', requireRole('ADMIN'), editClosedPurchaseOrder);
+router.post('/:id/closed-edit', requireRole('ADMIN'), editClosedPurchaseOrder);
 router.put('/:id(*)', requireRole('ADMIN', 'ACCOUNTANT', 'EMPLOYEE'), updatePurchaseOrder);
 router.delete('/:id(*)', requireRole('ADMIN'), deletePurchaseOrder);
 

@@ -132,7 +132,10 @@ export const api = {
   approvePurchaseOrder: (id: string) => request<any>(`/purchase-orders/${encodeURIComponent(id)}/approve`, { method: 'POST' }),
   rejectPurchaseOrder: (id: string, reason: string) =>
     request<any>(`/purchase-orders/${encodeURIComponent(id)}/reject`, { method: 'POST', body: JSON.stringify({ reason }) }),
-  closePurchaseOrder: (id: string) => request<any>(`/purchase-orders/${encodeURIComponent(id)}/close`, { method: 'POST' }),
+  closePurchaseOrder: (id: string, data?: { closureAction?: 'CLOSE_WRITE_OFF' | 'CLOSE_FULLY_SETTLED'; adjustmentCategory?: string; remarks?: string; reason?: string }) =>
+    request<any>(`/purchase-orders/${encodeURIComponent(id)}/close`, { method: 'POST', body: data ? JSON.stringify(data) : undefined }),
+  editClosedPurchaseOrder: (id: string, data: { closureLossAmount?: number; closureAdjustmentCategory?: string; remarks?: string; correctionReason: string }) =>
+    request<any>(`/purchase-orders/${encodeURIComponent(id)}/closed-edit`, { method: 'PUT', body: JSON.stringify(data) }),
   verifyDuePaymentProof: (id: string, notes?: string) =>
     request<any>(`/purchase-orders/${encodeURIComponent(id)}/verify-proof`, {
       method: 'POST',
@@ -244,6 +247,8 @@ export const api = {
     request<any>(`/reports/vendor-commissions${params ? '?' + new URLSearchParams(params).toString() : ''}`),
   getAdminPOReport: (params?: Record<string, string>) =>
     request<any>(`/reports/admin-purchase-orders${params ? '?' + new URLSearchParams(params).toString() : ''}`),
+  getPOClosureAdjustments: (params?: Record<string, string>) =>
+    request<any>(`/reports/po-closure-adjustments${params ? '?' + new URLSearchParams(params).toString() : ''}`),
   downloadReportCSV: async (type: string): Promise<void> => {
     const token = localStorage.getItem('safal_token');
     const res = await fetch(`${API_BASE}/reports/${type}?format=csv`, {

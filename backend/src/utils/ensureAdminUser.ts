@@ -64,6 +64,8 @@ export async function healAllPendingDues(): Promise<void> {
         advanceAmount: true,
         pendingAmount: true,
         status: true,
+        closureType: true,
+        closureLossAmount: true,
       },
     });
 
@@ -73,9 +75,10 @@ export async function healAllPendingDues(): Promise<void> {
       const adv = Number(ord.advanceAmount || 0);
       const correctPending = Math.max(0, grand - adv);
 
-      // If status is CLOSED and fully paid, pending is 0
-      const targetPending = ord.status === 'CLOSED' && correctPending === 0 ? 0 : correctPending;
-      const targetStatus = targetPending > 0 && ord.status === 'CLOSED' ? 'OPEN' : ord.status;
+      // If status is CLOSED (either fully paid or closed with write-off loss), pending due is 0
+      const isWriteOffClosed = ord.status === 'CLOSED' && (Number((ord as any).closureLossAmount || 0) > 0 || Boolean((ord as any).closureType));
+      const targetPending = (ord.status === 'CLOSED' && (correctPending === 0 || isWriteOffClosed)) ? 0 : correctPending;
+      const targetStatus = targetPending > 0 && ord.status === 'CLOSED' && !isWriteOffClosed ? 'OPEN' : ord.status;
 
       if (
         Math.abs(Number(ord.pendingAmount || 0) - targetPending) > 0.01 ||

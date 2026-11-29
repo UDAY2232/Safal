@@ -6,6 +6,7 @@ import {
   getWageReports,
   getExpenseReports,
   getProfitLossReport,
+  getPOClosureAdjustmentsReport,
 } from '../controllers/reportController.js';
 import { authenticateToken } from '../middleware/auth.js';
 import { requireRole } from '../middleware/rbac.js';
@@ -26,6 +27,7 @@ router.get('/customer-dues', (req, res) => {
 router.get('/wages', requireRole('ADMIN'), getWageReports);
 router.get('/expenses', getExpenseReports);
 router.get('/profit-loss', getProfitLossReport);
+router.get('/po-closure-adjustments', getPOClosureAdjustmentsReport);
 
 export default router;
 

@@ -311,6 +311,10 @@ export async function getPurchaseOrders(req: AuthRequest, res: Response) {
         approvedBy: {
           select: { id: true, name: true, email: true },
         },
+        closedBy: {
+          select: { id: true, name: true, email: true, role: true },
+        },
+        closureAdjustment: true,
         items: true,
         financialRecord: true,
         statusHistory: {
@@ -333,13 +337,15 @@ export async function getPurchaseOrders(req: AuthRequest, res: Response) {
       })
       .catch(() => {});
 
-    // Auto-heal: Ensure any PO with pendingAmount > 0 has status OPEN in the database (unless rejected)
+    // Auto-heal: Ensure unclosed PO with pendingAmount > 0 has status OPEN in the database (never touch closed write-offs)
     prisma.purchaseOrder
       .updateMany({
         where: {
           status: 'CLOSED',
           pendingAmount: { gt: 0 },
           rejectionReason: null,
+          closureType: null,
+          closureLossAmount: { equals: 0 },
         },
         data: {
           status: 'OPEN',
@@ -353,22 +359,31 @@ export async function getPurchaseOrders(req: AuthRequest, res: Response) {
       let finStatus = fin?.financialStatus || 'PENDING_COST_DATA';
 
       const isRejected = p.status === 'REJECTED' || Boolean(p.rejectionReason && String(p.rejectionReason).trim() !== '');
+      const isClosed = p.status === 'CLOSED';
       const advance = Number(p.advanceAmount || 0);
       const total = Number(p.grandTotal || 0);
-      // Universal Due Calculation: Balance Due is strictly Total minus Paid (Advance) across all POs and CDs
-      const autoPending = Math.max(0, total - advance);
-      const pending = isRejected ? 0 : (p.status === 'CLOSED' && Number(p.pendingAmount || 0) === 0 ? 0 : autoPending);
+      // Universal Due Calculation: Balance Due before closure is Total minus Advance
+      const rawPending = Math.max(0, total - advance);
 
-      // Auto-heal stale pendingAmount in database if grandTotal or advance was changed
-      if (!isRejected && p.status !== 'CLOSED' && Math.abs(Number(p.pendingAmount || 0) - autoPending) > 0.01) {
+      // Once closed, outstanding current due is strictly ₹0
+      const currentDue = isRejected ? 0 : (isClosed ? 0 : rawPending);
+
+      // Due before closure preserves historical remaining balance
+      const dueBeforeClosure = p.dueBeforeClosure !== null && p.dueBeforeClosure !== undefined
+        ? Number(p.dueBeforeClosure)
+        : (isClosed ? Number(p.closureLossAmount || rawPending) : rawPending);
+
+      const closureLossAmount = Number(p.closureLossAmount || 0);
+
+      // Auto-heal stale pendingAmount in database if open order grandTotal or advance was changed
+      if (!isRejected && !isClosed && Math.abs(Number(p.pendingAmount || 0) - rawPending) > 0.01) {
         prisma.purchaseOrder.update({
           where: { id: p.id },
-          data: { pendingAmount: autoPending },
+          data: { pendingAmount: rawPending },
         }).catch(() => {});
       }
 
-      // Strict Business Rule: If rejected, status is ALWAYS REJECTED. If due is pending (> 0), status can NEVER be CLOSED! It must be OPEN.
-      const effectiveStatus = isRejected ? 'REJECTED' : (pending > 0 && p.status === 'CLOSED') ? 'OPEN' : p.status;
+      const effectiveStatus = isRejected ? 'REJECTED' : isClosed ? 'CLOSED' : p.status;
 
       return {
         id: p.id,
@@ -389,17 +404,42 @@ export async function getPurchaseOrders(req: AuthRequest, res: Response) {
           const match = p.notes?.match(/Order Taken By:\s*([^|\n]+)/);
           return match ? match[1].trim() : p.createdBy.name;
         })(),
+        creatorRole: p.creatorRole || (p.vendorProfileId ? 'VENDOR' : p.createdBy?.role || 'ADMIN'),
         approvedById: p.approvedById,
         approvedByName: p.approvedBy?.name || null,
+        // PO Closure & Loss Adjustment Fields
+        closureType: p.closureType || (isClosed ? (closureLossAmount > 0 ? 'WRITE_OFF_BALANCE' : 'FULLY_SETTLED') : null),
+        closedById: p.closedById,
+        closedByName: p.closedBy?.name || (isClosed ? (p.approvedBy?.name || 'Admin') : null),
+        closedAt: p.closedAt,
+        closureRemarks: p.closureRemarks,
+        dueBeforeClosure,
+        closureLossAmount,
+        closureAdjustmentCategory: p.closureAdjustmentCategory || (closureLossAmount > 0 ? 'PO_CLOSURE_WRITE_OFF' : null),
+        closureAdjustment: p.closureAdjustment ? {
+          id: p.closureAdjustment.id,
+          poNumber: p.closureAdjustment.poNumber,
+          supplierName: p.closureAdjustment.supplierName,
+          originalPOAmount: Number(p.closureAdjustment.originalPOAmount),
+          clearedAmount: Number(p.closureAdjustment.clearedAmount),
+          dueBeforeClosure: Number(p.closureAdjustment.dueBeforeClosure),
+          adjustmentAmount: Number(p.closureAdjustment.adjustmentAmount),
+          adjustmentCategory: p.closureAdjustment.adjustmentCategory,
+          reason: p.closureAdjustment.reason,
+          closureDate: p.closureAdjustment.closureDate,
+          closedByName: p.closureAdjustment.closedByName,
+          correctionHistory: (p.closureAdjustment as any).correctionHistory || [],
+        } : null,
         subtotal: Number(p.subtotal),
         discountTotal: Number(p.discountTotal),
         taxTotal: Number(p.taxTotal),
-        grandTotal: Number(p.grandTotal),
+        grandTotal: total,
         advanceAmount: advance,
-        pendingAmount: pending,
+        clearedAmount: advance,
+        pendingAmount: currentDue,
+        currentDue,
         status: effectiveStatus,
         rejectionReason: p.rejectionReason,
-        creatorRole: p.creatorRole || (p.vendorProfileId ? 'VENDOR' : 'ADMIN'),
         safalCommissionRate: Number(p.safalCommissionRate || 0),
         safalCommissionAmount: Number(p.safalCommissionAmount || 0),
         apmcCommissionRate: Number(p.apmcCommissionRate || 0),
@@ -459,6 +499,14 @@ export async function getPurchaseOrderById(req: AuthRequest, res: Response) {
         approvedBy: {
           select: { id: true, name: true, email: true },
         },
+        closedBy: {
+          select: { id: true, name: true, email: true, role: true },
+        },
+        closureAdjustment: {
+          include: {
+            closedBy: { select: { id: true, name: true, role: true } },
+          },
+        },
         items: true,
         statusHistory: {
           orderBy: { createdAt: 'desc' },
@@ -476,29 +524,32 @@ export async function getPurchaseOrderById(req: AuthRequest, res: Response) {
     }
 
     const isRejected = po.status === 'REJECTED' || Boolean(po.rejectionReason && String(po.rejectionReason).trim() !== '');
+    const isClosed = po.status === 'CLOSED';
     const grand = Number(po.grandTotal);
     const advance = Number(po.advanceAmount || 0);
     // Universal Due Calculation: Balance Due is strictly Total minus Paid (Advance)
-    const autoPending = Math.max(0, grand - advance);
-    const pending = isRejected ? 0 : (po.status === 'CLOSED' && Number(po.pendingAmount || 0) === 0 ? 0 : autoPending);
+    const rawPending = Math.max(0, grand - advance);
+    const currentDue = isRejected ? 0 : (isClosed ? 0 : rawPending);
 
-    if (!isRejected && po.status !== 'CLOSED' && Math.abs(Number(po.pendingAmount || 0) - autoPending) > 0.01) {
+    const dueBeforeClosure = po.dueBeforeClosure !== null && po.dueBeforeClosure !== undefined
+      ? Number(po.dueBeforeClosure)
+      : (isClosed ? Number(po.closureLossAmount || rawPending) : rawPending);
+
+    const closureLossAmount = Number(po.closureLossAmount || 0);
+
+    if (!isRejected && !isClosed && Math.abs(Number(po.pendingAmount || 0) - rawPending) > 0.01) {
       prisma.purchaseOrder.update({
         where: { id: po.id },
-        data: { pendingAmount: autoPending },
+        data: { pendingAmount: rawPending },
       }).catch(() => {});
     }
 
-    if (isRejected) {
-      po.status = 'REJECTED';
-    } else if (pending > 0 && po.status === 'CLOSED') {
-      po.status = 'OPEN';
-    }
+    const effectiveStatus = isRejected ? 'REJECTED' : isClosed ? 'CLOSED' : po.status;
 
     const staffMatch = po.notes?.match(/Order Taken By:\s*([^|\n]+)/);
     const formatted = {
       ...po,
-      creatorRole: po.creatorRole || (po.vendorProfileId ? 'VENDOR' : 'ADMIN'),
+      creatorRole: po.creatorRole || (po.vendorProfileId ? 'VENDOR' : po.createdBy?.role || 'ADMIN'),
       safalCommissionRate: Number(po.safalCommissionRate || 0),
       safalCommissionAmount: Number(po.safalCommissionAmount || 0),
       apmcCommissionRate: Number(po.apmcCommissionRate || 0),
@@ -510,6 +561,32 @@ export async function getPurchaseOrderById(req: AuthRequest, res: Response) {
       supplierCategory: po.supplier?.category || (po.poNumber?.startsWith('CD/') ? 'Customer Due' : 'Wholesale Fruits'),
       createdByName: staffMatch ? staffMatch[1].trim() : (po.createdBy?.name || 'Staff'),
       paymentProofs: extractPaymentProofs(po),
+      // PO Closure & Loss Adjustment Fields
+      status: effectiveStatus,
+      currentDue,
+      pendingAmount: currentDue,
+      dueBeforeClosure,
+      closureLossAmount,
+      closureType: po.closureType || (isClosed ? (closureLossAmount > 0 ? 'WRITE_OFF_BALANCE' : 'FULLY_SETTLED') : null),
+      closedById: po.closedById,
+      closedByName: po.closedBy?.name || (isClosed ? (po.approvedBy?.name || 'Admin') : null),
+      closedAt: po.closedAt,
+      closureRemarks: po.closureRemarks,
+      closureAdjustmentCategory: po.closureAdjustmentCategory || (closureLossAmount > 0 ? 'PO_CLOSURE_WRITE_OFF' : null),
+      closureAdjustment: po.closureAdjustment ? {
+        id: po.closureAdjustment.id,
+        poNumber: po.closureAdjustment.poNumber,
+        supplierName: po.closureAdjustment.supplierName,
+        originalPOAmount: Number(po.closureAdjustment.originalPOAmount),
+        clearedAmount: Number(po.closureAdjustment.clearedAmount),
+        dueBeforeClosure: Number(po.closureAdjustment.dueBeforeClosure),
+        adjustmentAmount: Number(po.closureAdjustment.adjustmentAmount),
+        adjustmentCategory: po.closureAdjustment.adjustmentCategory,
+        reason: po.closureAdjustment.reason,
+        closureDate: po.closureAdjustment.closureDate,
+        closedByName: po.closureAdjustment.closedByName,
+        correctionHistory: (po.closureAdjustment as any).correctionHistory || [],
+      } : null,
       financial: {
         financialStatus: po.financialRecord?.financialStatus || 'NOT_RECORDED',
         realizedProfitLoss: po.financialRecord?.realizedProfitLoss !== undefined && po.financialRecord?.realizedProfitLoss !== null
@@ -1118,6 +1195,8 @@ export async function closePurchaseOrder(req: AuthRequest, res: Response) {
       where: { id },
       include: {
         financialRecord: true,
+        closureAdjustment: true,
+        supplier: true,
         vendorProfile: {
           include: {
             user: true,
@@ -1130,108 +1209,294 @@ export async function closePurchaseOrder(req: AuthRequest, res: Response) {
       return res.status(404).json({ error: 'Purchase Order not found' });
     }
 
-    // Strict Role Check: Closing a CD/PO requires ADMIN approval. Employees cannot close records directly.
+    // Section 1 & 7: Only authorized Admin users can close purchase orders or write off balances
     if (req.user?.role !== 'ADMIN') {
-      return res.status(403).json({ error: 'Access denied: Admin approval is required to close Customer Due / Purchase Order records' });
+      return res.status(403).json({
+        error: 'Access denied: Only authorized Admin users can close Purchase Orders or approve loss write-offs.',
+      });
+    }
+
+    // Section 7: Prevent duplicate closure
+    if (po.status === 'CLOSED') {
+      return res.status(400).json({
+        error: `Purchase Order ${po.poNumber} is already closed. Duplicate closure is prohibited. Use "Edit Closed PO" if an authorized correction is required.`,
+      });
     }
 
     const grandTotal = Number(po.grandTotal);
-    const advance = Number(po.advanceAmount || 0);
-    const pending = Math.max(0, grandTotal - advance);
+    const clearedAmount = Number(po.advanceAmount || 0);
+    const dueBeforeClosure = Math.max(0, grandTotal - clearedAmount);
 
-    // Strict Rule: For Customer Due (CD/...) records, it can only be CLOSED if due is ₹0
-    if (po.poNumber.startsWith('CD/') && pending > 0) {
+    const {
+      closureAction = dueBeforeClosure === 0 ? 'CLOSE_FULLY_SETTLED' : 'CLOSE_WRITE_OFF',
+      adjustmentCategory = 'PO_CLOSURE_WRITE_OFF',
+      closureRemarks = '',
+      confirmWriteOff = false,
+    } = req.body || {};
+
+    // Validate closure action rules
+    if (closureAction === 'CLOSE_FULLY_SETTLED') {
+      if (dueBeforeClosure > 0) {
+        return res.status(400).json({
+          error: `Cannot close as Fully Settled: An unpaid balance of ₹${dueBeforeClosure.toLocaleString('en-IN')} remains on ${po.poNumber}. Record full payment first, or select "Close & Write Off Balance" with Admin approval.`,
+          dueBeforeClosure,
+        });
+      }
+    } else if (closureAction === 'CLOSE_WRITE_OFF') {
+      if (dueBeforeClosure > 0 && !confirmWriteOff) {
+        return res.status(400).json({
+          error: `Admin write-off confirmation is required to record the remaining balance of ₹${dueBeforeClosure.toLocaleString('en-IN')} as an accounting loss.`,
+          dueBeforeClosure,
+        });
+      }
+    } else {
       return res.status(400).json({
-        error: `Cannot close Customer Due: Due of ₹${pending.toLocaleString('en-IN')} is still pending. Status must remain Open until Due is ₹0.`,
+        error: `Invalid closure action '${closureAction}'. Allowed actions: 'CLOSE_WRITE_OFF' or 'CLOSE_FULLY_SETTLED'.`,
       });
     }
 
-    // Strict Rule: For Customer Due records, payment proof image must be attached before final approval & closure
-    if (po.poNumber.startsWith('CD/') && !po.paymentProofUrl) {
-      return res.status(400).json({
-        error: `Cannot approve/close Customer Due ${po.poNumber}: Payment proof image must be uploaded and verified before Admin approval.`,
+    const isWriteOff = closureAction === 'CLOSE_WRITE_OFF' && dueBeforeClosure > 0;
+    const writeOffLossAmount = isWriteOff ? dueBeforeClosure : 0;
+    const finalClosureType = isWriteOff ? 'WRITE_OFF_BALANCE' : 'FULLY_SETTLED';
+    const finalCategory = isWriteOff ? adjustmentCategory : null;
+    const finalRemarks = String(closureRemarks || (isWriteOff ? 'Closed with balance write-off loss adjustment' : 'Closed as fully settled')).trim();
+
+    // Section 4: Create separate closure adjustment record whenever remaining due is written off
+    let adjustmentRecord = null;
+    if (isWriteOff) {
+      adjustmentRecord = await prisma.purchaseOrderClosureAdjustment.create({
+        data: {
+          purchaseOrderId: po.id,
+          poNumber: po.poNumber,
+          supplierName: po.supplier?.name || 'Wholesale Supplier',
+          originalPOAmount: grandTotal,
+          clearedAmount: clearedAmount,
+          dueBeforeClosure: dueBeforeClosure,
+          adjustmentAmount: writeOffLossAmount,
+          adjustmentCategory: finalCategory || 'PO_CLOSURE_WRITE_OFF',
+          reason: finalRemarks,
+          closureDate: new Date(),
+          closedById: req.user!.id,
+          closedByName: req.user!.name || 'Admin',
+        },
       });
     }
 
-    // Strict Rule: For Vendor Consignment POs (PO/SF/...), commercial PO can ONLY be marked 'CLOSED' via Settle & Clear!
-    // Arrival verification at Hub updates dispatchStatus to 'DELIVERED_AT_HUB' while keeping financial status 'OPEN'.
-    const isVendorPO = po.poNumber.startsWith('PO/SF/') || Boolean(po.vendorProfileId);
-    let isVendorSettled = false;
-    if (isVendorPO && po.financialRecord?.revenueNotes) {
-      try {
-        const rev = JSON.parse(po.financialRecord.revenueNotes);
-        if (rev.settlementCompleted && Number(rev.finalBalanceDue ?? 0) === 0 && Number(rev.finalBalancePaid ?? 0) > 0) {
-          isVendorSettled = true;
-        }
-      } catch {}
-    }
-
-    const finalStatus = isVendorPO && !isVendorSettled ? 'OPEN' : 'CLOSED';
-    const auditComment = isVendorPO && !isVendorSettled
-      ? 'Consignment delivery & vehicle evidence verified at Hub. Record remains OPEN awaiting final commercial balance settlement.'
-      : (po.poNumber.startsWith('CD/')
-        ? 'Customer Due verified and settled'
-        : 'Consignment delivery, vehicle evidence, and weighbridge slip verified and cleared by Admin');
+    const auditComment = isWriteOff
+      ? `Closed by ${req.user!.name}. Remaining balance of ₹${dueBeforeClosure.toLocaleString('en-IN')} written off as accounting loss (${finalCategory}). Reason: ${finalRemarks}`
+      : `Closed by ${req.user!.name} as fully settled (₹0 balance). ${finalRemarks}`;
 
     const updated = await prisma.purchaseOrder.update({
       where: { id: po.id },
       data: {
-        status: finalStatus,
-        pendingAmount: finalStatus === 'CLOSED' ? 0 : pending,
+        status: 'CLOSED',
+        pendingAmount: 0, // Outstanding due is strictly ₹0 after closure adjustment
+        dueBeforeClosure: dueBeforeClosure,
+        closureLossAmount: writeOffLossAmount,
+        closureType: finalClosureType,
+        closedById: req.user!.id,
+        closedAt: new Date(),
+        closureRemarks: finalRemarks,
+        closureAdjustmentCategory: finalCategory,
         dispatchStatus: 'DELIVERED_AT_HUB',
         statusHistory: {
           create: {
-            status: finalStatus,
+            status: 'CLOSED',
             changedById: req.user!.id,
             comment: auditComment,
           },
         },
       },
+      include: {
+        closureAdjustment: true,
+        closedBy: { select: { id: true, name: true, role: true } },
+      },
     });
 
     // Notify Vendor if this is a vendor consignment PO
     if (po.vendorProfile?.user?.id) {
-      if (finalStatus === 'CLOSED') {
-        await prisma.notification.create({
-          data: {
-            userId: po.vendorProfile.user.id,
-            recipientRole: 'VENDOR',
-            title: `Consignment Cleared: ${po.poNumber}`,
-            message: `Consignment PO ${po.poNumber} has been verified and cleared by Admin. Status in your dashboard is now Cleared ✓.`,
-            type: 'SUCCESS',
-            linkUrl: `/dashboard`,
-          },
-        });
-      } else {
-        await prisma.notification.create({
-          data: {
-            userId: po.vendorProfile.user.id,
-            recipientRole: 'VENDOR',
-            title: `📍 Vehicle Reached Location · Ready for Sell`,
-            message: `Consignment PO ${po.poNumber} (Truck ${po.dispatchVehicleNumber || 'Carrier'}) has arrived at destination hub ${po.orderPersonPlace || 'Warangal Hub'}. Consignment is verified and Ready for Mandi Sale / Auction!`,
-            type: 'INFO',
-            linkUrl: `/dashboard`,
-          },
-        });
-      }
+      await prisma.notification.create({
+        data: {
+          userId: po.vendorProfile.user.id,
+          recipientRole: 'VENDOR',
+          title: `Consignment Cleared: ${po.poNumber}`,
+          message: isWriteOff
+            ? `Consignment PO ${po.poNumber} has been closed by Admin with settlement adjustment. Status in your dashboard is now Cleared ✓.`
+            : `Consignment PO ${po.poNumber} has been verified and cleared by Admin as fully settled. Status in your dashboard is now Cleared ✓.`,
+          type: 'SUCCESS',
+          linkUrl: `/dashboard`,
+        },
+      });
     }
 
     await createAuditLog({
       userId: req.user?.id,
-      userName: req.user?.name || 'User',
-      userRole: req.user?.role || 'UNKNOWN',
-      action: 'PO_CLOSED',
+      userName: req.user?.name || 'Admin',
+      userRole: 'ADMIN',
+      action: isWriteOff ? 'PO_CLOSED_WITH_WRITE_OFF' : 'PO_CLOSED_FULLY_SETTLED',
       entityType: 'PURCHASE_ORDER',
       entityId: id,
-      details: `${po.poNumber} closed`,
+      details: `${po.poNumber} closed: Action=${finalClosureType}, LossAdjustment=₹${writeOffLossAmount}, Cleared=₹${clearedAmount}, Reason=${finalRemarks}`,
       ipAddress: req.ip,
     });
 
     clearDashboardCache();
     notifyLiveSync({ type: 'PO_CLOSED', entityId: updated.id, metadata: { poNumber: updated.poNumber } });
-    return res.json(updated);
-  } catch (error) {
-    return res.status(500).json({ error: 'Failed to close purchase order' });
+    return res.json({
+      message: isWriteOff
+        ? `Purchase Order ${po.poNumber} closed successfully. Outstanding due set to ₹0 and ₹${writeOffLossAmount.toLocaleString('en-IN')} recorded as realized loss adjustment.`
+        : `Purchase Order ${po.poNumber} closed successfully as fully settled.`,
+      order: updated,
+      adjustment: adjustmentRecord,
+    });
+  } catch (error: any) {
+    console.error('Error closing purchase order:', error);
+    return res.status(500).json({ error: error?.message || 'Failed to close purchase order' });
+  }
+}
+
+/**
+ * Section 3: Admin-Only Edit Option for Closed POs
+ * - Only authorized Admin can edit closed PO records
+ * - Any change affecting financial amounts requires a mandatory reason
+ * - Maintains before-and-after values in correctionHistory and audit logs
+ */
+export async function editClosedPurchaseOrder(req: AuthRequest, res: Response) {
+  try {
+    const { id } = req.params;
+
+    if (req.user?.role !== 'ADMIN') {
+      return res.status(403).json({
+        error: 'Access denied: Only authorized Admin users can edit closed Purchase Orders.',
+      });
+    }
+
+    const po = await prisma.purchaseOrder.findUnique({
+      where: { id },
+      include: {
+        closureAdjustment: true,
+        supplier: true,
+      },
+    });
+
+    if (!po) {
+      return res.status(404).json({ error: 'Purchase Order not found' });
+    }
+
+    if (po.status !== 'CLOSED') {
+      return res.status(400).json({
+        error: 'This purchase order is not closed. Regular edit should be used for open orders.',
+      });
+    }
+
+    const {
+      adjustmentAmount,
+      adjustmentCategory,
+      closureRemarks,
+      correctionReason,
+    } = req.body || {};
+
+    const oldLoss = Number(po.closureLossAmount || 0);
+    const hasFinancialChange = adjustmentAmount !== undefined && Number(adjustmentAmount) !== oldLoss;
+
+    // Strict Rule: Any change affecting financial amounts must require a reason
+    if (hasFinancialChange && (!correctionReason || String(correctionReason).trim().length < 3)) {
+      return res.status(400).json({
+        error: 'A specific correction reason (at least 3 characters) is strictly required when modifying financial adjustment amounts on a closed PO.',
+      });
+    }
+
+    const newLoss = adjustmentAmount !== undefined ? Math.max(0, Number(adjustmentAmount)) : oldLoss;
+    const newCategory = adjustmentCategory ? String(adjustmentCategory).trim() : (po.closureAdjustmentCategory || 'PO_CLOSURE_WRITE_OFF');
+    const newRemarks = closureRemarks !== undefined ? String(closureRemarks).trim() : (po.closureRemarks || '');
+
+    // Maintain before-and-after values in correctionHistory
+    const existingAdjustment = po.closureAdjustment;
+    let updatedHistory: any[] = [];
+    if (existingAdjustment?.correctionHistory && Array.isArray(existingAdjustment.correctionHistory)) {
+      updatedHistory = [...existingAdjustment.correctionHistory];
+    }
+
+    if (hasFinancialChange || (adjustmentCategory && adjustmentCategory !== po.closureAdjustmentCategory)) {
+      updatedHistory.push({
+        editedAt: new Date().toISOString(),
+        editedById: req.user!.id,
+        editedByName: req.user!.name || 'Admin',
+        previousAdjustmentAmount: oldLoss,
+        newAdjustmentAmount: newLoss,
+        previousCategory: po.closureAdjustmentCategory,
+        newCategory,
+        reason: correctionReason ? String(correctionReason).trim() : 'Administrative correction',
+      });
+    }
+
+    // Upsert or update closureAdjustment
+    if (existingAdjustment) {
+      await prisma.purchaseOrderClosureAdjustment.update({
+        where: { id: existingAdjustment.id },
+        data: {
+          adjustmentAmount: newLoss,
+          adjustmentCategory: newCategory,
+          reason: newRemarks || existingAdjustment.reason,
+          correctionHistory: updatedHistory,
+        },
+      });
+    } else if (newLoss > 0) {
+      await prisma.purchaseOrderClosureAdjustment.create({
+        data: {
+          purchaseOrderId: po.id,
+          poNumber: po.poNumber,
+          supplierName: po.supplier?.name || 'Wholesale Supplier',
+          originalPOAmount: po.grandTotal,
+          clearedAmount: po.advanceAmount,
+          dueBeforeClosure: po.dueBeforeClosure || newLoss,
+          adjustmentAmount: newLoss,
+          adjustmentCategory: newCategory,
+          reason: newRemarks || 'Authorized Admin write-off correction',
+          closureDate: po.closedAt || new Date(),
+          closedById: req.user!.id,
+          closedByName: req.user!.name || 'Admin',
+          correctionHistory: updatedHistory,
+        },
+      });
+    }
+
+    const updatedPO = await prisma.purchaseOrder.update({
+      where: { id: po.id },
+      data: {
+        closureLossAmount: newLoss,
+        closureAdjustmentCategory: newCategory,
+        closureRemarks: newRemarks,
+        pendingAmount: 0, // Current due remains strictly 0
+        closureType: newLoss > 0 ? 'WRITE_OFF_BALANCE' : 'FULLY_SETTLED',
+      },
+      include: {
+        closureAdjustment: true,
+        closedBy: { select: { id: true, name: true, role: true } },
+      },
+    });
+
+    await createAuditLog({
+      userId: req.user?.id,
+      userName: req.user?.name || 'Admin',
+      userRole: 'ADMIN',
+      action: 'PO_CLOSED_CORRECTED',
+      entityType: 'PURCHASE_ORDER',
+      entityId: po.id,
+      details: `Closed PO ${po.poNumber} corrected by Admin. Loss changed from ₹${oldLoss} to ₹${newLoss}. Category: ${newCategory}. Reason: ${correctionReason || 'Admin updated remarks'}`,
+      ipAddress: req.ip,
+    });
+
+    clearDashboardCache();
+    notifyLiveSync({ type: 'PO_CLOSED_CORRECTED', entityId: po.id, metadata: { poNumber: po.poNumber } });
+
+    return res.json({
+      message: `Closed PO ${po.poNumber} updated successfully.`,
+      order: updatedPO,
+    });
+  } catch (error: any) {
+    console.error('editClosedPurchaseOrder error:', error);
+    return res.status(500).json({ error: error?.message || 'Failed to edit closed purchase order' });
   }
 }
 

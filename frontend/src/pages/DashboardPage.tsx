@@ -77,6 +77,10 @@ const DEFAULT_DASHBOARD_DATA = {
     openPOs: 0,
     closedPOs: 0,
     totalPOAmount: 0,
+    totalActivePOCommitments: 0,
+    totalOutstandingVendorDue: 0,
+    totalClosedPOValue: 0,
+    totalPOWriteOffLossAdjustments: 0,
     totalCDs: 0,
     openCDs: 0,
     closedCDs: 0,
@@ -1225,6 +1229,61 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate, onCrea
           onClick={() => onNavigate('Employee Expenses')}
         />
       </section>
+
+      {/* Section 6 Requirements: PO Commitments, Outstanding Due & Settlement Performance */}
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-5">
+        <div className="p-3.5 bg-white border border-gray-200 rounded-xl flex items-center justify-between shadow-2xs">
+          <div>
+            <span className="text-[11px] text-gray-500 font-bold block uppercase tracking-wide">Active PO Commitments</span>
+            <strong className="text-gray-900 text-lg font-black block mt-0.5">
+              {formatCurrency(summary.totalActivePOCommitments || summary.totalPOAmount)}
+            </strong>
+            <span className="text-[10px] text-gray-500 font-semibold">{summary.openPOs || 0} Open Orders</span>
+          </div>
+          <div className="w-10 h-10 rounded-xl bg-slate-100 text-slate-700 grid place-items-center">
+            <ShoppingCart size={20} />
+          </div>
+        </div>
+
+        <div className="p-3.5 bg-white border border-gray-200 rounded-xl flex items-center justify-between shadow-2xs">
+          <div>
+            <span className="text-[11px] text-gray-500 font-bold block uppercase tracking-wide">Outstanding Vendor Due</span>
+            <strong className="text-rose-700 text-lg font-black block mt-0.5">
+              {formatCurrency(summary.totalOutstandingVendorDue || 0)}
+            </strong>
+            <span className="text-[10px] text-rose-600 font-semibold">Payable to Suppliers</span>
+          </div>
+          <div className="w-10 h-10 rounded-xl bg-rose-50 text-rose-700 grid place-items-center">
+            <CreditCard size={20} />
+          </div>
+        </div>
+
+        <div className="p-3.5 bg-white border border-gray-200 rounded-xl flex items-center justify-between shadow-2xs">
+          <div>
+            <span className="text-[11px] text-gray-500 font-bold block uppercase tracking-wide">Closed PO Value</span>
+            <strong className="text-emerald-700 text-lg font-black block mt-0.5">
+              {formatCurrency(summary.totalClosedPOValue || 0)}
+            </strong>
+            <span className="text-[10px] text-emerald-600 font-semibold">{summary.closedPOs || 0} Closed Orders</span>
+          </div>
+          <div className="w-10 h-10 rounded-xl bg-emerald-50 text-emerald-700 grid place-items-center">
+            <CheckCircle2 size={20} />
+          </div>
+        </div>
+
+        <div className="p-3.5 bg-white border border-gray-200 rounded-xl flex items-center justify-between shadow-2xs">
+          <div>
+            <span className="text-[11px] text-gray-500 font-bold block uppercase tracking-wide">PO Loss / Write-Offs</span>
+            <strong className="text-amber-800 text-lg font-black block mt-0.5">
+              {formatCurrency(summary.totalPOWriteOffLossAdjustments || 0)}
+            </strong>
+            <span className="text-[10px] text-amber-600 font-semibold">Realized Loss Adjustments</span>
+          </div>
+          <div className="w-10 h-10 rounded-xl bg-amber-50 text-amber-700 grid place-items-center">
+            <ReceiptIndianRupee size={20} />
+          </div>
+        </div>
+      </div>
 
       {/* Second Row of Financial & Organizational KPIs */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-5">

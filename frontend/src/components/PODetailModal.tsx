@@ -67,6 +67,21 @@ export const PODetailModal: React.FC<PODetailModalProps> = ({
   const [editAdvanceAmount, setEditAdvanceAmount] = useState(String(order.advanceAmount || '0'));
   const [editError, setEditError] = useState('');
 
+  // Closure dialog state (Admin PO closure with write-off or full settlement)
+  const [showClosureModal, setShowClosureModal] = useState(false);
+  const [closureAction, setClosureAction] = useState<'CLOSE_WRITE_OFF' | 'CLOSE_FULLY_SETTLED'>('CLOSE_WRITE_OFF');
+  const [closureAdjustmentCategory, setClosureAdjustmentCategory] = useState('PO_CLOSURE_WRITE_OFF');
+  const [closureRemarks, setClosureRemarks] = useState('');
+  const [closureConfirmChecked, setClosureConfirmChecked] = useState(false);
+
+  // Edit Closed PO state (Admin-only audit-controlled edits)
+  const [showEditClosedModal, setShowEditClosedModal] = useState(false);
+  const [editClosedLossAmount, setEditClosedLossAmount] = useState('');
+  const [editClosedCategory, setEditClosedCategory] = useState('PO_CLOSURE_WRITE_OFF');
+  const [editClosedRemarks, setEditClosedRemarks] = useState('');
+  const [editClosedCorrectionReason, setEditClosedCorrectionReason] = useState('');
+  const [editClosedError, setEditClosedError] = useState('');
+
   // Editable items state
   const [editItems, setEditItems] = useState<any[]>(() => {
     return (order.items || []).map((it: any) => ({
@@ -243,19 +258,77 @@ export const PODetailModal: React.FC<PODetailModalProps> = ({
     }
   };
 
-  const handleClosePO = async () => {
+  const handleOpenClosureModal = () => {
     if (pendingDue > 0) {
-      onNotify(`Cannot close PO: Due of ₹${pendingDue.toLocaleString('en-IN')} is still pending. Status must remain Open until Due is ₹0.`);
+      setClosureAction('CLOSE_WRITE_OFF');
+    } else {
+      setClosureAction('CLOSE_FULLY_SETTLED');
+    }
+    setClosureAdjustmentCategory('PO_CLOSURE_WRITE_OFF');
+    setClosureRemarks('');
+    setClosureConfirmChecked(false);
+    setShowClosureModal(true);
+  };
+
+  const handleConfirmClose = async () => {
+    if (closureAction === 'CLOSE_FULLY_SETTLED' && pendingDue > 0) {
+      onNotify(`Cannot close as Fully Settled: Due of ₹${pendingDue.toLocaleString('en-IN')} is still pending.`);
       return;
     }
+    if (closureAction === 'CLOSE_WRITE_OFF' && !closureConfirmChecked) {
+      onNotify('Please check the confirmation box to authorize write-off of the balance.');
+      return;
+    }
+
     try {
       setIsProcessing(true);
-      await api.closePurchaseOrder(order.id);
-      onNotify(`Purchase Order ${order.poNumber} marked as Closed`);
+      await api.closePurchaseOrder(order.id, {
+        closureAction,
+        adjustmentCategory: closureAdjustmentCategory,
+        remarks: closureRemarks,
+        reason: closureRemarks,
+      });
+      onNotify(
+        closureAction === 'CLOSE_WRITE_OFF'
+          ? `PO ${order.poNumber} closed. Remaining balance ₹${pendingDue.toLocaleString('en-IN')} transferred to Realized Loss category.`
+          : `PO ${order.poNumber} marked as Closed and Fully Settled!`
+      );
+      setShowClosureModal(false);
       onRefresh();
       onClose();
     } catch (err: any) {
       onNotify(err.message || 'Failed to close PO');
+    } finally {
+      setIsProcessing(false);
+    }
+  };
+
+  const handleSaveClosedPOEdit = async () => {
+    if (!editClosedCorrectionReason.trim() || editClosedCorrectionReason.trim().length < 3) {
+      setEditClosedError('A mandatory correction reason (minimum 3 characters) is required to modify a closed PO.');
+      return;
+    }
+    const lossNum = parseFloat(editClosedLossAmount);
+    if (isNaN(lossNum) || lossNum < 0) {
+      setEditClosedError('Please enter a valid non-negative adjustment amount.');
+      return;
+    }
+
+    try {
+      setIsProcessing(true);
+      setEditClosedError('');
+      await api.editClosedPurchaseOrder(order.id, {
+        closureLossAmount: lossNum,
+        closureAdjustmentCategory: editClosedCategory,
+        remarks: editClosedRemarks,
+        correctionReason: editClosedCorrectionReason.trim(),
+      });
+      onNotify(`Closed PO ${order.poNumber} correction successfully recorded in audit log.`);
+      setShowEditClosedModal(false);
+      onRefresh();
+      onClose();
+    } catch (err: any) {
+      setEditClosedError(err.message || 'Failed to update closed PO');
     } finally {
       setIsProcessing(false);
     }
@@ -1281,6 +1354,130 @@ export const PODetailModal: React.FC<PODetailModalProps> = ({
             );
           })()}
 
+          {/* Closed PO Financial Breakdown & Audit Record (Requirements Section 2 & 4) */}
+          {order.status === 'CLOSED' && (
+            <div className="rounded-2xl border-2 border-slate-300 bg-gradient-to-br from-slate-50 to-white p-4 space-y-3 shadow-xs">
+              <div className="flex items-center justify-between pb-2 border-b border-slate-200">
+                <div className="flex items-center gap-2">
+                  <span className="p-1.5 bg-slate-800 text-white rounded-lg">
+                    <Lock size={15} />
+                  </span>
+                  <div>
+                    <h4 className="text-xs font-black text-slate-900 uppercase tracking-wider">
+                      Closed PO Settlement &amp; Loss Adjustment Record
+                    </h4>
+                    <p className="text-[11px] text-slate-500">
+                      Order finalized · Closed on {order.closedAt ? new Date(order.closedAt).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : 'Settlement Completion'}
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className={`px-2.5 py-1 rounded-full text-[10px] font-black uppercase tracking-wide ${
+                    order.closureType === 'WRITE_OFF_BALANCE' || Number(order.closureLossAmount || 0) > 0
+                      ? 'bg-amber-100 text-amber-800 border border-amber-300'
+                      : 'bg-emerald-100 text-emerald-800 border border-emerald-300'
+                  }`}>
+                    {order.closureType === 'WRITE_OFF_BALANCE' || Number(order.closureLossAmount || 0) > 0
+                      ? 'Closed with Write-Off'
+                      : 'Closed Fully Settled'}
+                  </span>
+                  {isAdmin && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditClosedLossAmount(String(order.closureLossAmount != null ? order.closureLossAmount : (order.dueBeforeClosure || 0)));
+                        setEditClosedCategory(order.closureAdjustmentCategory || 'PO_CLOSURE_WRITE_OFF');
+                        setEditClosedRemarks(order.closureRemarks || '');
+                        setEditClosedCorrectionReason('');
+                        setEditClosedError('');
+                        setShowEditClosedModal(true);
+                      }}
+                      className="px-2.5 py-1 bg-white hover:bg-slate-100 border border-slate-300 text-slate-800 rounded-lg text-xs font-bold inline-flex items-center gap-1 shadow-2xs transition cursor-pointer"
+                      title="Admin-only: Edit financial adjustments on closed PO"
+                    >
+                      <Edit3 size={12} /> Edit Closed PO
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* Grid of Key Metrics */}
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-center text-xs">
+                <div className="p-2.5 bg-white rounded-xl border border-slate-200">
+                  <span className="text-[10px] text-slate-500 font-semibold block uppercase">Original PO Amount</span>
+                  <span className="font-mono text-xs font-black text-slate-900 mt-0.5 block">
+                    ₹{grandTotal.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                  </span>
+                </div>
+                <div className="p-2.5 bg-white rounded-xl border border-slate-200">
+                  <span className="text-[10px] text-slate-500 font-semibold block uppercase">Total Cleared</span>
+                  <span className="font-mono text-xs font-black text-emerald-700 mt-0.5 block">
+                    ₹{Number(order.advanceAmount || (grandTotal - (Number(order.dueBeforeClosure || order.closureLossAmount || 0)))).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                  </span>
+                </div>
+                <div className="p-2.5 bg-white rounded-xl border border-slate-200">
+                  <span className="text-[10px] text-slate-500 font-semibold block uppercase">Due Before Closure</span>
+                  <span className="font-mono text-xs font-black text-slate-700 mt-0.5 block">
+                    ₹{Number(order.dueBeforeClosure != null ? order.dueBeforeClosure : (order.closureLossAmount || 0)).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                  </span>
+                </div>
+                <div className="p-2.5 bg-amber-50 rounded-xl border border-amber-200">
+                  <span className="text-[10px] text-amber-700 font-semibold block uppercase">Closure Loss Adjustment</span>
+                  <span className="font-mono text-xs font-black text-amber-900 mt-0.5 block">
+                    ₹{Number(order.closureLossAmount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                  </span>
+                </div>
+                <div className="p-2.5 bg-emerald-50 rounded-xl border border-emerald-300 col-span-2 sm:col-span-1">
+                  <span className="text-[10px] text-emerald-800 font-semibold block uppercase">Final Outstanding Due</span>
+                  <span className="font-mono text-xs font-black text-emerald-900 mt-0.5 block">
+                    ₹0.00
+                  </span>
+                </div>
+              </div>
+
+              {/* Settlement and Closure Audit Details */}
+              <div className="bg-white p-3 rounded-xl border border-slate-200 text-xs space-y-1.5">
+                <div className="flex flex-wrap items-center justify-between gap-1 text-[11px] text-slate-600">
+                  <span><strong>Closed By:</strong> {order.closedByName || 'Authorized Admin'}</span>
+                  <span><strong>Adjustment Category:</strong> {order.closureAdjustmentCategory || 'PO_CLOSURE_WRITE_OFF'}</span>
+                </div>
+                {order.closureRemarks && (
+                  <div className="text-[11px] text-slate-700 bg-slate-50 p-2 rounded-lg border border-slate-100">
+                    <span className="font-bold text-slate-800">Closure Remarks:</span> {order.closureRemarks}
+                  </div>
+                )}
+                <div className="text-[10px] text-slate-500 italic">
+                  ✓ Transferred to Realized Loss category. Removed from outstanding vendor payables. Historical records preserved.
+                </div>
+
+                {/* Audit Trail of Corrections */}
+                {order.closureAdjustment?.correctionHistory && Array.isArray(order.closureAdjustment.correctionHistory) && order.closureAdjustment.correctionHistory.length > 0 && (
+                  <div className="mt-2 pt-2 border-t border-slate-100">
+                    <span className="text-[10px] font-bold text-slate-800 uppercase tracking-wide block mb-1">
+                      Audit Trail / Correction History ({order.closureAdjustment.correctionHistory.length})
+                    </span>
+                    <div className="space-y-1 max-h-32 overflow-y-auto">
+                      {order.closureAdjustment.correctionHistory.map((item: any, idx: number) => (
+                        <div key={idx} className="p-1.5 bg-slate-50 rounded border border-slate-100 text-[10px] text-slate-700">
+                          <div className="flex justify-between font-semibold">
+                            <span>Edited by: {item.editedByName || 'Admin'}</span>
+                            <span className="text-slate-400">{new Date(item.timestamp).toLocaleString('en-IN')}</span>
+                          </div>
+                          <div>
+                            Adjustment: ₹{item.before?.adjustmentAmount} → ₹{item.after?.adjustmentAmount}
+                          </div>
+                          <div className="text-slate-600 italic">
+                            Reason: "{item.correctionReason}"
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
           {/* Reject Reason input box */}
           {showRejectInput && (
             <div className="p-3 bg-red-50 border border-red-200 rounded-xl space-y-2">
@@ -1367,20 +1564,31 @@ export const PODetailModal: React.FC<PODetailModalProps> = ({
             {order.status === 'OPEN' && isAdmin && (
               <button
                 type="button"
-                onClick={handleClosePO}
-                disabled={isProcessing || pendingDue > 0}
-                className={`inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl font-bold text-xs transition flex-1 sm:flex-none ${
-                  pendingDue > 0
-                    ? 'bg-gray-100 text-gray-400 border border-gray-200 cursor-not-allowed opacity-60'
-                    : 'primary-button !bg-gray-800 cursor-pointer'
-                }`}
-                title={
-                  pendingDue > 0
-                    ? `Cannot close: Due of ₹${pendingDue.toLocaleString('en-IN')} is still pending. Settle full due to close.`
-                    : 'Mark as Closed'
-                }
+                onClick={handleOpenClosureModal}
+                disabled={isProcessing}
+                className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl font-bold text-xs primary-button !bg-gray-800 hover:!bg-black cursor-pointer transition flex-1 sm:flex-none shadow-sm"
+                title="Settle and close this Purchase Order"
               >
-                <CheckCircle size={14} /> {isEmployee ? 'Mark CD as Closed' : 'Mark as Closed'}
+                <CheckCircle size={14} /> Close PO / Settle
+              </button>
+            )}
+
+            {order.status === 'CLOSED' && isAdmin && (
+              <button
+                type="button"
+                onClick={() => {
+                  setEditClosedLossAmount(String(order.closureLossAmount != null ? order.closureLossAmount : (order.dueBeforeClosure || 0)));
+                  setEditClosedCategory(order.closureAdjustmentCategory || 'PO_CLOSURE_WRITE_OFF');
+                  setEditClosedRemarks(order.closureRemarks || '');
+                  setEditClosedCorrectionReason('');
+                  setEditClosedError('');
+                  setShowEditClosedModal(true);
+                }}
+                disabled={isProcessing}
+                className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl font-bold text-xs bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300 transition flex-1 sm:flex-none cursor-pointer"
+                title="Admin-only: Edit financial adjustments on closed PO"
+              >
+                <Edit3 size={14} /> Edit Closed PO
               </button>
             )}
 
@@ -1418,6 +1626,284 @@ export const PODetailModal: React.FC<PODetailModalProps> = ({
             onRefresh();
           }}
         />
+      )}
+
+      {/* PO Settlement & Closure Modal */}
+      {showClosureModal && (
+        <div className="fixed inset-0 z-[60] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-gray-200 space-y-4 animate-in fade-in zoom-in-95 duration-150">
+            <div className="flex items-center justify-between pb-3 border-b border-gray-100">
+              <div className="flex items-center gap-2">
+                <div className="p-2 bg-slate-900 text-white rounded-xl">
+                  <CheckCircle size={18} />
+                </div>
+                <div>
+                  <h3 className="font-bold text-gray-900 text-sm">Purchase Order Settlement &amp; Closure</h3>
+                  <p className="text-xs text-gray-500">{order.poNumber} · {supplierDisplayName}</p>
+                </div>
+              </div>
+              <button
+                onClick={() => setShowClosureModal(false)}
+                className="p-1.5 rounded-lg text-gray-400 hover:text-gray-600 hover:bg-gray-100 cursor-pointer"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            {/* Financial Status Summary */}
+            <div className="grid grid-cols-3 gap-2 p-3 bg-gray-50 rounded-xl border border-gray-200 text-center text-xs">
+              <div>
+                <span className="text-[10px] text-gray-500 font-medium block">Total PO Value</span>
+                <span className="font-mono font-bold text-gray-900">₹{grandTotal.toLocaleString('en-IN')}</span>
+              </div>
+              <div>
+                <span className="text-[10px] text-gray-500 font-medium block">Total Cleared</span>
+                <span className="font-mono font-bold text-emerald-700">₹{Number(order.advanceAmount || 0).toLocaleString('en-IN')}</span>
+              </div>
+              <div>
+                <span className="text-[10px] text-gray-500 font-medium block">Remaining Due</span>
+                <span className={`font-mono font-bold ${pendingDue > 0 ? 'text-amber-700' : 'text-emerald-700'}`}>
+                  ₹{pendingDue.toLocaleString('en-IN')}
+                </span>
+              </div>
+            </div>
+
+            {/* Closure Action Selection */}
+            <div className="space-y-2">
+              <label className="text-xs font-bold text-gray-800 block">Select Closure Method *</label>
+              
+              {/* Option 1: Write-Off Balance */}
+              <label className={`block p-3 rounded-xl border-2 cursor-pointer transition ${
+                closureAction === 'CLOSE_WRITE_OFF'
+                  ? 'border-amber-500 bg-amber-50/50'
+                  : 'border-gray-200 hover:border-gray-300'
+              }`}>
+                <div className="flex items-start gap-2.5">
+                  <input
+                    type="radio"
+                    name="closureAction"
+                    value="CLOSE_WRITE_OFF"
+                    checked={closureAction === 'CLOSE_WRITE_OFF'}
+                    onChange={() => setClosureAction('CLOSE_WRITE_OFF')}
+                    className="mt-1 text-amber-600 focus:ring-amber-500"
+                  />
+                  <div>
+                    <span className="text-xs font-bold text-gray-900 block">
+                      Close &amp; Write Off Balance (Company Loss)
+                    </span>
+                    <span className="text-[11px] text-gray-600 leading-tight block mt-0.5">
+                      Transfers the remaining unpaid balance of <strong className="text-amber-900">₹{pendingDue.toLocaleString('en-IN')}</strong> to Company Realized Loss. Sets final payable to ₹0.
+                    </span>
+                  </div>
+                </div>
+              </label>
+
+              {/* Option 2: Fully Settled */}
+              <label className={`block p-3 rounded-xl border-2 transition ${
+                pendingDue > 0
+                  ? 'opacity-50 cursor-not-allowed border-gray-200 bg-gray-50'
+                  : closureAction === 'CLOSE_FULLY_SETTLED'
+                  ? 'border-emerald-500 bg-emerald-50/50 cursor-pointer'
+                  : 'border-gray-200 hover:border-gray-300 cursor-pointer'
+              }`}>
+                <div className="flex items-start gap-2.5">
+                  <input
+                    type="radio"
+                    name="closureAction"
+                    value="CLOSE_FULLY_SETTLED"
+                    disabled={pendingDue > 0}
+                    checked={closureAction === 'CLOSE_FULLY_SETTLED'}
+                    onChange={() => setClosureAction('CLOSE_FULLY_SETTLED')}
+                    className="mt-1 text-emerald-600 focus:ring-emerald-500"
+                  />
+                  <div>
+                    <span className="text-xs font-bold text-gray-900 block">
+                      Close as Fully Settled (Zero Due)
+                    </span>
+                    <span className="text-[11px] text-gray-600 leading-tight block mt-0.5">
+                      {pendingDue > 0
+                        ? `Disabled: ₹${pendingDue.toLocaleString('en-IN')} unpaid balance remaining. Settle full due or select Write-Off.`
+                        : 'PO is fully paid with ₹0 remaining due. Mark as officially completed.'}
+                    </span>
+                  </div>
+                </div>
+              </label>
+            </div>
+
+            {/* Additional Fields for Write-Off */}
+            {closureAction === 'CLOSE_WRITE_OFF' && (
+              <div className="space-y-3 p-3 bg-amber-50/70 rounded-xl border border-amber-200">
+                <div>
+                  <label className="text-[11px] font-bold text-amber-900 block mb-1">
+                    Loss / Adjustment Accounting Category *
+                  </label>
+                  <select
+                    value={closureAdjustmentCategory}
+                    onChange={(e) => setClosureAdjustmentCategory(e.target.value)}
+                    className="w-full h-8 px-2.5 text-xs bg-white border border-amber-300 rounded-lg text-gray-900 focus:ring-1 focus:ring-amber-500 focus:outline-none"
+                  >
+                    <option value="PO_CLOSURE_WRITE_OFF">PO Closure Balance Write-Off</option>
+                    <option value="SETTLEMENT_DISCOUNT">Settlement Discount / Deduction</option>
+                    <option value="UNCOLLECTIBLE_BALANCE">Uncollectible Balance</option>
+                    <option value="QUALITY_DEDUCTION">Quality Rejection / Deduction</option>
+                    <option value="SUPPLIER_DISPUTE">Supplier Dispute Settlement</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="text-[11px] font-bold text-amber-900 block mb-1">
+                    Closure Remarks / Justification
+                  </label>
+                  <input
+                    type="text"
+                    value={closureRemarks}
+                    onChange={(e) => setClosureRemarks(e.target.value)}
+                    placeholder="e.g. Final settlement agreed; remaining due written off as agreed."
+                    className="w-full h-8 px-2.5 text-xs bg-white border border-amber-300 rounded-lg text-gray-900 focus:ring-1 focus:ring-amber-500 focus:outline-none"
+                  />
+                </div>
+
+                <label className="flex items-start gap-2 pt-1 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={closureConfirmChecked}
+                    onChange={(e) => setClosureConfirmChecked(e.target.checked)}
+                    className="mt-0.5 text-amber-600 focus:ring-amber-500 rounded"
+                  />
+                  <span className="text-[11px] text-amber-950 font-medium">
+                    I confirm write-off of remaining unpaid balance ₹{pendingDue.toLocaleString('en-IN')} to company realized loss. PO outstanding payable will become ₹0.
+                  </span>
+                </label>
+              </div>
+            )}
+
+            {/* Actions */}
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-gray-100">
+              <button
+                type="button"
+                onClick={() => setShowClosureModal(false)}
+                className="px-3 py-2 text-xs font-semibold text-gray-600 hover:bg-gray-100 rounded-xl"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmClose}
+                disabled={isProcessing || (closureAction === 'CLOSE_WRITE_OFF' && !closureConfirmChecked) || (closureAction === 'CLOSE_FULLY_SETTLED' && pendingDue > 0)}
+                className="px-4 py-2 text-xs font-bold text-white bg-slate-900 hover:bg-black rounded-xl disabled:opacity-50 transition shadow-sm cursor-pointer"
+              >
+                {isProcessing ? 'Processing...' : 'Confirm Closure'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Admin Edit Closed PO Modal */}
+      {showEditClosedModal && (
+        <div className="fixed inset-0 z-[60] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-gray-200 space-y-4 animate-in fade-in zoom-in-95 duration-150">
+            <div className="flex items-center justify-between pb-3 border-b border-gray-100">
+              <div className="flex items-center gap-2">
+                <div className="p-2 bg-amber-600 text-white rounded-xl">
+                  <Edit3 size={18} />
+                </div>
+                <div>
+                  <h3 className="font-bold text-gray-900 text-sm">Edit Closed PO &amp; Adjustment (Admin Only)</h3>
+                  <p className="text-xs text-gray-500">{order.poNumber} · Audit Controlled</p>
+                </div>
+              </div>
+              <button
+                onClick={() => setShowEditClosedModal(false)}
+                className="p-1.5 rounded-lg text-gray-400 hover:text-gray-600 hover:bg-gray-100 cursor-pointer"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            {editClosedError && (
+              <div className="p-2.5 bg-red-50 text-red-700 text-xs rounded-xl border border-red-200 font-medium">
+                {editClosedError}
+              </div>
+            )}
+
+            <div className="space-y-3 text-xs">
+              <div>
+                <label className="font-bold text-gray-800 block mb-1">Closure Loss Adjustment (₹) *</label>
+                <input
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  value={editClosedLossAmount}
+                  onChange={(e) => setEditClosedLossAmount(e.target.value)}
+                  className="w-full h-9 px-3 border border-gray-300 rounded-xl text-xs font-mono font-bold focus:ring-1 focus:ring-emerald-500 focus:outline-none"
+                />
+                <span className="text-[10px] text-gray-500 mt-0.5 block">
+                  Original PO: ₹{grandTotal.toLocaleString('en-IN')} | Total Cleared: ₹{Number(order.advanceAmount || 0).toLocaleString('en-IN')}
+                </span>
+              </div>
+
+              <div>
+                <label className="font-bold text-gray-800 block mb-1">Adjustment Category *</label>
+                <select
+                  value={editClosedCategory}
+                  onChange={(e) => setEditClosedCategory(e.target.value)}
+                  className="w-full h-9 px-2.5 bg-white border border-gray-300 rounded-xl text-xs font-semibold focus:ring-1 focus:ring-emerald-500 focus:outline-none"
+                >
+                  <option value="PO_CLOSURE_WRITE_OFF">PO Closure Balance Write-Off</option>
+                  <option value="SETTLEMENT_DISCOUNT">Settlement Discount / Deduction</option>
+                  <option value="UNCOLLECTIBLE_BALANCE">Uncollectible Balance</option>
+                  <option value="QUALITY_DEDUCTION">Quality Rejection / Deduction</option>
+                  <option value="SUPPLIER_DISPUTE">Supplier Dispute Settlement</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="font-bold text-gray-800 block mb-1">Closure Remarks</label>
+                <input
+                  type="text"
+                  value={editClosedRemarks}
+                  onChange={(e) => setEditClosedRemarks(e.target.value)}
+                  className="w-full h-9 px-3 border border-gray-300 rounded-xl text-xs focus:ring-1 focus:ring-emerald-500 focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="font-bold text-rose-800 block mb-1">
+                  Mandatory Correction Reason (Audit Trail) *
+                </label>
+                <textarea
+                  rows={2}
+                  value={editClosedCorrectionReason}
+                  onChange={(e) => setEditClosedCorrectionReason(e.target.value)}
+                  placeholder="Explain why this closed PO adjustment is being modified (minimum 3 characters)..."
+                  className="w-full p-2.5 border-2 border-rose-300 bg-rose-50/30 rounded-xl text-xs text-gray-900 focus:ring-1 focus:ring-rose-500 focus:outline-none"
+                />
+                <span className="text-[10px] text-rose-600 block mt-0.5">
+                  Every change is permanently logged with timestamp and Admin user ID.
+                </span>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-gray-100">
+              <button
+                type="button"
+                onClick={() => setShowEditClosedModal(false)}
+                className="px-3 py-2 text-xs font-semibold text-gray-600 hover:bg-gray-100 rounded-xl"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleSaveClosedPOEdit}
+                disabled={isProcessing}
+                className="px-4 py-2 text-xs font-bold text-white bg-amber-600 hover:bg-amber-700 rounded-xl disabled:opacity-50 transition shadow-sm cursor-pointer"
+              >
+                {isProcessing ? 'Saving...' : 'Save Audit Correction'}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {/* Fullscreen Document Preview Modal */}

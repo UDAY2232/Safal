@@ -120,6 +120,25 @@ export interface PaymentProofItem {
   remainingDue?: number;
 }
 
+export interface PurchaseOrderClosureAdjustment {
+  id: string;
+  purchaseOrderId: string;
+  poNumber: string;
+  supplierName: string;
+  originalPOAmount: number;
+  clearedAmount: number;
+  dueBeforeClosure: number;
+  adjustmentAmount: number;
+  adjustmentCategory: string;
+  reason?: string | null;
+  closureDate: string;
+  closedById: string;
+  closedByName: string;
+  correctionHistory?: any[] | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface PurchaseOrder {
   id: string;
   poNumber: string;
@@ -153,6 +172,17 @@ export interface PurchaseOrder {
   netPayableAmount?: number;
   commissionSettlementRule?: string;
   settlementDetails?: any;
+  closureType?: 'WRITE_OFF_BALANCE' | 'FULLY_SETTLED' | string | null;
+  closedById?: string | null;
+  closedByName?: string | null;
+  closedAt?: string | null;
+  closureRemarks?: string | null;
+  dueBeforeClosure?: number | null;
+  closureLossAmount?: number | null;
+  closureAdjustmentCategory?: string | null;
+  currentDue?: number;
+  clearedAmount?: number;
+  closureAdjustment?: PurchaseOrderClosureAdjustment | null;
   paymentProofUrl?: string | null;
   paymentProofNotes?: string | null;
   paymentProofs?: PaymentProofItem[];

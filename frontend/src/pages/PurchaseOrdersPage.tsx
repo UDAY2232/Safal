@@ -227,23 +227,29 @@ export const PurchaseOrdersPage: React.FC<PurchaseOrdersPageProps> = ({
       }
 
       if (activeSection === 'admin') {
-        const headers = ['S.No', 'PO Number', 'Supplier', 'Area', 'Commodity', 'PO Amount (₹)', 'SAFAL Commission (₹)', 'APMC Commission (₹)', 'Net Amount (₹)', 'Created By', 'Date', 'Status'];
+        const headers = ['S.No', 'PO Number', 'Supplier', 'Created By', 'PO Amount (₹)', 'Cleared (₹)', 'Due Before Closure (₹)', 'Closure Adjustment (₹)', 'Current Due (₹)', 'Status', 'Date', 'Area'];
         const rows = adminOrders.map((o, idx) => {
           const grand = Number(o.grandTotal || 0);
-          const itemsDesc = o.items && o.items.length > 0 ? o.items.map((i: any) => `${i.fruitName} (${i.quantity} ${i.unit})`).join('; ') : 'Direct Procurement';
+          const cleared = Number(o.advanceAmount || 0);
+          const isClosed = o.status === 'CLOSED';
+          const dueBefore = isClosed
+            ? Number(o.dueBeforeClosure != null ? o.dueBeforeClosure : (o.closureLossAmount || 0))
+            : Math.max(0, grand - cleared);
+          const closureAdj = isClosed ? Number(o.closureLossAmount || 0) : 0;
+          const currentDue = isClosed ? 0 : Math.max(0, grand - cleared);
           return [
             idx + 1,
             `"${o.poNumber}"`,
             `"${(o.supplierName || 'Supplier').replace(/"/g, '""')}"`,
-            `"${(o.orderPersonPlace || 'Warangal').replace(/"/g, '""')}"`,
-            `"${itemsDesc.replace(/"/g, '""')}"`,
-            grand,
-            0,
-            0,
-            grand,
             `"${(o.createdByName || 'Admin').replace(/"/g, '""')}"`,
-            o.poDate ? new Date(o.poDate).toISOString().split('T')[0] : '',
+            grand,
+            cleared,
+            dueBefore,
+            closureAdj,
+            currentDue,
             o.status,
+            o.poDate ? new Date(o.poDate).toISOString().split('T')[0] : '',
+            `"${(o.orderPersonPlace || 'Warangal').replace(/"/g, '""')}"`,
           ].join(',');
         });
         const csvContent = 'data:text/csv;charset=utf-8,' + encodeURIComponent([headers.join(','), ...rows].join('\n'));
@@ -1655,8 +1661,8 @@ export const PurchaseOrdersPage: React.FC<PurchaseOrdersPageProps> = ({
                       const adv = Number(order.advanceAmount || 0);
                       // Universal Due Calculation: Balance Due is strictly Total minus Paid (Advance) across entire platform
                       const potentialDue = Math.max(0, total - adv);
-                      // Strict Business Rule: Closed ONLY when potentialDue <= 0. If even 1 rupee is pending, status MUST BE OPEN!
-                      const isClosed = !isPending && !isRejected && !isCancelled && potentialDue <= 0 && order.status === 'CLOSED';
+                      // Strict Business Rule: Closed when status is CLOSED (either fully settled or balance written off to loss)
+                      const isClosed = !isPending && !isRejected && !isCancelled && order.status === 'CLOSED';
                       const pendingDue = isRejected ? 0 : isClosed ? 0 : potentialDue;
 
                       return (
@@ -1796,14 +1802,25 @@ export const PurchaseOrdersPage: React.FC<PurchaseOrdersPageProps> = ({
                                 )}
                               </div>
                             ) : isClosed ? (
-                              <div className="inline-flex flex-col items-center gap-0.5">
-                                <span className="inline-block px-2.5 py-1 rounded-lg text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                                  ₹0 (Cleared ✓)
-                                </span>
-                                <span className="text-[10px] text-gray-500 font-semibold">
-                                  Full ₹{Number(order.grandTotal).toLocaleString('en-IN')} Settled
-                                </span>
-                              </div>
+                              Number(order.closureLossAmount || 0) > 0 ? (
+                                <div className="inline-flex flex-col items-center gap-0.5">
+                                  <span className="inline-block px-2.5 py-0.5 rounded-lg text-xs font-black bg-emerald-50 text-emerald-800 border border-emerald-300">
+                                    Current Due: ₹0
+                                  </span>
+                                  <span className="inline-block px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200" title={`Historical write-off: ₹${Number(order.closureLossAmount).toLocaleString('en-IN')}`}>
+                                    Loss Adj: ₹{Number(order.closureLossAmount).toLocaleString('en-IN')}
+                                  </span>
+                                </div>
+                              ) : (
+                                <div className="inline-flex flex-col items-center gap-0.5">
+                                  <span className="inline-block px-2.5 py-1 rounded-lg text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                    ₹0 (Cleared ✓)
+                                  </span>
+                                  <span className="text-[10px] text-gray-500 font-semibold">
+                                    Full ₹{Number(order.grandTotal).toLocaleString('en-IN')} Settled
+                                  </span>
+                                </div>
+                              )
                             ) : (
                               <div className="inline-flex flex-col items-center gap-0.5">
                                 <span className="inline-block px-2.5 py-1 rounded-lg text-xs font-bold bg-amber-50 text-amber-900 border border-amber-300">

@@ -91,6 +91,8 @@ model User {
   vendorProfile    VendorProfile?
   createdPOs       PurchaseOrder[]    @relation("POCreator")
   approvedPOs      PurchaseOrder[]    @relation("POApprover")
+  closedPOs        PurchaseOrder[]    @relation("POCloser")
+  closureAdjustments PurchaseOrderClosureAdjustment[] @relation("AdjustmentCloser")
   auditLogs        AuditLog[]
   notifications    Notification[]
   attendanceRecords AttendanceRecord[]
@@ -256,6 +258,15 @@ model PurchaseOrder {
   commissionSettlementRule String                    @default("DEDUCTION_FROM_PAYABLE") // 'DEDUCTION_FROM_PAYABLE' | 'ADDITIONAL_SURCHARGE'
   status               POStatus                      @default(DRAFT)
   rejectionReason      String?
+  closureType          String?                       // 'WRITE_OFF_BALANCE' | 'FULLY_SETTLED' | 'MANUAL_CLOSURE'
+  closedById           String?
+  closedBy             User?                         @relation("POCloser", fields: [closedById], references: [id])
+  closedAt             DateTime?
+  closureRemarks       String?
+  dueBeforeClosure     Decimal?                      @db.Decimal(14, 2)
+  closureLossAmount    Decimal?                      @default(0) @db.Decimal(14, 2)
+  closureAdjustmentCategory String?                  // 'PO_CLOSURE_WRITE_OFF', 'SETTLEMENT_DISCOUNT', etc.
+  closureAdjustment    PurchaseOrderClosureAdjustment?
   items                PurchaseOrderItem[]
   statusHistory        PurchaseOrderStatusHistory[]
   financialRecord      PurchaseOrderFinancialRecord?
@@ -314,6 +325,32 @@ model PurchaseOrderFinancialRecord {
   updatedAt              DateTime        @updatedAt
 
   @@map("purchase_order_financial_records")
+}
+
+model PurchaseOrderClosureAdjustment {
+  id                     String         @id @default(cuid())
+  purchaseOrderId        String         @unique
+  purchaseOrder          PurchaseOrder  @relation(fields: [purchaseOrderId], references: [id], onDelete: Cascade)
+  poNumber               String
+  supplierName           String
+  originalPOAmount       Decimal        @db.Decimal(14, 2)
+  clearedAmount          Decimal        @db.Decimal(14, 2)
+  dueBeforeClosure       Decimal        @db.Decimal(14, 2)
+  adjustmentAmount       Decimal        @db.Decimal(14, 2) // Write-off loss amount
+  adjustmentCategory     String         @default("PO_CLOSURE_WRITE_OFF")
+  reason                 String
+  closureDate            DateTime       @default(now())
+  closedById             String
+  closedBy               User           @relation("AdjustmentCloser", fields: [closedById], references: [id])
+  closedByName           String
+  correctionHistory      Json?          // Audit history of authorized admin changes
+  createdAt              DateTime       @default(now())
+  updatedAt              DateTime       @updatedAt
+
+  @@index([purchaseOrderId])
+  @@index([poNumber])
+  @@index([closureDate])
+  @@map("purchase_order_closure_adjustments")
 }
 
 model EmployeeWageRecord {

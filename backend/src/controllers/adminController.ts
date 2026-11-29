@@ -247,17 +247,34 @@ export async function getAdminDashboard(req: AuthRequest, res: Response) {
     // PO Calculations (Strictly POs only, excluding rejected/cancelled orders)
     const validPOs = poOrders.filter((p) => !isOrderRejected(p));
     const totalPOs = poOrders.length;
-    const openPOs = validPOs.filter((p) => {
-      if (p.status === 'CLOSED') return false;
-      const adv = Number(p.advanceAmount || 0);
-      const pending = Math.max(0, Number(p.grandTotal || 0) - adv);
-      return pending > 0 || p.status === 'OPEN';
-    }).length;
-    const closedPOs = validPOs.filter((p) => {
-      const adv = Number(p.advanceAmount || 0);
-      const pending = Math.max(0, Number(p.grandTotal || 0) - adv);
-      return p.status === 'CLOSED' && pending <= 0;
-    }).length;
+    const openPOs = validPOs.filter((p) => p.status !== 'CLOSED').length;
+    const closedPOs = validPOs.filter((p) => p.status === 'CLOSED').length;
+
+    // Section 6: Specific Financial Overview Metrics
+    // 1. Total Active PO Commitments (value of non-closed POs)
+    const totalActivePOCommitments = validPOs
+      .filter((p) => p.status !== 'CLOSED')
+      .reduce((sum, p) => sum + Number(p.grandTotal || 0), 0);
+
+    // 2. Total Outstanding Vendor Due (only open orders; closed POs have ₹0 due)
+    const totalOutstandingVendorDue = validPOs
+      .filter((p) => p.status !== 'CLOSED')
+      .reduce((sum, p) => {
+        const adv = Number(p.advanceAmount || 0);
+        const grand = Number(p.grandTotal || 0);
+        return sum + Math.max(0, grand - adv);
+      }, 0);
+
+    // 3. Total Closed PO Value
+    const totalClosedPOValue = validPOs
+      .filter((p) => p.status === 'CLOSED')
+      .reduce((sum, p) => sum + Number(p.grandTotal || 0), 0);
+
+    // 4. Total PO Write-Off / Loss Adjustments
+    const totalPOWriteOffLossAdjustments = validPOs
+      .filter((p) => p.status === 'CLOSED')
+      .reduce((sum, p) => sum + Number(p.closureLossAmount || 0), 0);
+
     const pendingApprovalPOs = poOrders.filter((p) => !isOrderRejected(p) && p.status === 'PENDING_APPROVAL').length;
     const pendingApprovalCDs = cdOrders.filter((p) => !isOrderRejected(p) && p.status === 'PENDING_APPROVAL').length;
     const totalPendingApprovals = pendingApprovalPOs + pendingApprovalCDs;
@@ -314,7 +331,7 @@ export async function getAdminDashboard(req: AuthRequest, res: Response) {
       expenses.filter((e) => e.status === 'PAID_CLEARED').length +
       wages.filter((w) => w.status === 'PAID').length;
 
-    // Realized Profit & Loss
+    // Realized Profit & Loss (Operating P&L + PO Closure Write-Off Adjustments)
     let realizedProfit = 0;
     let realizedLoss = 0;
     let pendingFinancialResults = 0;
@@ -328,6 +345,9 @@ export async function getAdminDashboard(req: AuthRequest, res: Response) {
         pendingFinancialResults += 1;
       }
     });
+
+    // Transfer PO write-off balances into Realized Loss accounting category
+    realizedLoss += totalPOWriteOffLossAdjustments;
 
     // PO Status Distribution
     const statusCounts = {
@@ -387,6 +407,11 @@ export async function getAdminDashboard(req: AuthRequest, res: Response) {
         openPOs,
         closedPOs,
         totalPOAmount,
+        // Section 6: Specific Financial Overview Metrics
+        totalActivePOCommitments,
+        totalOutstandingVendorDue,
+        totalClosedPOValue,
+        totalPOWriteOffLossAdjustments,
         totalCDs,
         openCDs,
         closedCDs,
@@ -419,7 +444,8 @@ export async function getAdminDashboard(req: AuthRequest, res: Response) {
       recentPOs: poOrders.slice(0, 8).map((p) => {
         const adv = Number(p.advanceAmount || 0);
         const grand = Number(p.grandTotal || 0);
-        const pending = (p.status === 'CLOSED' && Number(p.pendingAmount || 0) === 0) ? 0 : Math.max(0, grand - adv);
+        const isClosed = p.status === 'CLOSED';
+        const currentDue = isClosed ? 0 : Math.max(0, grand - adv);
         const staffMatch = p.notes?.match(/Order Taken By:\s*([^|\n]+)/);
         return {
           id: p.id,
@@ -428,8 +454,13 @@ export async function getAdminDashboard(req: AuthRequest, res: Response) {
           date: p.poDate,
           amount: grand,
           advanceAmount: adv,
-          pendingAmount: pending,
-          status: (pending > 0 && p.status === 'CLOSED') ? 'OPEN' : p.status,
+          clearedAmount: adv,
+          pendingAmount: currentDue,
+          currentDue,
+          dueBeforeClosure: p.dueBeforeClosure !== null && p.dueBeforeClosure !== undefined ? Number(p.dueBeforeClosure) : (isClosed ? Number(p.closureLossAmount || 0) : Math.max(0, grand - adv)),
+          closureLossAmount: Number(p.closureLossAmount || 0),
+          closureType: p.closureType || null,
+          status: p.status,
           createdBy: staffMatch ? staffMatch[1].trim() : (p.createdBy?.name || 'User'),
           items: (p.items || []).map((i: any) => ({
             fruitName: i.fruitName,

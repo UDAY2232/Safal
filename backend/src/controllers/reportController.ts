@@ -287,6 +287,94 @@ export async function getProfitLossReport(req: AuthRequest, res: Response) {
   }
 }
 
+/**
+ * Section 4: Separate closure adjustment record report for written-off remaining due
+ */
+export async function getPOClosureAdjustmentsReport(req: AuthRequest, res: Response) {
+  try {
+    const { format } = req.query;
+
+    const adjustments = await prisma.purchaseOrderClosureAdjustment.findMany({
+      orderBy: { closureDate: 'desc' },
+      include: {
+        purchaseOrder: {
+          select: {
+            id: true,
+            poNumber: true,
+            status: true,
+            supplierId: true,
+            createdById: true,
+            closureType: true,
+          },
+        },
+        closedBy: {
+          select: { id: true, name: true, role: true, email: true },
+        },
+      },
+    });
+
+    if (format === 'csv') {
+      const headers = [
+        'PO Number',
+        'Vendor / Supplier',
+        'Original PO Amount (₹)',
+        'Cleared Amount (₹)',
+        'Due Before Closure (₹)',
+        'Adjustment / Write-Off Loss (₹)',
+        'Category',
+        'Closure Date',
+        'Closed By',
+        'Reason / Remarks',
+      ];
+
+      const rows = adjustments.map((a) => [
+        a.poNumber,
+        `"${a.supplierName.replace(/"/g, '""')}"`,
+        Number(a.originalPOAmount),
+        Number(a.clearedAmount),
+        Number(a.dueBeforeClosure),
+        Number(a.adjustmentAmount),
+        a.adjustmentCategory,
+        new Date(a.closureDate).toLocaleDateString('en-GB'),
+        `"${a.closedByName.replace(/"/g, '""')}"`,
+        `"${(a.reason || '').replace(/"/g, '""')}"`,
+      ]);
+
+      const csvData = formatCSV(headers, rows);
+      res.setHeader('Content-Type', 'text/csv');
+      res.setHeader('Content-Disposition', 'attachment; filename="PO_Closure_Loss_Adjustments.csv"');
+      return res.send(csvData);
+    }
+
+    const totalAdjustmentAmount = adjustments.reduce((sum, a) => sum + Number(a.adjustmentAmount || 0), 0);
+
+    return res.json({
+      summary: {
+        totalAdjustments: adjustments.length,
+        totalAdjustmentAmount,
+      },
+      adjustments: adjustments.map((a) => ({
+        id: a.id,
+        purchaseOrderId: a.purchaseOrderId,
+        poNumber: a.poNumber,
+        supplierName: a.supplierName,
+        originalPOAmount: Number(a.originalPOAmount),
+        clearedAmount: Number(a.clearedAmount),
+        dueBeforeClosure: Number(a.dueBeforeClosure),
+        adjustmentAmount: Number(a.adjustmentAmount),
+        adjustmentCategory: a.adjustmentCategory,
+        reason: a.reason,
+        closureDate: a.closureDate,
+        closedByName: a.closedByName,
+        correctionHistory: a.correctionHistory || [],
+      })),
+    });
+  } catch (error: any) {
+    console.error('getPOClosureAdjustmentsReport error:', error);
+    return res.status(500).json({ error: 'Failed to generate closure adjustments report' });
+  }
+}
+
 export async function getVendorCommissionReports(req: AuthRequest, res: Response) {
   try {
     const { format, fromDate, toDate, vendorId, status } = req.query;
