@@ -148,10 +148,8 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
       const safal = Number(settle?.adminShareAmount ?? Math.round(gross * 0.05));
       const apmc = Number(settle?.apmcShareAmount ?? Math.round(gross * 0.01));
       const netPayable = Math.max(0, gross - (safal + apmc));
-      const potentialDue = (settle?.finalBalanceDue && Number(settle.finalBalanceDue) > 0)
-        ? Number(settle.finalBalanceDue)
-        : (settle?.calculatedPotentialDue ?? Math.max(0, netPayable - adv));
-      const due = hasSettlement ? Number(settle?.finalBalanceDue ?? 0) : potentialDue;
+      // STRICT RULE: Net Balance Due is strictly 0 until Safal records the realized Mandi settlement
+      const due = hasSettlement ? Number(settle?.finalBalanceDue ?? 0) : 0;
 
       // STRICT RULE: Advance is ONLY considered DISBURSED/RECEIVED when Admin has uploaded official payment receipt slip!
       const isAdvancePaid = Boolean(
@@ -166,9 +164,9 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
       } else {
         totalAdvancePending += adv;
       }
-      totalSafalShare += safal;
-      totalApmcShare += apmc;
-      totalNetPayable += (hasSettlement ? (Number(settle?.netVendorPayable) || netPayable) : netPayable);
+      totalSafalShare += hasSettlement ? safal : 0;
+      totalApmcShare += hasSettlement ? apmc : 0;
+      totalNetPayable += (hasSettlement ? (Number(settle?.netVendorPayable) || netPayable) : gross);
       totalNetBalanceDue += due;
     }
 
@@ -3501,7 +3499,7 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
                             )}
                           </td>
 
-                          {/* Charges (6% Mandi: 5% Safal + 1% APMC) */}
+                          {/* Charges (6% Mandi: 5% Safal + 1% APMC) - ONLY SHOWN AFTER SAFAL SETTLES */}
                           <td className="text-right py-3.5 px-3 border-r border-gray-100 whitespace-nowrap">
                             {po.status === 'REJECTED' ? (
                               <div>
@@ -3510,7 +3508,7 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
                                   Order Rejected
                                 </span>
                               </div>
-                            ) : (
+                            ) : hasSettlementEntry ? (
                               <div>
                                 <strong className="text-rose-600 font-black block font-mono text-xs">
                                   -₹{totalDeductions.toLocaleString('en-IN')}
@@ -3519,10 +3517,17 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
                                   5% Safal (-₹{adminShare.toLocaleString('en-IN')}) + 1% APMC (-₹{apmcShare.toLocaleString('en-IN')})
                                 </span>
                               </div>
+                            ) : (
+                              <div>
+                                <strong className="text-gray-400 font-mono text-xs block">₹0.00</strong>
+                                <span className="text-[9px] font-bold text-gray-400 bg-gray-50 px-1.5 py-0.5 rounded border border-gray-200 inline-block mt-0.5">
+                                  Awaiting Mandi Settlement
+                                </span>
+                              </div>
                             )}
                           </td>
 
-                          {/* Net Balance Due */}
+                          {/* Net Balance Due - ONLY SHOWN AFTER SAFAL SETTLES */}
                           <td className="text-right py-3.5 px-3 border-r border-gray-100 whitespace-nowrap">
                             {po.status === 'REJECTED' ? (
                               <div>
@@ -3537,9 +3542,7 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
                                   ₹{Number(
                                     settle.finalBalancePaid > 0 && settle.finalBalancePaid <= total
                                       ? settle.finalBalancePaid
-                                      : (netVendorPayable - advance) > 0
-                                      ? (netVendorPayable - advance)
-                                      : (total - advance)
+                                      : 0
                                   ).toLocaleString('en-IN')}
                                 </strong>
                                 <span className="text-[9px] font-bold text-emerald-800 bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-200 inline-block mt-0.5">
@@ -3556,21 +3559,12 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
                                 </span>
                               </div>
                             ) : (
-                              (() => {
-                                const potentialDue = settle.finalBalanceDue > 0
-                                  ? settle.finalBalanceDue
-                                  : (settle.calculatedPotentialDue || Math.max(0, netVendorPayable - advance));
-                                return (
-                                  <div>
-                                    <strong className="text-[#064D2B] font-black block font-mono text-xs">
-                                      ₹{potentialDue.toLocaleString('en-IN')}
-                                    </strong>
-                                    <span className="text-[9px] font-bold text-emerald-800 bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-200 inline-block mt-0.5">
-                                      Net Due (Less 5% Admin + 1% APMC)
-                                    </span>
-                                  </div>
-                                );
-                              })()
+                              <div>
+                                <strong className="text-gray-400 font-mono text-xs block">₹0.00</strong>
+                                <span className="text-[9px] font-bold text-amber-800 bg-amber-50 px-1.5 py-0.5 rounded border border-amber-200 inline-block mt-0.5">
+                                  Pending Safal Entry
+                                </span>
+                              </div>
                             )}
                           </td>
 
