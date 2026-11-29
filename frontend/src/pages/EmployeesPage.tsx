@@ -163,7 +163,16 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onNotify }) => {
                       </span>
                     </td>
                     <td className="font-bold text-gray-900">
-                      ₹{Number(e.baseWageRate).toLocaleString('en-IN')}
+                      {e.isExternalPayroll ? (
+                        <div>
+                          <span className="font-black text-gray-900 font-mono">₹0</span>
+                          <span className="block mt-0.5 px-1.5 py-0.5 rounded bg-amber-50 text-amber-900 border border-amber-300 text-[10px] font-bold w-fit" title="Externally Funded / Third-party paid (Zero company liability)">
+                            External (₹{Number(e.baseWageRate).toLocaleString('en-IN')})
+                          </span>
+                        </div>
+                      ) : (
+                        `₹${Number(e.baseWageRate).toLocaleString('en-IN')}`
+                      )}
                     </td>
                     <td>{new Date(e.joiningDate).toLocaleDateString('en-GB')}</td>
                     <td>

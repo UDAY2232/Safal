@@ -295,7 +295,7 @@ export async function getAdminDashboard(req: AuthRequest, res: Response) {
     const activeEmployees = employees.filter(isEmployeeActiveToday).length;
     const monthlyWageCommitment = employees
       .filter((e) => e.wageType === 'MONTHLY' && e.status === 'ACTIVE')
-      .reduce((sum, e) => sum + Number(e.baseWageRate), 0);
+      .reduce((sum, e) => sum + (e.isExternalPayroll ? Number(e.companyWageRate || 0) : Number(e.baseWageRate)), 0);
 
     const totalWagesPayable = wages.reduce((sum, w) => sum + Number(w.netPayable), 0);
     const totalWagesPaid = wages.reduce((sum, w) => sum + Number(w.amountPaid), 0);

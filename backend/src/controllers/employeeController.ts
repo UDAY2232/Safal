@@ -75,17 +75,20 @@ export async function getEmployees(req: AuthRequest, res: Response) {
       return emailMatch || idMatch || userMatch;
     };
 
-    // Summary calculations
+    // Summary calculations (Exclude externally funded payroll from company commitment)
     const totalEmployees = allEmployees.length;
     const activeEmployees = allEmployees.filter((e) => e.status === 'ACTIVE').length;
     const departments = Array.from(new Set(allEmployees.map((e) => e.department))).length;
     const monthlyCommitment = allEmployees
       .filter((e) => e.status === 'ACTIVE' && e.wageType === 'MONTHLY')
-      .reduce((sum, e) => sum + Number(e.baseWageRate), 0);
+      .reduce((sum, e) => sum + (e.isExternalPayroll ? Number(e.companyWageRate || 0) : Number(e.baseWageRate)), 0);
 
     const formatted = employees.map((e) => {
       const activeToday = isEmployeeActiveToday(e);
       const shiftConfig = getEmployeeShiftConfig(e);
+      const isExternal = Boolean(e.isExternalPayroll);
+      const companyCost = isExternal ? Number(e.companyWageRate || 0) : Number(e.baseWageRate);
+
       return {
         id: e.id,
         employeeId: e.employeeId,
@@ -98,6 +101,10 @@ export async function getEmployees(req: AuthRequest, res: Response) {
         joiningDate: e.joiningDate,
         wageType: e.wageType,
         baseWageRate: Number(e.baseWageRate),
+        isExternalPayroll: isExternal,
+        companyWageRate: companyCost,
+        payrollFundingNotes: e.payrollFundingNotes || null,
+        adminWageRate: companyCost, // In Admin views, company liability is ₹0 for externally paid staff
         status: e.status, // preserve real employment status stored in DB
         hasAttendedToday: activeToday,
         attendanceToday: activeToday ? 'PRESENT' : 'NOT_MARKED',
@@ -151,7 +158,15 @@ export async function getEmployeeById(req: AuthRequest, res: Response) {
       return res.status(404).json({ error: 'Employee not found' });
     }
 
-    return res.json(employee);
+    const isExternal = Boolean(employee.isExternalPayroll);
+    const companyCost = isExternal ? Number(employee.companyWageRate || 0) : Number(employee.baseWageRate);
+
+    return res.json({
+      ...employee,
+      baseWageRate: Number(employee.baseWageRate),
+      companyWageRate: companyCost,
+      adminWageRate: companyCost,
+    });
   } catch (error) {
     return res.status(500).json({ error: 'Failed to fetch employee details' });
   }
@@ -203,6 +218,9 @@ export async function createEmployee(req: AuthRequest, res: Response) {
       designation,
       wageType = 'MONTHLY',
       baseWageRate,
+      isExternalPayroll = false,
+      companyWageRate = 0,
+      payrollFundingNotes,
       joiningDate,
       password,
     } = req.body;
@@ -308,6 +326,9 @@ export async function createEmployee(req: AuthRequest, res: Response) {
         designation: String(designation).trim(),
         wageType,
         baseWageRate: Number(baseWageRate),
+        isExternalPayroll: Boolean(isExternalPayroll),
+        companyWageRate: isExternalPayroll ? Number(companyWageRate || 0) : Number(baseWageRate),
+        payrollFundingNotes: payrollFundingNotes ? String(payrollFundingNotes).trim() : null,
         joiningDate: joiningDate ? new Date(joiningDate) : new Date(),
         status: 'ACTIVE',
       },
@@ -345,6 +366,9 @@ export async function updateEmployee(req: AuthRequest, res: Response) {
       designation,
       wageType,
       baseWageRate,
+      isExternalPayroll,
+      companyWageRate,
+      payrollFundingNotes,
       status,
       joiningDate,
       password,
@@ -385,6 +409,9 @@ export async function updateEmployee(req: AuthRequest, res: Response) {
         designation: designation ? String(designation).trim() : undefined,
         wageType: wageType || undefined,
         baseWageRate: baseWageRate !== undefined && baseWageRate !== '' ? Number(baseWageRate) : undefined,
+        isExternalPayroll: isExternalPayroll !== undefined ? Boolean(isExternalPayroll) : undefined,
+        companyWageRate: companyWageRate !== undefined ? Number(companyWageRate) : (isExternalPayroll ? 0 : undefined),
+        payrollFundingNotes: payrollFundingNotes !== undefined ? (payrollFundingNotes ? String(payrollFundingNotes).trim() : null) : undefined,
         status: status || undefined,
         joiningDate: joiningDate ? new Date(joiningDate) : undefined,
       },

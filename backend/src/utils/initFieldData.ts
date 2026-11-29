@@ -67,11 +67,26 @@ export async function ensureFieldDataSeed(): Promise<void> {
           phone: '+91 98480 12345',
           department: 'Field Sales & Procurement',
           designation: 'Senior Field Executive',
-          baseWageRate: 28000,
+          baseWageRate: 20000,
+          isExternalPayroll: true,
+          companyWageRate: 0,
+          payrollFundingNotes: 'External / Third-party paid (Zero company liability)',
           status: 'ACTIVE',
         },
       });
       console.log('[Field Seed] Created Employee EMP-007 for Pavan.');
+    } else {
+      // Keep Pavan's external payroll synced (₹20,000 employee salary, ₹0 company cost)
+      await prisma.employee.update({
+        where: { id: pavanEmp.id },
+        data: {
+          baseWageRate: 20000,
+          isExternalPayroll: true,
+          companyWageRate: 0,
+          payrollFundingNotes: 'External / Third-party paid (Zero company liability)',
+        },
+      });
+      console.log('[Field Seed] Synced Pavan salary: baseWageRate 20000, isExternalPayroll true, companyWageRate 0');
     }
 
     // 3. Defined Territories & Initial Assignments

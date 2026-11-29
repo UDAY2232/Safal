@@ -25,6 +25,12 @@ export const EditEmployeeModal: React.FC<EditEmployeeModalProps> = ({
   const [baseWageRate, setBaseWageRate] = useState(
     employee.baseWageRate !== undefined ? String(employee.baseWageRate) : ''
   );
+  const [isExternalPayroll, setIsExternalPayroll] = useState<boolean>(
+    Boolean((employee as any).isExternalPayroll)
+  );
+  const [payrollFundingNotes, setPayrollFundingNotes] = useState<string>(
+    (employee as any).payrollFundingNotes || ''
+  );
   const [status, setStatus] = useState<string>(employee.status || 'ACTIVE');
   const [joiningDate, setJoiningDate] = useState<string>(
     employee.joiningDate
@@ -59,6 +65,9 @@ export const EditEmployeeModal: React.FC<EditEmployeeModalProps> = ({
         designation: designation.trim(),
         wageType,
         baseWageRate: Number(baseWageRate),
+        isExternalPayroll,
+        companyWageRate: isExternalPayroll ? 0 : Number(baseWageRate),
+        payrollFundingNotes: isExternalPayroll ? payrollFundingNotes.trim() : null,
         status,
         joiningDate: joiningDate ? new Date(joiningDate).toISOString() : undefined,
         password: password.trim() ? password.trim() : undefined,
@@ -219,6 +228,36 @@ export const EditEmployeeModal: React.FC<EditEmployeeModalProps> = ({
                 required
               />
             </div>
+          </div>
+
+          {/* Third-Party / External Payroll Option */}
+          <div className="p-3 bg-amber-50/70 border border-amber-200 rounded-xl space-y-2">
+            <label className="flex items-center gap-2 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={isExternalPayroll}
+                onChange={(e) => setIsExternalPayroll(e.target.checked)}
+                className="w-4 h-4 text-emerald-600 rounded"
+              />
+              <span className="text-xs font-bold text-amber-950">
+                Third-Party / Externally Paid Salary (Company Liability: ₹0)
+              </span>
+            </label>
+            <p className="text-[11px] text-amber-800">
+              When checked, the employee sees their full salary (e.g. ₹20,000) on their dashboard, but company payroll commitments and Admin expense liability will be registered as ₹0.
+            </p>
+            {isExternalPayroll && (
+              <div>
+                <label className="block text-[11px] font-bold text-gray-700 mb-1">Funding / Partner Notes</label>
+                <input
+                  type="text"
+                  value={payrollFundingNotes}
+                  onChange={(e) => setPayrollFundingNotes(e.target.value)}
+                  placeholder="e.g. Paid by external partner / sponsor"
+                  className="w-full h-8 px-2.5 border border-gray-300 rounded-lg text-xs"
+                />
+              </div>
+            )}
           </div>
 
           {/* Status & Joining Date */}

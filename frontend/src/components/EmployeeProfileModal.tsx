@@ -108,13 +108,24 @@ export const EmployeeProfileModal: React.FC<EmployeeProfileModalProps> = ({
             </div>
 
             <div>
-              <span className="text-gray-400 font-semibold block text-[11px]">Base Wage Rate</span>
-              <strong className="text-[#087A3E] text-xs font-black block mt-0.5">
-                ₹{Number(employee.baseWageRate || 0).toLocaleString('en-IN')}
-                <span className="text-[10px] text-gray-500 font-normal ml-1">
-                  ({employee.wageType || 'MONTHLY'})
-                </span>
-              </strong>
+              <span className="text-gray-400 font-semibold block text-[11px]">Base Wage / Salary</span>
+              {employee.isExternalPayroll ? (
+                <div>
+                  <strong className="text-gray-900 text-xs font-black block mt-0.5 font-mono">
+                    ₹0 <span className="text-[10px] text-amber-700 font-bold bg-amber-50 border border-amber-200 px-1 py-0.5 rounded ml-1">Company Liability: ₹0</span>
+                  </strong>
+                  <span className="text-[10px] text-gray-500 font-medium block mt-0.5">
+                    Employee Salary: <b>₹{Number(employee.baseWageRate || 0).toLocaleString('en-IN')}</b> (Third-Party Funded)
+                  </span>
+                </div>
+              ) : (
+                <strong className="text-[#087A3E] text-xs font-black block mt-0.5">
+                  ₹{Number(employee.baseWageRate || 0).toLocaleString('en-IN')}
+                  <span className="text-[10px] text-gray-500 font-normal ml-1">
+                    ({employee.wageType || 'MONTHLY'})
+                  </span>
+                </strong>
+              )}
             </div>
 
             <div>

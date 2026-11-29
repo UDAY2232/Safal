@@ -54,7 +54,7 @@ export async function getWages(req: AuthRequest, res: Response) {
 
     const monthlyCommitment = activeEmployees
       .filter((e) => e.wageType === 'MONTHLY')
-      .reduce((sum, e) => sum + Number(e.baseWageRate), 0);
+      .reduce((sum, e) => sum + (e.isExternalPayroll ? Number(e.companyWageRate || 0) : Number(e.baseWageRate)), 0);
 
     const formatted = wageRecords.map((r) => ({
       id: r.id,
@@ -146,7 +146,7 @@ export async function generateWagePeriod(req: AuthRequest, res: Response) {
       });
 
       if (!exists) {
-        const gross = Number(emp.baseWageRate);
+        const gross = emp.isExternalPayroll ? Number(emp.companyWageRate || 0) : Number(emp.baseWageRate);
 
         // Fetch approved or pending attendance deductions for this period
         const deductionsList = await prisma.attendanceSalaryDeduction.findMany({
@@ -358,6 +358,9 @@ export async function getMySalary(req: AuthRequest, res: Response) {
         department: employee.department,
         wageType: employee.wageType,
         baseWageRate: Number(employee.baseWageRate || 0),
+        isExternalPayroll: Boolean(employee.isExternalPayroll),
+        companyWageRate: Number(employee.companyWageRate || 0),
+        payrollFundingNotes: employee.payrollFundingNotes || null,
         status: employee.status,
         joiningDate: employee.joiningDate,
         totalGross,

@@ -1414,7 +1414,8 @@ export const AttendancePage: React.FC<AttendancePageProps> = ({ user }) => {
                     </thead>
                     <tbody className="divide-y divide-gray-100">
                       {penaltyReport?.employeeBreakdown?.map((emp: any) => {
-                        const estPay = Math.max(0, emp.baseWageRate - emp.approvedAmount);
+                        const companyBase = emp.isExternalPayroll ? 0 : Number(emp.baseWageRate);
+                        const estPay = Math.max(0, companyBase - emp.approvedAmount);
                         return (
                           <tr key={emp.id} className="hover:bg-emerald-50/30 transition">
                             <td className="py-3 px-4 font-bold text-gray-900">
@@ -1424,7 +1425,16 @@ export const AttendancePage: React.FC<AttendancePageProps> = ({ user }) => {
                               </div>
                             </td>
                             <td className="py-3 px-3 font-mono font-bold text-gray-900">
-                              ₹{emp.baseWageRate.toLocaleString('en-IN')}
+                              {emp.isExternalPayroll ? (
+                                <div>
+                                  <span className="text-gray-900 font-bold">₹0</span>
+                                  <span className="block text-[10px] text-amber-800 font-sans font-bold">
+                                    External (₹{emp.baseWageRate.toLocaleString('en-IN')})
+                                  </span>
+                                </div>
+                              ) : (
+                                `₹${emp.baseWageRate.toLocaleString('en-IN')}`
+                              )}
                             </td>
                             <td className="py-3 px-3 font-semibold text-gray-800">
                               {emp.lateCount} days

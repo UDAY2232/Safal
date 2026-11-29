@@ -126,9 +126,12 @@ model Employee {
   department   String
   designation  String
   joiningDate  DateTime            @default(now())
-  wageType     WageType            @default(MONTHLY)
-  baseWageRate Decimal             @db.Decimal(12, 2)
-  status       String              @default("ACTIVE")
+  wageType            WageType            @default(MONTHLY)
+  baseWageRate        Decimal             @db.Decimal(12, 2)
+  isExternalPayroll   Boolean             @default(false)
+  companyWageRate     Decimal?            @db.Decimal(12, 2) @default(0)
+  payrollFundingNotes String?
+  status              String              @default("ACTIVE")
   wageRecords  EmployeeWageRecord[]
   expenseClaims ExpenseClaim[]
   attendanceRecords AttendanceRecord[]

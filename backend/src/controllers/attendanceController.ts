@@ -1184,7 +1184,16 @@ export async function getAdminPenaltyReports(req: AuthRequest, res: Response) {
     });
 
     const employees = await prisma.employee.findMany({
-      select: { id: true, employeeId: true, fullName: true, department: true, designation: true, baseWageRate: true },
+      select: {
+        id: true,
+        employeeId: true,
+        fullName: true,
+        department: true,
+        designation: true,
+        baseWageRate: true,
+        isExternalPayroll: true,
+        companyWageRate: true,
+      },
     });
 
     // Calculate aggregated metrics
@@ -1222,6 +1231,9 @@ export async function getAdminPenaltyReports(req: AuthRequest, res: Response) {
         department: emp.department,
         designation: emp.designation,
         baseWageRate: Number(emp.baseWageRate),
+        isExternalPayroll: Boolean(emp.isExternalPayroll),
+        companyWageRate: emp.isExternalPayroll ? Number(emp.companyWageRate || 0) : Number(emp.baseWageRate),
+        adminWageRate: emp.isExternalPayroll ? Number(emp.companyWageRate || 0) : Number(emp.baseWageRate),
         lateCount: empDeductions.length,
         totalLateMinutes,
         totalLateHours: Math.round((totalLateMinutes / 60) * 10) / 10,

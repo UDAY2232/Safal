@@ -217,6 +217,10 @@ export interface Employee {
   joiningDate: string;
   wageType: 'MONTHLY' | 'DAILY' | 'HOURLY';
   baseWageRate: number;
+  isExternalPayroll?: boolean;
+  companyWageRate?: number;
+  payrollFundingNotes?: string | null;
+  adminWageRate?: number;
   status: string;
   totalClaims?: number;
   latestWageRecord?: {
@@ -292,6 +296,10 @@ export interface MySalaryData {
   department: string;
   wageType: string;
   baseWageRate: number;
+  isExternalPayroll?: boolean;
+  companyWageRate?: number;
+  payrollFundingNotes?: string | null;
+  adminWageRate?: number;
   status: string;
   joiningDate?: string;
   totalGross?: number;
