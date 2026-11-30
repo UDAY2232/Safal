@@ -207,6 +207,7 @@ export const VendorsAdminPage: React.FC<VendorsAdminPageProps> = ({
     plum: '',
   });
   const [savingFruitRates, setSavingFruitRates] = useState(false);
+  const fruitRatesDirtyRef = useRef(false);
 
   // Form state for creating vendor
   const [businessName, setBusinessName] = useState('');
@@ -260,7 +261,7 @@ export const VendorsAdminPage: React.FC<VendorsAdminPageProps> = ({
       if (opData.status === 'fulfilled') {
         setOperations(Array.isArray(opData.value) ? opData.value : []);
       }
-      if (settingsData.status === 'fulfilled' && settingsData.value?.fruitProcurementRates) {
+      if (!fruitRatesDirtyRef.current && settingsData.status === 'fulfilled' && settingsData.value?.fruitProcurementRates) {
         const r = settingsData.value.fruitProcurementRates;
         const isLegacyDummy =
           (r.apples?.layer4L === 1300 || r.apples?.layer4L === '1300') &&
@@ -333,6 +334,7 @@ export const VendorsAdminPage: React.FC<VendorsAdminPageProps> = ({
       });
       localStorage.setItem('safal_fruit_rates', JSON.stringify(fruitRates));
       window.dispatchEvent(new CustomEvent('safal_fruit_rates_updated', { detail: fruitRates }));
+      fruitRatesDirtyRef.current = false;
       onNotify('Fruit procurement rates successfully saved and enforced for all vendors!');
       await loadVendorsAndOperations();
     } catch (err: any) {
@@ -1529,15 +1531,16 @@ export const VendorsAdminPage: React.FC<VendorsAdminPageProps> = ({
                       type="number"
                       value={fruitRates.apples.layer4L}
                       placeholder="Enter rate (₹)"
-                      onChange={(e) =>
+                      onChange={(e) => {
+                        fruitRatesDirtyRef.current = true;
                         setFruitRates({
                           ...fruitRates,
                           apples: {
                             ...fruitRates.apples,
                             layer4L: e.target.value === '' ? '' : Number(e.target.value),
                           },
-                        })
-                      }
+                        });
+                      }}
                       disabled={!isAdmin}
                       className="w-full h-8 pl-7 pr-3 border border-gray-300 rounded-lg text-xs font-bold text-gray-900 bg-white focus:outline-none focus:border-[#087A3E]"
                     />
@@ -1552,15 +1555,16 @@ export const VendorsAdminPage: React.FC<VendorsAdminPageProps> = ({
                       type="number"
                       value={fruitRates.apples.layer5L}
                       placeholder="Enter rate (₹)"
-                      onChange={(e) =>
+                      onChange={(e) => {
+                        fruitRatesDirtyRef.current = true;
                         setFruitRates({
                           ...fruitRates,
                           apples: {
                             ...fruitRates.apples,
                             layer5L: e.target.value === '' ? '' : Number(e.target.value),
                           },
-                        })
-                      }
+                        });
+                      }}
                       disabled={!isAdmin}
                       className="w-full h-8 pl-7 pr-3 border border-gray-300 rounded-lg text-xs font-bold text-gray-900 bg-white focus:outline-none focus:border-[#087A3E]"
                     />
@@ -1575,15 +1579,16 @@ export const VendorsAdminPage: React.FC<VendorsAdminPageProps> = ({
                       type="number"
                       value={fruitRates.apples.roll}
                       placeholder="Enter rate (₹)"
-                      onChange={(e) =>
+                      onChange={(e) => {
+                        fruitRatesDirtyRef.current = true;
                         setFruitRates({
                           ...fruitRates,
                           apples: {
                             ...fruitRates.apples,
                             roll: e.target.value === '' ? '' : Number(e.target.value),
                           },
-                        })
-                      }
+                        });
+                      }}
                       disabled={!isAdmin}
                       className="w-full h-8 pl-7 pr-3 border border-gray-300 rounded-lg text-xs font-bold text-gray-900 bg-white focus:outline-none focus:border-[#087A3E]"
                     />
@@ -1613,12 +1618,13 @@ export const VendorsAdminPage: React.FC<VendorsAdminPageProps> = ({
                       type="number"
                       value={fruitRates.pomegranate}
                       placeholder="Enter rate (₹)"
-                      onChange={(e) =>
+                      onChange={(e) => {
+                        fruitRatesDirtyRef.current = true;
                         setFruitRates({
                           ...fruitRates,
                           pomegranate: e.target.value === '' ? '' : Number(e.target.value),
-                        })
-                      }
+                        });
+                      }}
                       disabled={!isAdmin}
                       className="w-full h-8 pl-7 pr-3 border border-gray-300 rounded-lg text-xs font-bold text-gray-900 bg-white focus:outline-none focus:border-[#087A3E]"
                     />
@@ -1651,12 +1657,13 @@ export const VendorsAdminPage: React.FC<VendorsAdminPageProps> = ({
                       type="number"
                       value={fruitRates.watermelon}
                       placeholder="Enter rate (₹)"
-                      onChange={(e) =>
+                      onChange={(e) => {
+                        fruitRatesDirtyRef.current = true;
                         setFruitRates({
                           ...fruitRates,
                           watermelon: e.target.value === '' ? '' : Number(e.target.value),
-                        })
-                      }
+                        });
+                      }}
                       disabled={!isAdmin}
                       className="w-full h-8 pl-7 pr-3 border border-gray-300 rounded-lg text-xs font-bold text-gray-900 bg-white focus:outline-none focus:border-[#087A3E]"
                     />
@@ -1689,12 +1696,13 @@ export const VendorsAdminPage: React.FC<VendorsAdminPageProps> = ({
                       type="number"
                       value={fruitRates.muskmelon}
                       placeholder="Enter rate (₹)"
-                      onChange={(e) =>
+                      onChange={(e) => {
+                        fruitRatesDirtyRef.current = true;
                         setFruitRates({
                           ...fruitRates,
                           muskmelon: e.target.value === '' ? '' : Number(e.target.value),
-                        })
-                      }
+                        });
+                      }}
                       disabled={!isAdmin}
                       className="w-full h-8 pl-7 pr-3 border border-gray-300 rounded-lg text-xs font-bold text-gray-900 bg-white focus:outline-none focus:border-[#087A3E]"
                     />
@@ -1727,12 +1735,13 @@ export const VendorsAdminPage: React.FC<VendorsAdminPageProps> = ({
                       type="number"
                       value={fruitRates.banana}
                       placeholder="Enter rate (₹)"
-                      onChange={(e) =>
+                      onChange={(e) => {
+                        fruitRatesDirtyRef.current = true;
                         setFruitRates({
                           ...fruitRates,
                           banana: e.target.value === '' ? '' : Number(e.target.value),
-                        })
-                      }
+                        });
+                      }}
                       disabled={!isAdmin}
                       className="w-full h-8 pl-7 pr-3 border border-gray-300 rounded-lg text-xs font-bold text-gray-900 bg-white focus:outline-none focus:border-[#087A3E]"
                     />
@@ -1765,12 +1774,13 @@ export const VendorsAdminPage: React.FC<VendorsAdminPageProps> = ({
                       type="number"
                       value={fruitRates.orange}
                       placeholder="Enter rate (₹)"
-                      onChange={(e) =>
+                      onChange={(e) => {
+                        fruitRatesDirtyRef.current = true;
                         setFruitRates({
                           ...fruitRates,
                           orange: e.target.value === '' ? '' : Number(e.target.value),
-                        })
-                      }
+                        });
+                      }}
                       disabled={!isAdmin}
                       className="w-full h-8 pl-7 pr-3 border border-gray-300 rounded-lg text-xs font-bold text-gray-900 bg-white focus:outline-none focus:border-[#087A3E]"
                     />
@@ -1803,12 +1813,13 @@ export const VendorsAdminPage: React.FC<VendorsAdminPageProps> = ({
                       type="number"
                       value={fruitRates.plum}
                       placeholder="Enter rate (₹)"
-                      onChange={(e) =>
+                      onChange={(e) => {
+                        fruitRatesDirtyRef.current = true;
                         setFruitRates({
                           ...fruitRates,
                           plum: e.target.value === '' ? '' : Number(e.target.value),
-                        })
-                      }
+                        });
+                      }}
                       disabled={!isAdmin}
                       className="w-full h-8 pl-7 pr-3 border border-gray-300 rounded-lg text-xs font-bold text-gray-900 bg-white focus:outline-none focus:border-[#087A3E]"
                     />
