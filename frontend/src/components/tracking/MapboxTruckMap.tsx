@@ -31,6 +31,7 @@ export interface TripMapItem {
   currentBearing?: number | null;
   currentSpeed?: number | null;
   currentAccuracy?: number | null;
+  lastPingAt?: string | Date | null; // Real GPS timestamp — null means no driver GPS yet
   status: string;
   condition: string;
   plannedDistanceKm?: number | null;
@@ -224,6 +225,7 @@ export const MapboxTruckMap: React.FC<MapboxTruckMapProps> = ({
   const originMarkersRef = useRef<Map<string, mapboxgl.Marker>>(new Map());
   const destMarkersRef = useRef<Map<string, mapboxgl.Marker>>(new Map());
   const hasFittedInitialBoundsRef = useRef(false);
+  const lastFittedTripIdRef = useRef<string | null>(null);
   const animFrameRef = useRef<number | null>(null);
   const progressKmRef = useRef<number>(0);
   const smoothedBearingRef = useRef<number>(180);
@@ -419,7 +421,7 @@ export const MapboxTruckMap: React.FC<MapboxTruckMapProps> = ({
     }
   }, [trips, selectedTripId, mapLoaded]);
 
-  // LIVE MOVING TRUCK ANIMATION ENGINE ("truck move ithu untetunte")
+  // LIVE TRUCK ANIMATION ENGINE — only animates for IN_TRANSIT trips with real GPS
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !mapLoaded || !animated) return;
@@ -428,21 +430,19 @@ export const MapboxTruckMap: React.FC<MapboxTruckMapProps> = ({
       ? trips.find((t) => t.id === selectedTripId)
       : trips[0];
 
-    if (!activeTrip || !activeTrip.routeGeometry) return;
+    // CRITICAL: Only animate if the driver is IN_TRANSIT and has sent real GPS pings
+    // Do NOT animate for ASSIGNED/ACCEPTED/LOADING status (no driver GPS yet)
+    if (!activeTrip) return;
+    if (activeTrip.status !== 'IN_TRANSIT') return;
+    if (!activeTrip.lastPingAt) return; // No GPS ping received yet — do not fake movement
+    if (!activeTrip.routeGeometry) return;
     const coords: [number, number][] = activeTrip.routeGeometry.coordinates;
     if (!coords || coords.length < 2) return;
 
-    // Precompute cumulative distance array
-    const cumDists: number[] = [0];
-    for (let i = 0; i < coords.length - 1; i++) {
-      const d = calculateHaversineKm(coords[i][1], coords[i][0], coords[i + 1][1], coords[i + 1][0]);
-      cumDists.push(cumDists[cumDists.length - 1] + (d > 0.0001 ? d : 0.0001));
-    }
-    const totalDistKm = cumDists[cumDists.length - 1];
-
-    // Find starting progress along the route
-    const targetLat = activeTrip.currentLat || activeTrip.originLat;
-    const targetLng = activeTrip.currentLng || activeTrip.originLng;
+    // Use actual GPS position as starting point, NOT fake route progress
+    const targetLat = activeTrip.currentLat;
+    const targetLng = activeTrip.currentLng;
+    if (!targetLat || !targetLng) return; // No real GPS coordinates — no animation
     let closestIdx = 0;
     let minDiff = Infinity;
     for (let i = 0; i < coords.length; i++) {
@@ -453,9 +453,8 @@ export const MapboxTruckMap: React.FC<MapboxTruckMapProps> = ({
       }
     }
 
-    if (progressKmRef.current === 0) {
-      progressKmRef.current = cumDists[closestIdx] || 0.65 * totalDistKm;
-    }
+    // Reset progress to the closest point of actual GPS on current trip
+    progressKmRef.current = cumDists[closestIdx] || 0;
 
     let lastTime = performance.now();
     // Visual cruising speed: smoothly advances forward along the highway (~280 km/h visual cruising)
@@ -569,40 +568,56 @@ export const MapboxTruckMap: React.FC<MapboxTruckMapProps> = ({
     let hasPoints = false;
 
     trips.forEach((trip) => {
-      const lat = trip.currentLat || trip.originLat;
-      const lng = trip.currentLng || trip.originLng;
+      // For bounds calculation: use origin as anchor when no GPS yet
+      const hasRealGPS = trip.status === 'IN_TRANSIT' && trip.currentLat && trip.currentLng && trip.lastPingAt;
+      const lat = hasRealGPS ? trip.currentLat! : trip.originLat;
+      const lng = hasRealGPS ? trip.currentLng! : trip.originLng;
       const isSelected = trip.id === selectedTripId;
 
-      if (!lat || !lng) return;
+      if (!trip.originLat || !trip.originLng) return; // Need at least origin to show
 
-      bounds.extend([lng, lat]);
+      bounds.extend([trip.originLng, trip.originLat]);
       hasPoints = true;
 
-      // 1. Truck Marker with Exact Top-Down Vector SAFAL Reefer Truck
+      // 1. Truck Marker — ONLY show when trip has real GPS pings (not for ASSIGNED status)
       let truckMarker = markersRef.current.get(trip.id);
-      if (!truckMarker) {
-        const el = document.createElement('div');
-        el.className = 'safal-truck-marker cursor-pointer';
-        el.style.width = '64px';
-        el.style.height = '96px';
-        el.style.display = 'flex';
-        el.style.flexDirection = 'column';
-        el.style.alignItems = 'center';
-        el.style.justifyContent = 'center';
-        el.style.position = 'relative';
+      if (hasRealGPS && lat && lng) {
+        // Create or update truck marker at real GPS position
+        if (!truckMarker) {
+          const el = document.createElement('div');
+          el.className = 'safal-truck-marker cursor-pointer';
+          el.style.width = '64px';
+          el.style.height = '96px';
+          el.style.display = 'flex';
+          el.style.flexDirection = 'column';
+          el.style.alignItems = 'center';
+          el.style.justifyContent = 'center';
+          el.style.position = 'relative';
 
-        const speed = Math.round(trip.currentSpeed || 54.7);
-        el.innerHTML = buildSafalTruckSvgHtml(trip.vehicleNumber, speed);
+          const speed = Math.round(trip.currentSpeed || 0);
+          el.innerHTML = buildSafalTruckSvgHtml(trip.vehicleNumber, speed);
 
-        el.addEventListener('click', () => {
-          if (onSelectTrip) onSelectTrip(trip.id);
-        });
+          el.addEventListener('click', () => {
+            if (onSelectTrip) onSelectTrip(trip.id);
+          });
 
-        truckMarker = new mapboxgl.Marker({ element: el, anchor: 'center' })
-          .setLngLat([lng, lat])
-          .addTo(map);
+          truckMarker = new mapboxgl.Marker({ element: el, anchor: 'center' })
+            .setLngLat([lng, lat])
+            .addTo(map);
 
-        markersRef.current.set(trip.id, truckMarker);
+          markersRef.current.set(trip.id, truckMarker);
+        } else {
+          // Update existing marker to real GPS position
+          truckMarker.setLngLat([lng, lat]);
+          // Update speed display
+          const badge = truckMarker.getElement().querySelector('.truck-hud-badge span:last-child') as HTMLElement | null;
+          if (badge) badge.textContent = `${Math.round(trip.currentSpeed || 0)} KM/H`;
+        }
+        bounds.extend([lng, lat]);
+      } else if (truckMarker) {
+        // No real GPS — remove truck marker so we don't show stale position
+        truckMarker.remove();
+        markersRef.current.delete(trip.id);
       }
 
       // 2. Origin & Destination Markers
@@ -661,13 +676,15 @@ export const MapboxTruckMap: React.FC<MapboxTruckMapProps> = ({
       }
     });
 
-    // Auto-fit initial 2D bounds to corridor
-    if (hasPoints && !hasFittedInitialBoundsRef.current) {
+    // Auto-fit 2D bounds to corridor on initial load OR whenever selected trip changes
+    const shouldRefit = hasPoints && (!hasFittedInitialBoundsRef.current || (selectedTripId && lastFittedTripIdRef.current !== selectedTripId));
+    if (shouldRefit) {
       hasFittedInitialBoundsRef.current = true;
+      lastFittedTripIdRef.current = selectedTripId || null;
       map.fitBounds(bounds, {
-        padding: { top: 40, bottom: 40, left: 40, right: 40 },
+        padding: { top: 45, bottom: 45, left: 45, right: 45 },
         maxZoom: 11.5,
-        duration: 0,
+        duration: lastFittedTripIdRef.current ? 600 : 0,
       });
     }
   }, [trips, selectedTripId, mapLoaded]);
@@ -805,6 +822,24 @@ export const MapboxTruckMap: React.FC<MapboxTruckMapProps> = ({
           </span>
         </div>
       )}
+
+      {/* GPS Status Overlay — shown when trip is ASSIGNED but no driver GPS yet */}
+      {mapLoaded && (() => {
+        const activeTrip = selectedTripId ? trips.find((t) => t.id === selectedTripId) : trips.length === 1 ? trips[0] : null;
+        const isAwaitingGPS = activeTrip && activeTrip.status !== 'IN_TRANSIT' && activeTrip.status !== 'COMPLETED' && activeTrip.status !== 'ARRIVED';
+        if (!isAwaitingGPS) return null;
+        return (
+          <div className="absolute top-14 left-1/2 -translate-x-1/2 z-20 pointer-events-none">
+            <div className="px-3 py-1.5 rounded-lg bg-amber-50/95 border border-amber-400 text-amber-900 text-[11px] font-bold shadow-md flex items-center gap-2 whitespace-nowrap">
+              <span className="w-2 h-2 rounded-full bg-amber-500 animate-pulse" />
+              {activeTrip.status === 'ASSIGNED' ? 'Waiting for driver GPS activation' :
+               activeTrip.status === 'ACCEPTED' ? 'Driver accepted — awaiting GPS start' :
+               activeTrip.status === 'LOADING' ? 'Vehicle loading at origin' :
+               `Status: ${activeTrip.status.replace(/_/g, ' ')}`}
+            </div>
+          </div>
+        );
+      })()}
 
       {mapError && (
         <div className="absolute inset-0 bg-[#F5F7F6] flex flex-col items-center justify-center text-[#263238] gap-2 z-20 p-4 text-center">

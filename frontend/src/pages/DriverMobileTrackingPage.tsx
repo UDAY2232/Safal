@@ -47,6 +47,11 @@ export const DriverMobileTrackingPage: React.FC<DriverMobileTrackingPageProps> =
   const [lastPingTime, setLastPingTime] = useState<Date | null>(null);
   const [batteryLevel, setBatteryLevel] = useState<number | null>(null);
 
+  // GPS Verification & Permission Flow States
+  const [permissionState, setPermissionState] = useState<'IDLE' | 'REQUESTING' | 'GRANTED' | 'DENIED' | 'UNAVAILABLE' | 'POOR_ACCURACY'>('IDLE');
+  const [permissionErrorMsg, setPermissionErrorMsg] = useState<string>('');
+  const [testLocationAccepted, setTestLocationAccepted] = useState(false);
+
   // Modals & Action Dialogs
   const [activeModal, setActiveModal] = useState<string | null>(null);
   const [modalInput, setModalInput] = useState('');
@@ -203,20 +208,87 @@ export const DriverMobileTrackingPage: React.FC<DriverMobileTrackingPageProps> =
     };
   }, [trip?.status, consentGiven]);
 
-  // Handle Driver Consent
-  const handleGrantConsent = async () => {
-    try {
-      setSubmittingAction(true);
-      await api.driverRecordConsent(token);
-      setConsentGiven(true);
-      setShowConsentModal(false);
-      showToast('GPS Consent recorded. You are ready to start the trip.');
-      startGPSWatcher();
-    } catch (err: any) {
-      alert('Could not record consent: ' + err.message);
-    } finally {
-      setSubmittingAction(false);
+  // Handle Enable Location & Accept Trip Workflow (Section 5 requirement)
+  const handleEnableLocationAndAcceptTrip = async () => {
+    if (!navigator.geolocation) {
+      setPermissionState('UNAVAILABLE');
+      setPermissionErrorMsg('Your browser or mobile device does not support GPS Geolocation.');
+      return;
     }
+
+    setPermissionState('REQUESTING');
+    setPermissionErrorMsg('');
+
+    navigator.geolocation.getCurrentPosition(
+      async (pos) => {
+        try {
+          const lat = pos.coords.latitude;
+          const lng = pos.coords.longitude;
+          const acc = pos.coords.accuracy;
+          const spd = pos.coords.speed || 0;
+          const brg = pos.coords.heading || 0;
+
+          // Check GPS accuracy
+          if (acc > 1500) {
+            setPermissionState('POOR_ACCURACY');
+            setPermissionErrorMsg(`GPS signal is weak (accuracy ±${Math.round(acc)}m). Please step outdoors away from tall obstacles and retry.`);
+            return;
+          }
+
+          setLastCoords({ lat, lng });
+          setAccuracy(acc);
+          setSpeed(spd > 0 ? Math.round(spd * 3.6) : 0);
+          setBearing(brg);
+          setLastPingTime(new Date());
+
+          // 1. Send test location ping to backend
+          await api.driverPingGPS(token, {
+            lat,
+            lng,
+            accuracy: acc,
+            speed: spd,
+            bearing: brg,
+            batteryLevel,
+          });
+
+          // 2. Record consent
+          await api.driverRecordConsent(token);
+          setConsentGiven(true);
+
+          // 3. Accept trip if still in ASSIGNED status
+          if (trip.status === 'ASSIGNED') {
+            const res = await api.driverPostAction(token, {
+              action: 'ACCEPT_TRIP',
+              lat,
+              lng,
+            });
+            if (res && res.trip) {
+              setTrip(res.trip);
+            }
+          }
+
+          setTestLocationAccepted(true);
+          setPermissionState('GRANTED');
+          showToast('✓ GPS Location Activated & Trip Accepted!');
+        } catch (err: any) {
+          setPermissionState('UNAVAILABLE');
+          setPermissionErrorMsg('Could not register test location with SAFAL server: ' + err.message);
+        }
+      },
+      (err) => {
+        if (err.code === 1) { // PERMISSION_DENIED
+          setPermissionState('DENIED');
+          setPermissionErrorMsg('Location permission was denied. Tap the lock/tune icon in your browser address bar, set Location to "Allow", and tap Retry below.');
+        } else if (err.code === 2) { // POSITION_UNAVAILABLE
+          setPermissionState('UNAVAILABLE');
+          setPermissionErrorMsg('Phone location is disabled. Please turn ON device location / GPS in your Android/iPhone settings, then tap Retry.');
+        } else { // TIMEOUT
+          setPermissionState('UNAVAILABLE');
+          setPermissionErrorMsg('GPS location request timed out. Please ensure phone location is enabled and tap Retry.');
+        }
+      },
+      { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 }
+    );
   };
 
   // Handle Driver Action
@@ -675,52 +747,112 @@ export const DriverMobileTrackingPage: React.FC<DriverMobileTrackingPageProps> =
             <span className="text-[10px] text-[#546E7A]">Step-by-step verified action</span>
           </div>
 
-          {/* Phase 1: ASSIGNED -> Accept */}
-          {trip.status === 'ASSIGNED' && (
-            <button
-              type="button"
-              onClick={() => handleDriverAction('ACCEPT_TRIP')}
-              disabled={submittingAction}
-              className="w-full py-3.5 px-4 rounded-lg bg-[#075B3B] hover:bg-[#064e32] text-white font-bold text-sm shadow-xs flex items-center justify-center gap-2 cursor-pointer transition active:scale-98"
-            >
-              <CheckCircle2 size={16} /> 1. Accept Consignment Trip
-            </button>
+          {/* Phase 1: GPS Permission & Trip Acceptance (Section 5 requirement) */}
+          {(trip.status === 'ASSIGNED' || !consentGiven || !lastCoords) && (
+            <div className="bg-white rounded-xl border border-emerald-300 p-4 shadow-sm flex flex-col gap-3">
+              <div className="flex items-center gap-2 pb-2 border-b border-gray-100">
+                <div className="w-8 h-8 rounded-lg bg-emerald-100 text-[#075B3B] flex items-center justify-center shrink-0">
+                  <Navigation size={18} />
+                </div>
+                <div>
+                  <h4 className="text-xs font-bold text-gray-900">Step 1: Enable Location &amp; Accept Trip</h4>
+                  <p className="text-[11px] text-gray-500">Live GPS tracking required for authorized highway transit</p>
+                </div>
+              </div>
+
+              {/* Instructions */}
+              <div className="text-[11px] text-gray-600 space-y-1 bg-gray-50 p-2.5 rounded-lg border border-gray-200">
+                <p className="font-semibold text-gray-800">Please follow these steps on your phone:</p>
+                <ol className="list-decimal ml-4 space-y-0.5 text-gray-700">
+                  <li>Turn ON device location / GPS in phone quick settings</li>
+                  <li>Tap the button below and tap <strong>Allow</strong> when prompted</li>
+                  <li>Keep this browser page open during your trip</li>
+                </ol>
+              </div>
+
+              {/* Error / Denial Feedback Banner */}
+              {permissionErrorMsg && (
+                <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-red-900 text-xs flex items-start gap-2">
+                  <AlertCircle size={16} className="text-red-600 shrink-0 mt-0.5" />
+                  <div className="space-y-1">
+                    <div className="font-bold">
+                      {permissionState === 'DENIED' ? 'Location Permission Denied' : 'Location Not Available'}
+                    </div>
+                    <p className="text-[11px] text-red-800">{permissionErrorMsg}</p>
+                  </div>
+                </div>
+              )}
+
+              {/* Verification Success Banner */}
+              {testLocationAccepted && lastCoords && (
+                <div className="p-2.5 rounded-lg bg-emerald-50 border border-emerald-300 text-[#075B3B] text-xs font-bold flex items-center gap-2">
+                  <CheckCircle2 size={16} />
+                  <span>GPS ACTIVATED — Location registered at ±{Math.round(accuracy || 10)}m accuracy</span>
+                </div>
+              )}
+
+              {/* Primary Action Button */}
+              {(!consentGiven || !lastCoords || trip.status === 'ASSIGNED') && (
+                <button
+                  type="button"
+                  onClick={handleEnableLocationAndAcceptTrip}
+                  disabled={permissionState === 'REQUESTING'}
+                  className="w-full py-3.5 px-4 rounded-lg bg-[#075B3B] hover:bg-[#064e32] text-white font-bold text-sm shadow-md flex items-center justify-center gap-2 cursor-pointer transition active:scale-98 disabled:opacity-50"
+                >
+                  <Navigation size={16} className={permissionState === 'REQUESTING' ? 'animate-spin' : ''} />
+                  {permissionState === 'REQUESTING'
+                    ? 'Acquiring & Verifying GPS Position...'
+                    : permissionState === 'DENIED' || permissionState === 'UNAVAILABLE' || permissionState === 'POOR_ACCURACY'
+                    ? 'Retry Location Permission'
+                    : 'ENABLE LOCATION & ACCEPT TRIP'}
+                </button>
+              )}
+            </div>
           )}
 
-          {/* Phase 2: ACCEPTED -> Confirm Vehicle */}
-          {trip.status === 'ACCEPTED' && (
-            <button
-              type="button"
-              onClick={() => handleDriverAction('CONFIRM_VEHICLE')}
-              disabled={submittingAction}
-              className="w-full py-3.5 px-4 rounded-lg bg-[#075B3B] hover:bg-[#064e32] text-white font-bold text-sm shadow-xs flex items-center justify-center gap-2 cursor-pointer transition active:scale-98"
-            >
-              <Truck size={16} /> 2. Confirm Vehicle Registration: {trip.vehicleNumber}
-            </button>
-          )}
+          {/* Phase 2: ACCEPTED / LOADING -> START TRIP Condition Check */}
+          {(trip.status === 'ACCEPTED' || trip.status === 'VEHICLE_CONFIRMED' || trip.status === 'LOADING') && (
+            <div className="flex flex-col gap-2">
+              {/* Check condition for START TRIP */}
+              {!lastCoords || !consentGiven ? (
+                <div className="p-3 rounded-lg bg-amber-50 border border-amber-300 text-amber-900 text-xs flex items-center gap-2">
+                  <AlertTriangle size={15} className="text-amber-600 shrink-0" />
+                  <span>GPS coordinates not registered yet. Tap <strong>Enable Location</strong> above first.</span>
+                </div>
+              ) : null}
 
-          {/* Phase 3: VEHICLE_CONFIRMED -> Start Loading */}
-          {trip.status === 'VEHICLE_CONFIRMED' && (
-            <button
-              type="button"
-              onClick={() => handleDriverAction('START_LOADING')}
-              disabled={submittingAction}
-              className="w-full py-3.5 px-4 rounded-lg bg-[#13845B] hover:bg-[#0f6b4a] text-white font-bold text-sm shadow-xs flex items-center justify-center gap-2 cursor-pointer transition active:scale-98"
-            >
-              <Upload size={16} /> 3. Confirm Fruit Loading at Farm
-            </button>
-          )}
+              {trip.status === 'ACCEPTED' && (
+                <button
+                  type="button"
+                  onClick={() => handleDriverAction('CONFIRM_VEHICLE')}
+                  disabled={submittingAction}
+                  className="w-full py-3 px-4 rounded-lg bg-white border border-gray-300 hover:bg-gray-50 text-gray-800 font-bold text-xs shadow-xs flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <Truck size={15} /> Confirm Vehicle Plate: {trip.vehicleNumber}
+                </button>
+              )}
 
-          {/* Phase 4: LOADING -> Start Highway Trip */}
-          {trip.status === 'LOADING' && (
-            <button
-              type="button"
-              onClick={() => handleDriverAction('START_TRIP')}
-              disabled={submittingAction}
-              className="w-full py-3.5 px-4 rounded-lg bg-[#075B3B] hover:bg-[#064e32] text-white font-bold text-sm shadow-sm flex items-center justify-center gap-2 cursor-pointer transition active:scale-98"
-            >
-              <Play size={16} fill="currentColor" /> 4. Start Highway Transit (Activate Live GPS)
-            </button>
+              {trip.status === 'VEHICLE_CONFIRMED' && (
+                <button
+                  type="button"
+                  onClick={() => handleDriverAction('START_LOADING')}
+                  disabled={submittingAction}
+                  className="w-full py-3 px-4 rounded-lg bg-white border border-gray-300 hover:bg-gray-50 text-gray-800 font-bold text-xs shadow-xs flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <Upload size={15} /> Confirm Loading at Farm
+                </button>
+              )}
+
+              {/* START HIGHWAY TRANSIT — Only enabled when all conditions pass (Section 6) */}
+              <button
+                type="button"
+                onClick={() => handleDriverAction('START_TRIP')}
+                disabled={submittingAction || !lastCoords || !consentGiven}
+                className="w-full py-3.5 px-4 rounded-lg bg-[#075B3B] hover:bg-[#064e32] disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold text-sm shadow-md flex items-center justify-center gap-2 cursor-pointer transition active:scale-98"
+              >
+                <Play size={16} fill="currentColor" /> START TRIP (Start Highway Transit)
+              </button>
+            </div>
           )}
 
           {/* Active Highway Transit Controls */}
@@ -900,7 +1032,10 @@ export const DriverMobileTrackingPage: React.FC<DriverMobileTrackingPageProps> =
             <div className="flex flex-col gap-2 pt-2 border-t border-[#E0E6E4]">
               <button
                 type="button"
-                onClick={handleGrantConsent}
+                onClick={() => {
+                  setShowConsentModal(false);
+                  handleEnableLocationAndAcceptTrip();
+                }}
                 disabled={submittingAction}
                 className="w-full py-2.5 rounded-lg bg-[#075B3B] hover:bg-[#064e32] text-white font-bold text-xs shadow-xs flex items-center justify-center gap-2 cursor-pointer"
               >

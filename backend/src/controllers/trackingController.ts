@@ -98,10 +98,24 @@ export async function createTruckTrip(req: AuthRequest, res: Response) {
       });
     }
 
-    const oLat = Number(originLat) || 17.9689; // Default fallback to Warangal/Hyderabad
-    const oLng = Number(originLng) || 79.5941;
-    const dLat = Number(destLat) || 17.9689;
-    const dLng = Number(destLng) || 79.5941;
+    // Validate that origin and destination coordinates are explicitly provided and valid
+    const oLat = Number(originLat);
+    const oLng = Number(originLng);
+    const dLat = Number(destLat);
+    const dLng = Number(destLng);
+
+    if (!originLat || !originLng || isNaN(oLat) || isNaN(oLng) || oLat < -90 || oLat > 90 || oLng < -180 || oLng > 180) {
+      return res.status(400).json({ error: 'Valid origin coordinates (originLat, originLng) are required. Do not leave blank.' });
+    }
+    if (!destLat || !destLng || isNaN(dLat) || isNaN(dLng) || dLat < -90 || dLat > 90 || dLng < -180 || dLng > 180) {
+      return res.status(400).json({ error: 'Valid destination coordinates (destLat, destLng) are required. Do not leave blank.' });
+    }
+
+    // Ensure origin and destination are meaningfully different (at least 100m apart)
+    const separationKm = calculateHaversineKm(oLat, oLng, dLat, dLng);
+    if (separationKm < 0.1) {
+      return res.status(400).json({ error: 'Origin and destination are the same location. Please select different coordinates.' });
+    }
 
     // Calculate actual highway road route via Mapbox Directions API
     const route = await getRoadRoute({ lat: oLat, lng: oLng }, { lat: dLat, lng: dLng });
@@ -128,18 +142,15 @@ export async function createTruckTrip(req: AuthRequest, res: Response) {
         plannedDistanceKm: route.distanceKm,
         plannedDurationMin: route.durationMin,
         routeGeometry: JSON.stringify(route.geometry),
-        currentLat: oLat,
-        currentLng: oLng,
+        // currentLat/currentLng intentionally NOT set here — no GPS until driver activates
+        // The truck marker will only appear after driver sends first valid GPS ping
         currentBearing: 0,
         currentSpeed: 0,
-        currentAccuracy: 10,
+        currentAccuracy: null,
         status: 'ASSIGNED',
         condition: 'NORMAL',
         cargoSummary: cargoSummary || 'Grade A Cold-Chain Fruits',
         totalBoxes: totalBoxes ? Number(totalBoxes) : null,
-        targetMinTemp: targetMinTemp !== undefined ? Number(targetMinTemp) : 0,
-        targetMaxTemp: targetMaxTemp !== undefined ? Number(targetMaxTemp) : 8,
-        temperature: 4.0, // Initial safe Reefer temp
         createdById: req.user?.id || null,
       },
     });

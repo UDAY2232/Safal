@@ -51,27 +51,26 @@ export const LiveTrackingPage: React.FC<LiveTrackingPageProps> = ({ onNotify, on
   const [drawerLoading, setDrawerLoading] = useState(false);
   const [copiedToken, setCopiedToken] = useState(false);
 
-  // New Trip Form State
+  // New Trip Form State â€” all blanks by default, no hardcoded coordinates
   const [purchaseOrders, setPurchaseOrders] = useState<any[]>([]);
   const [selectedPOId, setSelectedPOId] = useState('');
   const [vehicleNumber, setVehicleNumber] = useState('');
   const [driverName, setDriverName] = useState('');
   const [driverPhone, setDriverPhone] = useState('');
-  const [originName, setOriginName] = useState('Shopian Apple Orchard');
-  const [originAddress, setOriginAddress] = useState('Shopian, Kashmir');
-  const [originLat, setOriginLat] = useState<number>(33.7161);
-  const [originLng, setOriginLng] = useState<number>(74.8329);
+  const [originName, setOriginName] = useState('');
+  const [originAddress, setOriginAddress] = useState('');
+  const [originLat, setOriginLat] = useState<number | ''>('');
+  const [originLng, setOriginLng] = useState<number | ''>('');
   const [destName, setDestName] = useState('Warangal Regional Hub');
   const [destAddress, setDestAddress] = useState('SAFAL Cold-Chain Logistics Hub, Warangal');
   const [destLat, setDestLat] = useState<number>(17.9689);
   const [destLng, setDestLng] = useState<number>(79.5941);
-  const [cargoSummary, setCargoSummary] = useState('Kashmir Apples (Grade 4L & 5L)');
-  const [totalBoxes, setTotalBoxes] = useState('1012');
-  const [targetMinTemp, setTargetMinTemp] = useState('0');
-  const [targetMaxTemp, setTargetMaxTemp] = useState('8');
+  const [cargoSummary, setCargoSummary] = useState('');
+  const [totalBoxes, setTotalBoxes] = useState('');
   const [submittingTrip, setSubmittingTrip] = useState(false);
   const [previewDistanceKm, setPreviewDistanceKm] = useState<number | null>(null);
   const [previewDurationMin, setPreviewDurationMin] = useState<number | null>(null);
+  const [coordsValidationError, setCoordsValidationError] = useState('');
 
   // Geocoding search states
   const [originSearchOpen, setOriginSearchOpen] = useState(false);
@@ -151,33 +150,77 @@ export const LiveTrackingPage: React.FC<LiveTrackingPageProps> = ({ onNotify, on
     }
   };
 
-  // Handle PO Selection in Create Modal
-  const handleSelectPO = (poId: string) => {
+  // Handle PO Selection in Create Modal â€” load actual origin from consignment
+  const handleSelectPO = async (poId: string) => {
     setSelectedPOId(poId);
+    setCoordsValidationError('');
+    if (!poId) {
+      // Clear form when "no PO" selected
+      setOriginName('');
+      setOriginAddress('');
+      setOriginLat('');
+      setOriginLng('');
+      setCargoSummary('');
+      setTotalBoxes('');
+      setVehicleNumber('');
+      setDriverPhone('');
+      return;
+    }
+
     const po = purchaseOrders.find((p) => p.id === poId);
     if (po) {
+      // Load vehicle/driver if already dispatched
       if (po.dispatchVehicleNumber) setVehicleNumber(po.dispatchVehicleNumber);
       if (po.driverPhone) setDriverPhone(po.driverPhone);
-      if (po.orderPersonPlace) {
-        setOriginName(`${po.orderPersonPlace} Fruit Mandi`);
-        setOriginAddress(`${po.orderPersonPlace}`);
-      }
+
+      // Load cargo details
       const boxes = po.items?.reduce((s: number, it: any) => s + Number(it.quantity || 0), 0) || 0;
       if (boxes > 0) setTotalBoxes(String(boxes));
       const itemsDesc = po.items?.map((it: any) => it.itemDescription || it.fruitType).filter(Boolean).join(', ');
       if (itemsDesc) setCargoSummary(itemsDesc);
+
+      // Load origin from PO's orderPersonPlace (the farm/supplier location)
+      // This is the ACTUAL consignment origin â€” do not use defaults
+      if (po.orderPersonPlace) {
+        const rawOriginText = po.orderPersonPlace.trim();
+        setOriginName(rawOriginText);
+        setOriginAddress(rawOriginText);
+        // Clear coords so admin knows they must geocode
+        setOriginLat('');
+        setOriginLng('');
+        setCoordsValidationError(`âš ï¸ Please geocode the origin "${rawOriginText}" to get accurate coordinates, then verify before dispatching.`);
+
+        // Auto-geocode origin from PO's supplier place
+        try {
+          setGeoSearching(true);
+          const results = await api.searchTrackingLocations(rawOriginText);
+          if (results && results.length > 0) {
+            const best = results[0];
+            setOriginLat(best.lat);
+            setOriginLng(best.lng);
+            setOriginName(best.name || rawOriginText);
+            setOriginAddress(best.address || rawOriginText);
+            setCoordsValidationError('');
+          }
+        } catch (_) {
+          // geocoding failed â€” admin must enter manually
+        } finally {
+          setGeoSearching(false);
+        }
+      }
     }
   };
 
-  // Calculate Route Preview
+  // Calculate Route Preview â€” only when valid coords available
   const handleCalculateRoutePreview = async () => {
+    if (originLat === '' || originLng === '' || !destLat || !destLng) return;
+    const oLat = Number(originLat);
+    const oLng = Number(originLng);
+    if (isNaN(oLat) || isNaN(oLng)) return;
+    // Don't preview if same location
+    if (Math.abs(oLat - destLat) < 0.01 && Math.abs(oLng - destLng) < 0.01) return;
     try {
-      const res = await api.calculateTrackingRoute({
-        originLat,
-        originLng,
-        destLat,
-        destLng,
-      });
+      const res = await api.calculateTrackingRoute({ originLat: oLat, originLng: oLng, destLat, destLng });
       if (res && res.distanceKm) {
         setPreviewDistanceKm(res.distanceKm);
         setPreviewDurationMin(res.durationMin);
@@ -188,7 +231,7 @@ export const LiveTrackingPage: React.FC<LiveTrackingPageProps> = ({ onNotify, on
   };
 
   useEffect(() => {
-    if (showAssignModal) {
+    if (showAssignModal && originLat !== '' && originLng !== '') {
       handleCalculateRoutePreview();
     }
   }, [originLat, originLng, destLat, destLng, showAssignModal]);
@@ -207,11 +250,32 @@ export const LiveTrackingPage: React.FC<LiveTrackingPageProps> = ({ onNotify, on
     }
   };
 
-  // Submit Create Trip
+  // Submit Create Trip â€” with coordinate validation
   const handleCreateTrip = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!vehicleNumber.trim() || !driverName.trim() || !driverPhone.trim()) {
       alert('Please fill in vehicle number, driver name, and driver phone.');
+      return;
+    }
+    if (!originName.trim()) {
+      alert('Please enter an origin location name.');
+      return;
+    }
+    if (originLat === '' || originLng === '' || isNaN(Number(originLat)) || isNaN(Number(originLng))) {
+      alert('Origin coordinates are required. Use the geocode search to find the origin location, or enter lat/lng manually.');
+      return;
+    }
+    const oLat = Number(originLat);
+    const oLng = Number(originLng);
+    if (oLat < -90 || oLat > 90 || oLng < -180 || oLng > 180) {
+      alert('Origin coordinates are out of range. Please verify lat/lng values.');
+      return;
+    }
+    // Rough check: origin and dest must differ by at least ~0.01 degrees (~1km)
+    const latDiff = Math.abs(oLat - destLat);
+    const lngDiff = Math.abs(oLng - destLng);
+    if (latDiff < 0.01 && lngDiff < 0.01) {
+      alert('Origin and destination appear to be the same location. Please select different locations.');
       return;
     }
 
@@ -222,28 +286,30 @@ export const LiveTrackingPage: React.FC<LiveTrackingPageProps> = ({ onNotify, on
         vehicleNumber: vehicleNumber.trim().toUpperCase(),
         driverName: driverName.trim(),
         driverPhone: driverPhone.trim(),
-        originName,
-        originAddress,
-        originLat,
-        originLng,
+        originName: originName.trim(),
+        originAddress: originAddress.trim(),
+        originLat: oLat,
+        originLng: oLng,
         destName,
         destAddress,
         destLat,
         destLng,
-        cargoSummary,
+        cargoSummary: cargoSummary.trim() || 'Cold-Chain Produce',
         totalBoxes: totalBoxes ? parseInt(totalBoxes, 10) : undefined,
-        targetMinTemp: parseFloat(targetMinTemp),
-        targetMaxTemp: parseFloat(targetMaxTemp),
       });
 
       if (res && res.trip) {
-        onNotify(`Trip ${res.trip.tripNumber} dispatched! Driver link generated.`);
+        onNotify(`âœ… Trip ${res.trip.tripNumber} dispatched! Share the WhatsApp link with the driver.`);
         setShowAssignModal(false);
+        // Reset form
+        setSelectedPOId(''); setVehicleNumber(''); setDriverName(''); setDriverPhone('');
+        setOriginName(''); setOriginAddress(''); setOriginLat(''); setOriginLng('');
+        setCargoSummary(''); setTotalBoxes(''); setPreviewDistanceKm(null); setPreviewDurationMin(null);
         await loadTrips();
         loadTripDrawer(res.trip.id);
       }
     } catch (err: any) {
-      alert('Error creating trip: ' + err.message);
+      alert('Error creating trip: ' + (err.message || 'Unknown error'));
     } finally {
       setSubmittingTrip(false);
     }
@@ -258,16 +324,26 @@ export const LiveTrackingPage: React.FC<LiveTrackingPageProps> = ({ onNotify, on
     setTimeout(() => setCopiedToken(false), 2500);
   };
 
-  // Share via WhatsApp
-  const handleShareWhatsApp = (token: string, phone: string, veh: string, tripNum: string) => {
+  // Share via WhatsApp with exact official driver dispatch template
+  const handleShareWhatsApp = (token: string, phone: string, veh: string, tripNum: string, origin: string = '', dest: string = '') => {
     const fullUrl = `${window.location.origin}/track/${token}`;
     const text = encodeURIComponent(
-      `*SAFAL EXPORTS & IMPORTS PVT LTD*\n` +
-      `Consignment Trip: ${tripNum}\n` +
-      `Vehicle: ${veh}\n\n` +
-      `Dear Driver, please tap this link on your phone to open your live trip and share GPS location:\n` +
-      `${fullUrl}\n\n` +
-      `SAFAL Highway Logistics Control: +91 7780904070`
+      `SAFAL EXPORT AND IMPORT PVT LTD\n\n` +
+      `A new truck trip has been assigned to you.\n\n` +
+      `Trip ID: ${tripNum}\n` +
+      `Vehicle Number: ${veh}\n` +
+      `Origin: ${origin || 'Consignment Loading Farm'}\n` +
+      `Destination: ${dest || 'Regional Hub'}\n\n` +
+      `Please open the secure tracking link below.\n\n` +
+      `1. Open the link on your mobile phone.\n` +
+      `2. Allow location permission.\n` +
+      `3. Enable device location/GPS.\n` +
+      `4. Keep the tracking page active during the journey.\n` +
+      `5. Tap ACCEPT TRIP.\n` +
+      `6. Tap START TRIP when loading is completed.\n\n` +
+      `Your location will be shared with authorized SAFAL Admin and the relevant vendor during the active trip.\n\n` +
+      `Tracking Link: ${fullUrl}\n\n` +
+      `SAFAL EXPORT AND IMPORT PVT LTD`
     );
     const cleanPhone = phone.replace(/[^0-9]/g, '');
     const targetPhone = cleanPhone.length === 10 ? `91${cleanPhone}` : cleanPhone;
@@ -331,10 +407,13 @@ export const LiveTrackingPage: React.FC<LiveTrackingPageProps> = ({ onNotify, on
     return true;
   });
 
-  // KPI calculations
+  // KPI calculations â€” proper status breakdown
   const totalActive = trips.filter((t) => t.status !== 'COMPLETED' && t.status !== 'CANCELLED').length;
+  const assignedCount = trips.filter((t) => t.status === 'ASSIGNED' || t.status === 'ACCEPTED' || t.status === 'VEHICLE_CONFIRMED').length;
+  const awaitingGpsCount = trips.filter((t) => !['IN_TRANSIT', 'COMPLETED', 'ARRIVED', 'CANCELLED'].includes(t.status) && !t.lastPingAt).length;
   const inTransitCount = trips.filter((t) => t.status === 'IN_TRANSIT').length;
-  const delayedCount = trips.filter((t) => t.condition === 'DELAYED_GPS' || t.status === 'DELAYED' || t.status === 'BREAKDOWN').length;
+  const liveGpsCount = trips.filter((t) => t.status === 'IN_TRANSIT' && t.lastPingAt).length;
+  const delayedCount = trips.filter((t) => t.condition === 'DELAYED_GPS' || t.status === 'BREAKDOWN').length;
   const arrivedCount = trips.filter((t) => t.status === 'ARRIVED').length;
   const completedToday = trips.filter((t) => t.status === 'COMPLETED').length;
 
@@ -354,7 +433,7 @@ export const LiveTrackingPage: React.FC<LiveTrackingPageProps> = ({ onNotify, on
             Live Truck Tracking &amp; Driver Management
           </h1>
           <p className="text-xs text-emerald-200/90 mt-0.5">
-            Real-time GPS telemetry, reefer cold-chain monitoring, Mapbox highway routes, and temporary driver links.
+            Real-time GPS telemetry, cold-chain highway transit monitoring, Mapbox routes, and driver links.
           </p>
         </div>
 
@@ -391,22 +470,22 @@ export const LiveTrackingPage: React.FC<LiveTrackingPageProps> = ({ onNotify, on
           <div className="text-[10px] text-gray-400 font-bold uppercase mt-1">Dispatched Consignments</div>
         </div>
 
-        <div className="p-3.5 rounded-2xl bg-white border border-emerald-100 shadow-xs flex flex-col justify-between">
-          <div className="flex items-center justify-between text-xs font-bold text-gray-600">
-            <span>In Highway Transit</span>
+        <div className="p-3.5 rounded-2xl bg-white border border-teal-100 shadow-xs flex flex-col justify-between">
+          <div className="flex items-center justify-between text-xs font-bold text-teal-900">
+            <span>Live GPS Active</span>
             <Navigation size={16} className="text-teal-600" />
           </div>
-          <div className="text-2xl font-black text-teal-800 mt-2 font-mono">{inTransitCount}</div>
-          <div className="text-[10px] text-teal-600 font-bold uppercase mt-1">Live GPS Sharing</div>
+          <div className="text-2xl font-black text-teal-800 mt-2 font-mono">{liveGpsCount}</div>
+          <div className="text-[10px] text-teal-600 font-bold uppercase mt-1">In Transit Â· GPS Sharing</div>
         </div>
 
         <div className="p-3.5 rounded-2xl bg-white border border-amber-100 shadow-xs flex flex-col justify-between">
           <div className="flex items-center justify-between text-xs font-bold text-amber-900">
-            <span>Delayed / Alerts</span>
-            <AlertTriangle size={16} className="text-amber-600" />
+            <span>Awaiting GPS</span>
+            <Clock size={16} className="text-amber-600" />
           </div>
-          <div className="text-2xl font-black text-amber-700 mt-2 font-mono">{delayedCount}</div>
-          <div className="text-[10px] text-amber-600 font-bold uppercase mt-1">Traffic / Paused Breaks</div>
+          <div className="text-2xl font-black text-amber-700 mt-2 font-mono">{assignedCount}</div>
+          <div className="text-[10px] text-amber-600 font-bold uppercase mt-1">Assigned Â· Driver Pending</div>
         </div>
 
         <div className="p-3.5 rounded-2xl bg-white border border-blue-100 shadow-xs flex flex-col justify-between">
@@ -420,11 +499,11 @@ export const LiveTrackingPage: React.FC<LiveTrackingPageProps> = ({ onNotify, on
 
         <div className="p-3.5 rounded-2xl bg-white border border-gray-100 shadow-xs flex flex-col justify-between col-span-2 sm:col-span-1">
           <div className="flex items-center justify-between text-xs font-bold text-gray-600">
-            <span>Completed Today</span>
+            <span>Completed</span>
             <CheckCircle2 size={16} className="text-emerald-600" />
           </div>
           <div className="text-2xl font-black text-gray-900 mt-2 font-mono">{completedToday}</div>
-          <div className="text-[10px] text-emerald-700 font-bold uppercase mt-1">Verified Weighments</div>
+          <div className="text-[10px] text-emerald-700 font-bold uppercase mt-1">Verified Deliveries</div>
         </div>
       </div>
 
@@ -508,7 +587,7 @@ export const LiveTrackingPage: React.FC<LiveTrackingPageProps> = ({ onNotify, on
                             {t.vehicleNumber}
                           </div>
                           <div className="text-[10px] text-gray-500 truncate font-semibold">
-                            {t.tripNumber} • {t.driverName}
+                            {t.tripNumber} â€¢ {t.driverName}
                           </div>
                         </div>
                       </div>
@@ -530,7 +609,7 @@ export const LiveTrackingPage: React.FC<LiveTrackingPageProps> = ({ onNotify, on
 
                     <div className="flex items-center justify-between text-[11px] text-gray-600 bg-gray-50/80 px-2 py-1 rounded-lg">
                       <span className="truncate font-semibold">
-                        {t.originName} ➔ {t.destName}
+                        {t.originName} âž” {t.destName}
                       </span>
                       <span className="font-mono text-emerald-800 font-black shrink-0">
                         {t.remainingKm || 0} km
@@ -575,7 +654,7 @@ export const LiveTrackingPage: React.FC<LiveTrackingPageProps> = ({ onNotify, on
                   </span>
                 </h3>
                 <p className="text-xs text-emerald-200 truncate">
-                  Corridor: {drawerTrip.originName} ➔ {drawerTrip.destName}
+                  Corridor: {drawerTrip.originName} âž” {drawerTrip.destName}
                 </p>
               </div>
             </div>
@@ -657,7 +736,9 @@ export const LiveTrackingPage: React.FC<LiveTrackingPageProps> = ({ onNotify, on
                             drawerTrip.trackingTokens[0].token,
                             drawerTrip.driverPhone,
                             drawerTrip.vehicleNumber,
-                            drawerTrip.tripNumber
+                            drawerTrip.tripNumber,
+                            drawerTrip.originName,
+                            drawerTrip.destName
                           )
                         }
                         className="px-2.5 py-1.5 rounded-lg bg-[#25D366] hover:bg-[#1EBE5D] text-gray-950 font-black text-[11px] inline-flex items-center gap-1 shadow-xs cursor-pointer"
@@ -712,7 +793,7 @@ export const LiveTrackingPage: React.FC<LiveTrackingPageProps> = ({ onNotify, on
                   </span>
                 </div>
                 <div className="text-[11px] text-gray-600">
-                  Gross Value: <strong>₹{Number(drawerTrip.purchaseOrder.grandTotal || 0).toLocaleString('en-IN')}</strong>
+                  Gross Value: <strong>â‚¹{Number(drawerTrip.purchaseOrder.grandTotal || 0).toLocaleString('en-IN')}</strong>
                 </div>
                 {drawerTrip.purchaseOrder.vendorProfile && (
                   <div className="text-[11px] text-gray-600">
@@ -754,7 +835,7 @@ export const LiveTrackingPage: React.FC<LiveTrackingPageProps> = ({ onNotify, on
                   </span>
                   {drawerTrip.deliveryProofs[0].verified ? (
                     <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-bold text-[10px]">
-                      Verified ✓
+                      Verified âœ“
                     </span>
                   ) : (
                     <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 font-bold text-[10px]">
@@ -839,7 +920,7 @@ export const LiveTrackingPage: React.FC<LiveTrackingPageProps> = ({ onNotify, on
                   <option value="">-- No PO / Independent Dispatch --</option>
                   {purchaseOrders.map((po) => (
                     <option key={po.id} value={po.id}>
-                      {po.poNumber} • {po.supplier?.name || po.vendorProfile?.businessName || 'Procurement'} (₹
+                      {po.poNumber} â€¢ {po.supplier?.name || po.vendorProfile?.businessName || 'Procurement'} (â‚¹
                       {Number(po.grandTotal || 0).toLocaleString('en-IN')})
                     </option>
                   ))}
@@ -884,140 +965,156 @@ export const LiveTrackingPage: React.FC<LiveTrackingPageProps> = ({ onNotify, on
                   />
                 </div>
               </div>
-
               {/* Origin & Destination Configuration */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3.5 rounded-xl bg-gray-50 border border-gray-200">
-                <div>
-                  <label className="block font-bold text-gray-800 mb-1 flex items-center gap-1">
-                    <MapPin size={13} className="text-emerald-700" /> Origin Location (Farm / Supplier)
-                  </label>
-                  <input
-                    type="text"
-                    value={originName}
-                    onChange={(e) => setOriginName(e.target.value)}
-                    placeholder="Origin Name (e.g. Shopian Apple Farm)"
-                    className="w-full p-2 rounded-lg border border-gray-300 text-xs mb-1.5 outline-none"
-                  />
-                  <div className="grid grid-cols-2 gap-1.5 text-[11px]">
-                    <input
-                      type="number"
-                      step="0.0001"
-                      value={originLat}
-                      onChange={(e) => setOriginLat(parseFloat(e.target.value))}
-                      placeholder="Lat"
-                      className="p-1.5 rounded-md border border-gray-300 bg-white"
-                    />
-                    <input
-                      type="number"
-                      step="0.0001"
-                      value={originLng}
-                      onChange={(e) => setOriginLng(parseFloat(e.target.value))}
-                      placeholder="Lng"
-                      className="p-1.5 rounded-md border border-gray-300 bg-white"
-                    />
-                  </div>
+              <div className="p-3.5 rounded-xl bg-gray-50 border border-gray-200 space-y-3">
+                <div className="text-xs font-black text-gray-800 uppercase tracking-wide flex items-center gap-1.5">
+                  <Navigation size={13} className="text-emerald-700" /> Route Configuration — Consignment Origin & Destination
                 </div>
 
-                <div>
-                  <label className="block font-bold text-gray-800 mb-1 flex items-center gap-1">
-                    <MapPin size={13} className="text-amber-700" /> Destination Hub
-                  </label>
-                  <select
-                    value={destName}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      setDestName(val);
-                      if (val.includes('Warangal')) {
-                        setDestLat(17.9689);
-                        setDestLng(79.5941);
-                      } else if (val.includes('Chennai')) {
-                        setDestLat(13.0827);
-                        setDestLng(80.2707);
-                      } else if (val.includes('Hyderabad')) {
-                        setDestLat(17.3850);
-                        setDestLng(78.4867);
-                      } else if (val.includes('Bengaluru')) {
-                        setDestLat(12.9716);
-                        setDestLng(77.5946);
-                      }
-                    }}
-                    className="w-full p-2 rounded-lg border border-gray-300 text-xs mb-1.5 outline-none bg-white font-bold"
-                  >
-                    <option value="Warangal Regional Hub">Warangal Regional Hub (Telangana)</option>
-                    <option value="Chennai Regional Hub">Chennai Regional Hub (Tamil Nadu)</option>
-                    <option value="Hyderabad Central Hub">Hyderabad Central Hub (Telangana)</option>
-                    <option value="Bengaluru Regional Hub">Bengaluru Regional Hub (Karnataka)</option>
-                  </select>
-                  <div className="grid grid-cols-2 gap-1.5 text-[11px]">
+                {coordsValidationError && (
+                  <div className="p-2.5 rounded-lg bg-amber-50 border border-amber-300 text-amber-900 text-[11px] font-semibold flex items-start gap-2">
+                    <AlertTriangle size={14} className="shrink-0 mt-0.5" />
+                    {coordsValidationError}
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block font-bold text-gray-800 mb-1 flex items-center gap-1 text-xs">
+                      <MapPin size={13} className="text-emerald-700" /> Origin (Farm / Supplier) *
+                    </label>
                     <input
-                      type="number"
-                      step="0.0001"
-                      value={destLat}
-                      onChange={(e) => setDestLat(parseFloat(e.target.value))}
-                      placeholder="Lat"
-                      className="p-1.5 rounded-md border border-gray-300 bg-white"
+                      type="text"
+                      value={originName}
+                      onChange={(e) => { setOriginName(e.target.value); setCoordsValidationError(''); }}
+                      placeholder="Origin name e.g. Kashmir Apple Farm, Shopian"
+                      className="w-full p-2 rounded-lg border border-gray-300 text-xs mb-1.5 outline-none focus:border-emerald-600"
                     />
-                    <input
-                      type="number"
-                      step="0.0001"
-                      value={destLng}
-                      onChange={(e) => setDestLng(parseFloat(e.target.value))}
-                      placeholder="Lng"
-                      className="p-1.5 rounded-md border border-gray-300 bg-white"
-                    />
+                    <div className="grid grid-cols-2 gap-1.5 text-[11px]">
+                      <input
+                        type="number"
+                        step="0.0001"
+                        value={originLat === '' ? '' : originLat}
+                        onChange={(e) => { setOriginLat(e.target.value === '' ? '' : parseFloat(e.target.value)); setCoordsValidationError(''); }}
+                        placeholder="Latitude *"
+                        className={`p-1.5 rounded-md border bg-white ${originLat === '' ? 'border-red-400 bg-red-50' : 'border-gray-300'}`}
+                      />
+                      <input
+                        type="number"
+                        step="0.0001"
+                        value={originLng === '' ? '' : originLng}
+                        onChange={(e) => { setOriginLng(e.target.value === '' ? '' : parseFloat(e.target.value)); setCoordsValidationError(''); }}
+                        placeholder="Longitude *"
+                        className={`p-1.5 rounded-md border bg-white ${originLng === '' ? 'border-red-400 bg-red-50' : 'border-gray-300'}`}
+                      />
+                    </div>
+                    {geoSearching && (
+                      <div className="text-[10px] text-emerald-700 font-semibold mt-1 flex items-center gap-1">
+                        <RefreshCw size={10} className="animate-spin" /> Auto-geocoding origin...
+                      </div>
+                    )}
+                    {originLat !== '' && originLng !== '' && (
+                      <div className="text-[10px] text-emerald-800 font-mono mt-1">
+                        ✓ {Number(originLat).toFixed(4)}, {Number(originLng).toFixed(4)}
+                      </div>
+                    )}
+                    {originLat === '' && (
+                      <div className="text-[10px] text-red-600 font-semibold mt-1">
+                        ⚠ Origin latitude required — select PO or enter manually
+                      </div>
+                    )}
+                  </div>
+
+                  <div>
+                    <label className="block font-bold text-gray-800 mb-1 flex items-center gap-1 text-xs">
+                      <MapPin size={13} className="text-amber-700" /> Destination Hub *
+                    </label>
+                    <select
+                      value={destName}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setDestName(val);
+                        if (val.includes('Warangal')) { setDestLat(17.9689); setDestLng(79.5941); setDestAddress('SAFAL Cold-Chain Logistics Hub, Warangal, Telangana'); }
+                        else if (val.includes('Chennai')) { setDestLat(13.0827); setDestLng(80.2707); setDestAddress('Chennai Regional Hub, Tamil Nadu'); }
+                        else if (val.includes('Hyderabad')) { setDestLat(17.3850); setDestLng(78.4867); setDestAddress('Hyderabad Central Hub, Telangana'); }
+                        else if (val.includes('Bengaluru')) { setDestLat(12.9716); setDestLng(77.5946); setDestAddress('Bengaluru Regional Hub, Karnataka'); }
+                        else if (val.includes('Mumbai')) { setDestLat(19.0760); setDestLng(72.8777); setDestAddress('Mumbai Regional Hub, Maharashtra'); }
+                        else if (val.includes('Delhi')) { setDestLat(28.6139); setDestLng(77.2090); setDestAddress('Delhi Regional Hub, Delhi'); }
+                      }}
+                      className="w-full p-2 rounded-lg border border-gray-300 text-xs mb-1.5 outline-none bg-white font-bold focus:border-emerald-600"
+                    >
+                      <option value="Warangal Regional Hub">Warangal Regional Hub (Telangana)</option>
+                      <option value="Chennai Regional Hub">Chennai Regional Hub (Tamil Nadu)</option>
+                      <option value="Hyderabad Central Hub">Hyderabad Central Hub (Telangana)</option>
+                      <option value="Bengaluru Regional Hub">Bengaluru Regional Hub (Karnataka)</option>
+                      <option value="Mumbai Regional Hub">Mumbai Regional Hub (Maharashtra)</option>
+                      <option value="Delhi Regional Hub">Delhi Regional Hub (Delhi)</option>
+                    </select>
+                    <div className="text-[10px] text-emerald-800 font-mono">
+                      ✓ {destLat.toFixed(4)}, {destLng.toFixed(4)}
+                    </div>
                   </div>
                 </div>
               </div>
 
-              {/* Route Preview Distance and Duration */}
-              {previewDistanceKm !== null && (
+              {previewDistanceKm !== null && originLat !== '' && (
                 <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-between text-xs text-emerald-950">
                   <span className="font-bold flex items-center gap-1.5">
                     <Navigation size={14} className="text-emerald-700" />
-                    Mapbox Highway Road Route Distance:
+                    Mapbox Highway Road Route:
                   </span>
                   <span className="font-mono font-black text-emerald-800">
-                    {previewDistanceKm} km • Est. {Math.floor((previewDurationMin || 0) / 60)}h{' '}
-                    {(previewDurationMin || 0) % 60}m
+                    {previewDistanceKm} km • Est. {Math.floor((previewDurationMin || 0) / 60)}h {(previewDurationMin || 0) % 60}m
                   </span>
                 </div>
               )}
 
-              {/* Cargo Produce & Box Count */}
+              {/* Cargo — NO reefer temperature fields */}
               <div>
-                <label className="block font-bold text-gray-700 mb-1">Cargo Produce &amp; Box Count</label>
+                <label className="block font-bold text-gray-700 mb-1 text-xs">Cargo Produce & Box Count</label>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <input
                     type="text"
                     value={cargoSummary}
                     onChange={(e) => setCargoSummary(e.target.value)}
-                    placeholder="e.g. Kashmir Apples Grade 4L"
-                    className="p-2 rounded-lg border border-gray-300 text-xs"
+                    placeholder="e.g. Kashmir Apples Grade 4L & 5L"
+                    className="p-2 rounded-lg border border-gray-300 text-xs outline-none focus:border-emerald-600"
                   />
                   <input
                     type="number"
                     value={totalBoxes}
                     onChange={(e) => setTotalBoxes(e.target.value)}
-                    placeholder="Boxes count (e.g. 1012)"
-                    className="p-2 rounded-lg border border-gray-300 text-xs"
+                    placeholder="Total boxes (e.g. 1012)"
+                    className="p-2 rounded-lg border border-gray-300 text-xs outline-none focus:border-emerald-600"
                   />
                 </div>
               </div>
+
+              <div className="p-3 rounded-xl bg-blue-50 border border-blue-200 text-[11px] text-blue-900">
+                <div className="font-black mb-1 flex items-center gap-1.5">
+                  <Navigation size={12} /> What happens after dispatch:
+                </div>
+                <ul className="space-y-0.5 ml-4 list-disc text-blue-800">
+                  <li>Trip created with <strong>ASSIGNED</strong> status — no fake GPS</li>
+                  <li>Share the WhatsApp tracking link with the driver</li>
+                  <li>Driver opens link on mobile, enables GPS, accepts trip</li>
+                  <li>LIVE truck marker appears only after first valid GPS ping</li>
+                </ul>
+              </div>
             </div>
 
-            {/* Modal Footer */}
             <div className="p-4 bg-gray-50 border-t border-gray-200 flex items-center justify-end gap-2 shrink-0">
               <button
                 type="button"
-                onClick={() => setShowAssignModal(false)}
+                onClick={() => { setShowAssignModal(false); setCoordsValidationError(''); }}
                 className="px-4 py-2.5 rounded-xl border border-gray-300 hover:bg-gray-100 text-gray-700 font-bold text-xs cursor-pointer"
               >
                 Cancel
               </button>
               <button
                 type="submit"
-                disabled={submittingTrip}
-                className="px-5 py-2.5 rounded-xl bg-[#064D2B] hover:bg-[#087A3E] text-white font-black text-xs shadow-md transition cursor-pointer"
+                disabled={submittingTrip || originLat === '' || originLng === ''}
+                className="px-5 py-2.5 rounded-xl bg-[#064D2B] hover:bg-[#087A3E] text-white font-black text-xs shadow-md transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 {submittingTrip ? 'Dispatching & Generating Link...' : 'Dispatch & Generate Driver Link'}
               </button>
