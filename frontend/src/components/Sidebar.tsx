@@ -50,7 +50,6 @@ interface NavEntry {
 const navItems: NavEntry[] = [
   { label: 'Dashboard', icon: Home, roles: ['ADMIN', 'ACCOUNTANT', 'EMPLOYEE', 'VENDOR'] },
   { label: 'Purchase Order (PO)', icon: ShoppingCart, roles: ['ADMIN', 'ACCOUNTANT', 'VENDOR'] },
-  { label: 'Live Truck Tracking', icon: Route, roles: ['ADMIN', 'ACCOUNTANT', 'VENDOR'] },
   { label: 'Supply Consignments', icon: Package, roles: ['VENDOR'] },
   { label: 'Ready for Dispatch', icon: Truck, roles: ['VENDOR'] },
   { label: 'Weighbridge & QC Slips', icon: Scale, roles: ['VENDOR'] },
@@ -59,6 +58,7 @@ const navItems: NavEntry[] = [
   { label: 'Field Work', icon: MapPin, roles: ['EMPLOYEE'] },
   { label: 'Buyer Business Tracking', icon: TrendingUp, roles: ['EMPLOYEE'] },
   { label: 'Vendors (KYC)', icon: ShieldCheck, roles: ['ADMIN', 'ACCOUNTANT'] },
+  { label: 'Live Truck Tracking', icon: Route, roles: ['ADMIN', 'ACCOUNTANT', 'VENDOR'] },
   { label: 'Field Work Management', icon: MapPin, roles: ['ADMIN', 'ACCOUNTANT'] },
   { label: 'Field Sales & Buyer Business', icon: TrendingUp, roles: ['ADMIN', 'ACCOUNTANT'] },
   { label: 'Attendance', icon: Clock, roles: ['ADMIN', 'ACCOUNTANT', 'EMPLOYEE'] },
