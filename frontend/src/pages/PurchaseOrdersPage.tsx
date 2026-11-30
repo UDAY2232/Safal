@@ -282,12 +282,25 @@ export const PurchaseOrdersPage: React.FC<PurchaseOrdersPageProps> = ({
   const nonRejectedOrders = orders.filter((o) => !isOrderRejected(o) && o.status !== 'CANCELLED');
   const totalAmount = nonRejectedOrders.reduce((sum, o) => sum + Number(o.grandTotal), 0);
   const openCount = orders.filter((o) => {
-    if (isOrderRejected(o) || o.status === 'CANCELLED' || o.status === 'CLOSED') return false;
+    if (isOrderRejected(o) || o.status === 'CANCELLED') return false;
+    const isWriteOffOnly =
+      isVendor &&
+      o.status === 'CLOSED' &&
+      (Number(o.closureLossAmount || 0) > 0 || o.closureType === 'WRITE_OFF_BALANCE') &&
+      !((o as any).settlementDetails?.settlementCompleted && Number((o as any).settlementDetails?.finalBalanceDue || 0) === 0);
+    if (isWriteOffOnly) return true;
+    if (o.status === 'CLOSED') return false;
     const pend = Math.max(0, Number(o.grandTotal || 0) - Number(o.advanceAmount || 0));
     return pend > 0 || o.status === 'OPEN';
   }).length;
   const closedCount = orders.filter((o) => {
     if (isOrderRejected(o)) return false;
+    const isWriteOffOnly =
+      isVendor &&
+      o.status === 'CLOSED' &&
+      (Number(o.closureLossAmount || 0) > 0 || o.closureType === 'WRITE_OFF_BALANCE') &&
+      !((o as any).settlementDetails?.settlementCompleted && Number((o as any).settlementDetails?.finalBalanceDue || 0) === 0);
+    if (isWriteOffOnly) return false;
     const pend = Math.max(0, Number(o.grandTotal || 0) - Number(o.advanceAmount || 0));
     return pend <= 0 && o.status === 'CLOSED';
   }).length;
@@ -1676,8 +1689,15 @@ export const PurchaseOrdersPage: React.FC<PurchaseOrdersPageProps> = ({
                       const adv = Number(order.advanceAmount || 0);
                       // Universal Due Calculation: Balance Due is strictly Total minus Paid (Advance) across entire platform
                       const potentialDue = Math.max(0, total - adv);
-                      // Strict Business Rule: Closed when status is CLOSED (either fully settled or balance written off to loss)
-                      const isClosed = !isPending && !isRejected && !isCancelled && order.status === 'CLOSED';
+                      const settle = (order as any).settlementDetails;
+                      const isSafalSettled = Boolean(settle?.settlementCompleted && Number(settle?.finalBalanceDue || 0) === 0);
+                      const isWriteOffOnlyForVendor =
+                        isVendor &&
+                        order.status === 'CLOSED' &&
+                        (Number(order.closureLossAmount || 0) > 0 || order.closureType === 'WRITE_OFF_BALANCE') &&
+                        !isSafalSettled;
+                      // Strict Business Rule: For Vendors, PO is ONLY Closed when Safal actually settles it (never show Admin write-off closure as Closed)
+                      const isClosed = !isPending && !isRejected && !isCancelled && order.status === 'CLOSED' && !isWriteOffOnlyForVendor;
                       const pendingDue = isRejected ? 0 : isClosed ? 0 : potentialDue;
 
                       return (
@@ -1817,7 +1837,7 @@ export const PurchaseOrdersPage: React.FC<PurchaseOrdersPageProps> = ({
                                 )}
                               </div>
                             ) : isClosed ? (
-                              Number(order.closureLossAmount || 0) > 0 ? (
+                              Number(order.closureLossAmount || 0) > 0 && !isVendor ? (
                                 <div className="inline-flex flex-col items-center gap-0.5">
                                   <span className="inline-block px-2.5 py-0.5 rounded-lg text-xs font-black bg-emerald-50 text-emerald-800 border border-emerald-300">
                                     Current Due: ₹0

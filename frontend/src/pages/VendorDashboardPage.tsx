@@ -121,7 +121,11 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
       const gross = Number(po.grandTotal || 0);
       const settle = (po as any).settlementDetails;
       const adv = Number(settle?.advanceAmount ?? po.advanceAmount ?? Math.round(gross * 0.70));
-      const hasSettlement = Boolean(settle?.hasSettlementEntry || settle?.settlementCompleted || (po.status === 'CLOSED' && Number(po.pendingAmount || 0) === 0));
+      const hasSettlement = Boolean(
+        settle?.hasSettlementEntry ||
+        settle?.settlementCompleted ||
+        (po.status === 'CLOSED' && Number(po.pendingAmount || 0) === 0 && Number((po as any).closureLossAmount || 0) === 0)
+      );
       const safal = Number(settle?.adminShareAmount ?? Math.round(gross * 0.05));
       const apmc = Number(settle?.apmcShareAmount ?? Math.round(gross * 0.01));
       const netPayable = Math.max(0, gross - (safal + apmc));
@@ -490,7 +494,11 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
         po.paymentProofUrl
       );
       const adv = isAdvancePaid ? Number(settle?.advanceAmount ?? po.advanceAmount ?? Math.round(total * 0.70)) : 0;
-      const hasSettlement = Boolean(settle?.hasSettlementEntry || settle?.settlementCompleted || (po.status === 'CLOSED' && Number(po.pendingAmount || 0) === 0));
+      const hasSettlement = Boolean(
+        settle?.hasSettlementEntry ||
+        settle?.settlementCompleted ||
+        (po.status === 'CLOSED' && Number(po.pendingAmount || 0) === 0 && Number((po as any).closureLossAmount || 0) === 0)
+      );
       const due = hasSettlement ? Number(settle?.finalBalanceDue ?? 0) : 0;
       const shortCode = po.poNumber ? po.poNumber.split('/').pop() || `PO #${idx + 1}` : `PO #${idx + 1}`;
       return {
@@ -6707,9 +6715,9 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
                               po.paymentProofUrl
                             );
                             const adv = isAdvancePaid ? Number(settle?.advanceAmount ?? po.advanceAmount ?? Math.round(total * 0.70)) : 0;
-                            const hasSettlement = !isRejected && Boolean(settle?.hasSettlementEntry || settle?.settlementCompleted || (po.status === 'CLOSED' && Number(po.pendingAmount || 0) === 0));
+                            const hasSettlement = !isRejected && Boolean(settle?.hasSettlementEntry || settle?.settlementCompleted || (po.status === 'CLOSED' && Number(po.pendingAmount || 0) === 0 && Number((po as any).closureLossAmount || 0) === 0));
                             const due = hasSettlement ? Number(settle?.finalBalanceDue ?? 0) : 0;
-                            const isCleared = hasSettlement && due === 0 && (Boolean(settle?.settlementCompleted) || (po.status === 'CLOSED' && Number(po.pendingAmount || 0) === 0));
+                            const isCleared = hasSettlement && due === 0 && (Boolean(settle?.settlementCompleted) || (po.status === 'CLOSED' && Number(po.pendingAmount || 0) === 0 && Number((po as any).closureLossAmount || 0) === 0));
 
                             return (
                               <tr key={po.id} className="hover:bg-amber-50/20">

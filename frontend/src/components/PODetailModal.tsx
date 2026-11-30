@@ -185,7 +185,12 @@ export const PODetailModal: React.FC<PODetailModalProps> = ({
   const supplierDisplayName = order.supplierName || (order as any).supplier?.name || (isCD ? 'Retail Customer' : 'Party / Supplier');
   const createdByDisplayName = order.createdByName || (order as any).createdBy?.name || 'Staff';
   const isRejected = order.status === 'REJECTED' || Boolean(order.rejectionReason && String(order.rejectionReason).trim() !== '');
-  const effectiveStatus = isRejected ? 'REJECTED' : order.status;
+  const isVendorWriteOffOnly =
+    user?.role === 'VENDOR' &&
+    order.status === 'CLOSED' &&
+    (Number(order.closureLossAmount || 0) > 0 || order.closureType === 'WRITE_OFF_BALANCE') &&
+    !((order as any).settlementDetails?.settlementCompleted && Number((order as any).settlementDetails?.finalBalanceDue || 0) === 0);
+  const effectiveStatus = isRejected ? 'REJECTED' : isVendorWriteOffOnly ? 'APPROVED' : order.status;
   const financial = order.financial || (order as any).financialRecord || {
     financialStatus: 'NOT_RECORDED',
     realizedProfitLoss: null,
@@ -891,11 +896,13 @@ export const PODetailModal: React.FC<PODetailModalProps> = ({
           {/* Metadata Cards */}
           {(() => {
             const settle = (order as any).settlementDetails;
-            const hasSettlement = Boolean(
-              settle?.hasSettlementEntry ||
-              settle?.settlementCompleted ||
-              (order.status === 'CLOSED' && Number(order.pendingAmount || 0) === 0)
-            );
+            const hasSettlement = isVendor
+              ? Boolean(settle?.hasSettlementEntry || settle?.settlementCompleted)
+              : Boolean(
+                  settle?.hasSettlementEntry ||
+                  settle?.settlementCompleted ||
+                  (order.status === 'CLOSED' && Number(order.pendingAmount || 0) === 0)
+                );
             return (
               <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 lg:grid-cols-7 gap-2.5 bg-gray-50 p-3 rounded-xl border border-gray-100">
                 <div>
@@ -1116,11 +1123,13 @@ export const PODetailModal: React.FC<PODetailModalProps> = ({
               (order.notes && order.notes.includes('Vendor Consignment'));
 
             const settle = (order as any).settlementDetails;
-            const hasSettlement = Boolean(
-              settle?.hasSettlementEntry ||
-              settle?.settlementCompleted ||
-              (order.status === 'CLOSED' && Number(order.pendingAmount || 0) === 0)
-            );
+            const hasSettlement = isVendor
+              ? Boolean(settle?.hasSettlementEntry || settle?.settlementCompleted)
+              : Boolean(
+                  settle?.hasSettlementEntry ||
+                  settle?.settlementCompleted ||
+                  (order.status === 'CLOSED' && Number(order.pendingAmount || 0) === 0)
+                );
 
             // Do not show commission & settlement statement to vendors before Safal performs the settlement
             if (isVendor && !hasSettlement) {
@@ -1369,8 +1378,8 @@ export const PODetailModal: React.FC<PODetailModalProps> = ({
             );
           })()}
 
-          {/* Closed PO Financial Breakdown & Audit Record (Requirements Section 2 & 4) */}
-          {order.status === 'CLOSED' && (
+          {/* Closed PO Financial Breakdown & Audit Record (Admin/Accountant only, NEVER visible to Vendors) */}
+          {order.status === 'CLOSED' && !isVendor && (
             <div className="rounded-2xl border-2 border-slate-300 bg-gradient-to-br from-slate-50 to-white p-4 space-y-3 shadow-xs">
               <div className="flex items-center justify-between pb-2 border-b border-slate-200">
                 <div className="flex items-center gap-2">
