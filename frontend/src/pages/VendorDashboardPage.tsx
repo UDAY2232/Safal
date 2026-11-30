@@ -41,6 +41,9 @@ import {
   Package,
   Camera,
   ReceiptText,
+  Receipt,
+  ChevronLeft,
+  ChevronRight,
   AlertTriangle,
   Navigation,
   Smartphone,
@@ -220,7 +223,13 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
   const [consignmentFilter, setConsignmentFilter] = useState<'ALL' | 'PENDING' | 'IN_TRANSIT' | 'AWAITING_CLEARANCE' | 'CLEARED' | 'DELIVERED'>('ALL');
   const [consignmentSearch, setConsignmentSearch] = useState('');
   const [expandedPOId, setExpandedPOId] = useState<string | null>(null);
-  const [previewMediaModal, setPreviewMediaModal] = useState<{ url: string; title: string } | null>(null);
+  const [previewMediaModal, setPreviewMediaModal] = useState<{
+    url?: string;
+    urls?: string[];
+    activeIndex?: number;
+    title: string;
+  } | null>(null);
+  const [previewMediaIndex, setPreviewMediaIndex] = useState<number>(0);
 
   // Live Camera Capture Modal State (Attendance Mode with GPS & IST Watermark)
   const [cameraModalConfig, setCameraModalConfig] = useState<{
@@ -2981,6 +2990,32 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
                     const apmcShare = Number(settle.apmcShareAmount ?? Math.round(total * 0.01));
                     const totalDeductions = adminShare + apmcShare;
                     const netVendorPayable = Number(settle.netVendorPayable ?? Math.max(0, total - totalDeductions));
+
+                    // Collect all advance proof URLs for this consignment
+                    const advProofList: string[] = (() => {
+                      const urls: string[] = [];
+                      if (Array.isArray(settle.advanceProofUrls) && settle.advanceProofUrls.length > 0) {
+                        urls.push(...settle.advanceProofUrls);
+                      } else if (settle.advanceProofUrl) {
+                        urls.push(settle.advanceProofUrl);
+                      }
+                      if (po.paymentProofUrl && !urls.includes(po.paymentProofUrl)) {
+                        urls.push(po.paymentProofUrl);
+                      }
+                      if (po.paymentProofNotes && typeof po.paymentProofNotes === 'string' && po.paymentProofNotes.trim().startsWith('{')) {
+                        try {
+                          const parsed = JSON.parse(po.paymentProofNotes);
+                          if (parsed && Array.isArray(parsed.proofs)) {
+                            for (const prf of parsed.proofs) {
+                              if (prf && prf.url && !urls.includes(prf.url)) {
+                                urls.push(prf.url);
+                              }
+                            }
+                          }
+                        } catch {}
+                      }
+                      return urls;
+                    })();
                     const calculatedDue = Math.max(0, netVendorPayable - advance);
                     const remainingDue = settle.finalBalanceDue !== undefined
                       ? Number(settle.finalBalanceDue)
@@ -3368,6 +3403,32 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
                     const totalDeductions = adminShare + apmcShare;
                     const netVendorPayable = Number(settle.netVendorPayable ?? Math.max(0, total - totalDeductions));
 
+                    // Collect all advance proof URLs for this consignment
+                    const advProofList: string[] = (() => {
+                      const urls: string[] = [];
+                      if (Array.isArray(settle.advanceProofUrls) && settle.advanceProofUrls.length > 0) {
+                        urls.push(...settle.advanceProofUrls);
+                      } else if (settle.advanceProofUrl) {
+                        urls.push(settle.advanceProofUrl);
+                      }
+                      if (po.paymentProofUrl && !urls.includes(po.paymentProofUrl)) {
+                        urls.push(po.paymentProofUrl);
+                      }
+                      if (po.paymentProofNotes && typeof po.paymentProofNotes === 'string' && po.paymentProofNotes.trim().startsWith('{')) {
+                        try {
+                          const parsed = JSON.parse(po.paymentProofNotes);
+                          if (parsed && Array.isArray(parsed.proofs)) {
+                            for (const prf of parsed.proofs) {
+                              if (prf && prf.url && !urls.includes(prf.url)) {
+                                urls.push(prf.url);
+                              }
+                            }
+                          }
+                        } catch {}
+                      }
+                      return urls;
+                    })();
+
                     // Safal Mandi Sales Realization Check:
                     // Net Balance Due & Mandi Deductions are 0 until Safal accounts records the sales settlement!
                     const hasSettlementEntry = Boolean(
@@ -3470,7 +3531,7 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
                                 <strong className="text-emerald-700 font-black block font-mono text-xs">
                                   ₹{advance.toLocaleString('en-IN')}
                                 </strong>
-                                {settle.advanceProofUrl || po.paymentProofUrl ? (
+                                {advProofList.length > 0 ? (
                                   <div className="flex items-center justify-end gap-1 mt-0.5">
                                     <span className="text-[9px] font-bold text-emerald-800 bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-200 inline-block">
                                       Paid by {settle.advancePayingHub || po.orderPersonPlace || 'Warangal Hub'} ✓
@@ -3479,15 +3540,17 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
                                       type="button"
                                       onClick={(e) => {
                                         e.stopPropagation();
+                                        setPreviewMediaIndex(0);
                                         setPreviewMediaModal({
-                                          url: resolvePhotoUrl(settle.advanceProofUrl || po.paymentProofUrl),
+                                          urls: advProofList,
+                                          url: advProofList[0],
                                           title: `Advance Bank Payment Receipt: ${po.poNumber} (${settle.advancePayingHub || po.orderPersonPlace || 'Warangal Hub'})`,
                                         });
                                       }}
                                       className="px-1.5 py-0.5 rounded bg-emerald-100 hover:bg-emerald-200 text-emerald-900 text-[9px] font-extrabold inline-flex items-center gap-0.5 cursor-pointer shadow-2xs"
-                                      title="View Advance Payment Slip"
+                                      title={`View Advance Payment Slip${advProofList.length > 1 ? `s (${advProofList.length})` : ''}`}
                                     >
-                                      <Eye size={9} /> Slip
+                                      <Eye size={9} /> {advProofList.length > 1 ? `${advProofList.length} Slips` : 'Slip'}
                                     </button>
                                   </div>
                                 ) : (
@@ -3727,6 +3790,41 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
                 const advance = Number(settle.advanceAmount ?? po.advanceAmount ?? Math.round(total * 0.70));
                 const isFullyCleared = Boolean(settle.settlementCompleted && Number(settle.finalBalanceDue ?? 0) === 0);
 
+                const advProofList: string[] = (() => {
+                  const urls: string[] = [];
+                  if (Array.isArray(settle.advanceProofUrls) && settle.advanceProofUrls.length > 0) {
+                    urls.push(...settle.advanceProofUrls);
+                  } else if (settle.advanceProofUrl) {
+                    urls.push(settle.advanceProofUrl);
+                  }
+                  if (po.paymentProofUrl && !urls.includes(po.paymentProofUrl)) {
+                    urls.push(po.paymentProofUrl);
+                  }
+                  if (po.paymentProofNotes && typeof po.paymentProofNotes === 'string' && po.paymentProofNotes.trim().startsWith('{')) {
+                    try {
+                      const parsed = JSON.parse(po.paymentProofNotes);
+                      if (parsed && Array.isArray(parsed.proofs)) {
+                        for (const prf of parsed.proofs) {
+                          if (prf && prf.url && !urls.includes(prf.url)) {
+                            urls.push(prf.url);
+                          }
+                        }
+                      }
+                    } catch {}
+                  }
+                  return urls;
+                })();
+
+                const settleProofList: string[] = (() => {
+                  const urls: string[] = [];
+                  if (Array.isArray(settle.finalSettlementProofUrls) && settle.finalSettlementProofUrls.length > 0) {
+                    urls.push(...settle.finalSettlementProofUrls);
+                  } else if (settle.finalSettlementProofUrl) {
+                    urls.push(settle.finalSettlementProofUrl);
+                  }
+                  return urls;
+                })();
+
                 return (
                   <div
                     key={po.id}
@@ -3793,18 +3891,22 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
                       )}
 
                       {/* 3. Advance Payment Bank Slip */}
-                      {settle.advanceProofUrl ? (
+                      {advProofList.length > 0 ? (
                         <button
                           type="button"
-                          onClick={() => setPreviewMediaModal({
-                            url: settle.advanceProofUrl!,
-                            title: `Advance Payment Receipt: ${po.poNumber} (${settle.advancePayingHub || 'Warangal Hub'})`,
-                          })}
+                          onClick={() => {
+                            setPreviewMediaIndex(0);
+                            setPreviewMediaModal({
+                              urls: advProofList,
+                              url: advProofList[0],
+                              title: `Advance Payment Receipts (${advProofList.length}): ${po.poNumber} (${settle.advancePayingHub || 'Warangal Hub'})`,
+                            });
+                          }}
                           className="px-2.5 py-1.5 bg-white hover:bg-emerald-50 text-emerald-900 border border-emerald-400 rounded-lg text-[10px] font-black flex items-center gap-1 shadow-2xs cursor-pointer transition active:scale-95"
-                          title="View advance payment receipt slip"
+                          title="View advance payment receipt slips"
                         >
                           <CreditCard size={11} className="text-emerald-700" />
-                          <span>Advance Slip (₹{advance.toLocaleString('en-IN')})</span>
+                          <span>Advance {advProofList.length > 1 ? `${advProofList.length} Slips` : 'Slip'} (₹{advance.toLocaleString('en-IN')})</span>
                           <Eye size={10} className="text-emerald-800 ml-0.5" />
                         </button>
                       ) : (
@@ -3814,18 +3916,22 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
                       )}
 
                       {/* 4. Final Settlement Slip */}
-                      {settle.finalSettlementProofUrl ? (
+                      {settleProofList.length > 0 ? (
                         <button
                           type="button"
-                          onClick={() => setPreviewMediaModal({
-                            url: settle.finalSettlementProofUrl!,
-                            title: `Final Settlement Clearance Slip: ${po.poNumber} (${settle.finalSettlingHub || 'Warangal Hub'})`,
-                          })}
+                          onClick={() => {
+                            setPreviewMediaIndex(0);
+                            setPreviewMediaModal({
+                              urls: settleProofList,
+                              url: settleProofList[0],
+                              title: `Final Settlement Clearance Slips (${settleProofList.length}): ${po.poNumber} (${settle.finalSettlingHub || 'Warangal Hub'})`,
+                            });
+                          }}
                           className="px-2.5 py-1.5 bg-white hover:bg-purple-50 text-purple-900 border border-purple-300 rounded-lg text-[10px] font-black flex items-center gap-1 shadow-2xs cursor-pointer transition active:scale-95"
-                          title="View final commercial settlement receipt"
+                          title="View final commercial settlement receipts"
                         >
                           <Scale size={11} className="text-purple-700" />
-                          <span>Final Settlement Slip</span>
+                          <span>Final Settlement {settleProofList.length > 1 ? `${settleProofList.length} Slips` : 'Slip'}</span>
                           <Eye size={10} className="text-purple-800 ml-0.5" />
                         </button>
                       ) : isFullyCleared ? (
@@ -5340,83 +5446,198 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
         </div>
       )}
 
-      {/* 9. Modal: Preview Media Photo / Bilty Document */}
-      {previewMediaModal && (
-        <div
-          className="modal-backdrop fixed inset-0 flex items-center justify-center p-3 sm:p-4 overflow-y-auto"
-          style={{ zIndex: 999999 }}
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setPreviewMediaModal(null);
-          }}
-        >
+      {/* 9. Modal: Preview Media Photo / Bilty Document & Multi-Slip Viewer */}
+      {previewMediaModal && (() => {
+        const modalUrls: string[] = (previewMediaModal.urls && previewMediaModal.urls.length > 0)
+          ? previewMediaModal.urls
+          : (previewMediaModal.url ? [previewMediaModal.url] : []);
+        const currentIdx = Math.min(Math.max(0, previewMediaIndex), Math.max(0, modalUrls.length - 1));
+        const currentUrl = modalUrls[currentIdx] || previewMediaModal.url || '';
+        const resolvedCurrentUrl = resolvePhotoUrl(currentUrl);
+        const isPdf = currentUrl.toLowerCase().endsWith('.pdf') || currentUrl.toLowerCase().includes('.pdf?');
+
+        return (
           <div
-            className="bg-white rounded-3xl max-w-2xl w-full border border-gray-200 shadow-2xl p-4 sm:p-5 my-auto max-h-[92vh] flex flex-col relative"
-            style={{ zIndex: 1000000 }}
-            onClick={(e) => e.stopPropagation()}
+            className="modal-backdrop fixed inset-0 flex items-center justify-center p-3 sm:p-4 overflow-y-auto"
+            style={{ zIndex: 999999 }}
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setPreviewMediaModal(null);
+            }}
           >
-            <div className="flex items-center justify-between pb-3 border-b border-gray-100 flex-shrink-0">
-              <h3 className="text-base font-black text-gray-900">{previewMediaModal.title}</h3>
-              <button
-                type="button"
-                onClick={() => setPreviewMediaModal(null)}
-                className="w-8 h-8 rounded-full bg-gray-100 hover:bg-red-50 hover:text-red-600 text-gray-500 flex items-center justify-center transition cursor-pointer"
-                title="Close"
-              >
-                <X size={18} />
-              </button>
-            </div>
-
-            <div className="overflow-y-auto flex-1 p-2 my-2 flex items-center justify-center bg-gray-50 rounded-2xl border border-gray-200">
-              {previewMediaModal.url.endsWith('.pdf') ? (
-                <iframe
-                  src={resolvePhotoUrl(previewMediaModal.url)}
-                  title={previewMediaModal.title}
-                  className="w-full h-96 rounded-xl border-0"
-                />
-              ) : (
-                <img
-                  src={resolvePhotoUrl(previewMediaModal.url)}
-                  alt={previewMediaModal.title}
-                  className="max-h-[70vh] object-contain rounded-xl shadow-xs"
-                  onError={(e) => {
-                    const img = e.currentTarget;
-                    const resolved = resolvePhotoUrl(previewMediaModal.url);
-                    if (img.src !== resolved) img.src = resolved;
-                  }}
-                />
-              )}
-            </div>
-
-            <div className="pt-2 border-t border-gray-100 flex items-center justify-between flex-shrink-0 text-xs">
-              <span className="text-gray-500 font-medium">Verified Consignment Dispatch Proof</span>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => downloadProofFile(previewMediaModal.url, previewMediaModal.title)}
-                  className="px-3 py-1.5 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xl font-bold inline-flex items-center gap-1.5 shadow-xs transition cursor-pointer"
-                >
-                  <Download size={14} /> Download Proof
-                </button>
-                <a
-                  href={resolvePhotoUrl(previewMediaModal.url)}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="px-3 py-1.5 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-xl font-bold inline-flex items-center gap-1"
-                >
-                  <ExternalLink size={13} /> Open in New Tab
-                </a>
+            <div
+              className="bg-white rounded-3xl max-w-3xl w-full border border-gray-200 shadow-2xl p-4 sm:p-5 my-auto max-h-[94vh] flex flex-col relative"
+              style={{ zIndex: 1000000 }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between pb-3 border-b border-gray-100 flex-shrink-0">
+                <div className="min-w-0 pr-2">
+                  <h3 className="text-base font-black text-gray-900 truncate">{previewMediaModal.title}</h3>
+                  {modalUrls.length > 1 && (
+                    <span className="text-[11px] text-emerald-800 font-bold block mt-0.5">
+                      Viewing Slip {currentIdx + 1} of {modalUrls.length}
+                    </span>
+                  )}
+                </div>
                 <button
                   type="button"
                   onClick={() => setPreviewMediaModal(null)}
-                  className="px-4 py-1.5 bg-[#064D2B] hover:bg-[#087A3E] text-white rounded-xl font-bold cursor-pointer"
+                  className="w-8 h-8 rounded-full bg-gray-100 hover:bg-red-50 hover:text-red-600 text-gray-500 flex items-center justify-center transition cursor-pointer flex-shrink-0"
+                  title="Close"
                 >
-                  Close Preview
+                  <X size={18} />
                 </button>
+              </div>
+
+              {/* Multi-slip tabs bar when more than 1 proof exists */}
+              {modalUrls.length > 1 && (
+                <div className="py-2 px-2 flex items-center justify-between gap-2 overflow-x-auto border-b border-gray-100 flex-shrink-0 bg-emerald-50/70 rounded-xl my-2">
+                  <div className="flex items-center gap-1.5 flex-nowrap overflow-x-auto">
+                    <span className="text-[10px] font-black uppercase text-emerald-900 tracking-wider flex items-center gap-1 shrink-0 ml-1">
+                      <Receipt size={13} /> Slips ({modalUrls.length}):
+                    </span>
+                    {modalUrls.map((u, i) => {
+                      const isSelected = i === currentIdx;
+                      return (
+                        <button
+                          key={i}
+                          type="button"
+                          onClick={() => setPreviewMediaIndex(i)}
+                          className={`px-3 py-1 rounded-lg text-xs font-bold transition flex items-center gap-1.5 shrink-0 cursor-pointer ${
+                            isSelected
+                              ? 'bg-[#064D2B] text-white shadow-xs'
+                              : 'bg-white hover:bg-emerald-100 text-emerald-950 border border-emerald-200'
+                          }`}
+                        >
+                          <span>Slip #{i + 1}</span>
+                          {isSelected && <CheckCircle2 size={12} className="text-emerald-200" />}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <div className="flex items-center gap-1 shrink-0 text-xs font-bold text-gray-700">
+                    <button
+                      type="button"
+                      disabled={currentIdx === 0}
+                      onClick={() => setPreviewMediaIndex(currentIdx - 1)}
+                      className="p-1 rounded-lg bg-white border border-gray-200 hover:bg-gray-100 disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer"
+                      title="Previous Slip"
+                    >
+                      <ChevronLeft size={16} />
+                    </button>
+                    <span className="font-mono px-1">{currentIdx + 1}/{modalUrls.length}</span>
+                    <button
+                      type="button"
+                      disabled={currentIdx === modalUrls.length - 1}
+                      onClick={() => setPreviewMediaIndex(currentIdx + 1)}
+                      className="p-1 rounded-lg bg-white border border-gray-200 hover:bg-gray-100 disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer"
+                      title="Next Slip"
+                    >
+                      <ChevronRight size={16} />
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Main Content Area */}
+              <div className="overflow-y-auto flex-1 p-2 my-1 flex items-center justify-center bg-gray-50 rounded-2xl border border-gray-200 relative group min-h-[300px]">
+                {modalUrls.length > 1 && currentIdx > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setPreviewMediaIndex(currentIdx - 1)}
+                    className="absolute left-3 top-1/2 -translate-y-1/2 w-9 h-9 rounded-full bg-black/60 hover:bg-black/80 text-white flex items-center justify-center shadow-lg transition cursor-pointer z-10 opacity-70 group-hover:opacity-100"
+                    title="Previous"
+                  >
+                    <ChevronLeft size={20} />
+                  </button>
+                )}
+
+                {isPdf ? (
+                  <iframe
+                    src={resolvedCurrentUrl}
+                    title={`${previewMediaModal.title} - ${currentIdx + 1}`}
+                    className="w-full h-96 rounded-xl border-0"
+                  />
+                ) : (
+                  <img
+                    src={resolvedCurrentUrl}
+                    alt={`${previewMediaModal.title} - ${currentIdx + 1}`}
+                    className="max-h-[62vh] object-contain rounded-xl shadow-xs"
+                    onError={(e) => {
+                      const img = e.currentTarget;
+                      if (img.src !== resolvedCurrentUrl) img.src = resolvedCurrentUrl;
+                    }}
+                  />
+                )}
+
+                {modalUrls.length > 1 && currentIdx < modalUrls.length - 1 && (
+                  <button
+                    type="button"
+                    onClick={() => setPreviewMediaIndex(currentIdx + 1)}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 w-9 h-9 rounded-full bg-black/60 hover:bg-black/80 text-white flex items-center justify-center shadow-lg transition cursor-pointer z-10 opacity-70 group-hover:opacity-100"
+                    title="Next"
+                  >
+                    <ChevronRight size={20} />
+                  </button>
+                )}
+              </div>
+
+              {/* Bottom Thumbnail Strip if > 1 proofs */}
+              {modalUrls.length > 1 && (
+                <div className="flex items-center gap-2 py-1.5 px-2 overflow-x-auto justify-center flex-shrink-0">
+                  {modalUrls.map((u, i) => {
+                    const isSelected = i === currentIdx;
+                    const resU = resolvePhotoUrl(u);
+                    return (
+                      <button
+                        key={i}
+                        type="button"
+                        onClick={() => setPreviewMediaIndex(i)}
+                        className={`w-14 h-14 rounded-lg overflow-hidden border-2 transition shrink-0 cursor-pointer ${
+                          isSelected
+                            ? 'border-emerald-600 ring-2 ring-emerald-300 shadow-sm scale-105'
+                            : 'border-gray-200 opacity-60 hover:opacity-100'
+                        }`}
+                      >
+                        <img src={resU} alt={`Thumb ${i + 1}`} className="w-full h-full object-cover" />
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              <div className="pt-2 border-t border-gray-100 flex items-center justify-between flex-shrink-0 text-xs flex-wrap gap-2">
+                <span className="text-gray-500 font-medium">
+                  {modalUrls.length > 1 ? `Viewing Slip ${currentIdx + 1} of ${modalUrls.length}` : 'Verified Consignment Dispatch Proof'}
+                </span>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <button
+                    type="button"
+                    onClick={() => downloadProofFile(currentUrl, `${previewMediaModal.title}_${currentIdx + 1}`)}
+                    className="px-3 py-1.5 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xl font-bold inline-flex items-center gap-1.5 shadow-xs transition cursor-pointer"
+                  >
+                    <Download size={14} /> Download Proof
+                  </button>
+                  <a
+                    href={resolvedCurrentUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="px-3 py-1.5 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-xl font-bold inline-flex items-center gap-1"
+                  >
+                    <ExternalLink size={13} /> Open in New Tab
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() => setPreviewMediaModal(null)}
+                    className="px-4 py-1.5 bg-[#064D2B] hover:bg-[#087A3E] text-white rounded-xl font-bold cursor-pointer"
+                  >
+                    Close Preview
+                  </button>
+                </div>
               </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
       {/* 10. Modal: Edit Vendor Profile & Bank Details */}
       {showEditProfileModal && (
         <div

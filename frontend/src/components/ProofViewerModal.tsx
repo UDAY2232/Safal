@@ -60,17 +60,47 @@ export const ProofViewerModal: React.FC<ProofViewerModalProps> = ({
 
   // Normalize all available proofs for this order
   const allProofs: PaymentProofItem[] = useMemo(() => {
-    if (proofs && proofs.length > 0) return proofs;
-    if (proofUrl) {
-      return [{
+    let list: PaymentProofItem[] = [];
+    if (proofs && proofs.length > 0) {
+      list = [...proofs];
+    }
+
+    // Check if notes contains JSON with proofs array
+    if (notes && typeof notes === 'string' && notes.trim().startsWith('{')) {
+      try {
+        const parsed = JSON.parse(notes);
+        if (parsed && Array.isArray(parsed.proofs) && parsed.proofs.length > 0) {
+          for (let i = 0; i < parsed.proofs.length; i++) {
+            const item = parsed.proofs[i];
+            if (item && item.url && !list.some((p) => p.url === item.url)) {
+              list.push({
+                id: item.id || `prf_note_${i + 1}`,
+                url: item.url,
+                amount: item.amount !== undefined ? Number(item.amount) : undefined,
+                paymentMode: item.paymentMode || paymentMode || 'PHONEPE_UPI',
+                reference: item.reference || '',
+                notes: item.notes || `Payment Proof #${list.length + 1}`,
+                submittedBy: item.submittedBy || 'Accounts',
+                submittedAt: item.submittedAt || '',
+                verified: item.verified ?? Boolean(parsed.adminVerified),
+              });
+            }
+          }
+        }
+      } catch {}
+    }
+
+    if (proofUrl && !list.some((p) => p.url === proofUrl)) {
+      list.unshift({
         id: 'prf_single',
         url: proofUrl,
         amount: amount !== undefined && pendingAmount !== undefined ? Math.max(0, Number(amount) - Number(pendingAmount)) : undefined,
         paymentMode: paymentMode || 'PHONEPE_UPI',
-        notes: notes,
-      }];
+        notes: notes && !notes.trim().startsWith('{') ? notes : '',
+      });
     }
-    return [];
+
+    return list;
   }, [proofs, proofUrl, amount, pendingAmount, paymentMode, notes]);
 
   // Default active proof to the latest submitted installment
@@ -181,12 +211,12 @@ export const ProofViewerModal: React.FC<ProofViewerModalProps> = ({
           </div>
         </div>
 
-        {/* Multi-Proof Installments Tab Bar (If multiple partial payments exist) */}
+        {/* Multi-Proof Slips Tab Bar (If multiple slips exist) */}
         {allProofs.length > 1 && (
           <div className="px-4 py-2.5 bg-gradient-to-r from-[#04331C] to-[#064D2B] border-b border-emerald-800/80 flex items-center justify-between gap-2 overflow-x-auto flex-shrink-0">
             <div className="flex items-center gap-1.5 flex-nowrap overflow-x-auto py-0.5">
               <span className="text-[11px] font-black uppercase tracking-wider text-emerald-300 mr-1.5 flex items-center gap-1 shrink-0">
-                <Receipt size={13} /> Installments ({allProofs.length}):
+                <Receipt size={13} /> Slips &amp; Proofs ({allProofs.length}):
               </span>
               {allProofs.map((p, idx) => {
                 const isSelected = idx === activeIndex;
@@ -202,15 +232,17 @@ export const ProofViewerModal: React.FC<ProofViewerModalProps> = ({
                         : 'bg-emerald-900/80 hover:bg-emerald-800 text-emerald-100 border border-emerald-700/60'
                     }`}
                   >
-                    <span className="text-[10px] font-black opacity-90">#{idx + 1}</span>
-                    <span className="font-extrabold font-mono">₹{pAmt.toLocaleString('en-IN')}</span>
+                    <span className="text-[10px] font-black opacity-90">Slip #{idx + 1}</span>
+                    {pAmt > 0 && (
+                      <span className="font-extrabold font-mono">(₹{pAmt.toLocaleString('en-IN')})</span>
+                    )}
                     {p.submittedAt && (
                       <span className="text-[10px] opacity-80 font-normal">
                         ({new Date(p.submittedAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })})
                       </span>
                     )}
                     {p.verified && (
-                      <CheckCircle2 size={12} className="text-emerald-200" title="Admin Verified" />
+                      <CheckCircle2 size={12} className="text-emerald-200" title="Verified" />
                     )}
                   </button>
                 );
@@ -410,14 +442,18 @@ export const ProofViewerModal: React.FC<ProofViewerModalProps> = ({
         </div>
 
         {/* Notes if present */}
-        {(activeProof.notes || notes) && (
-          <div className="px-4 py-2 bg-gray-50 border-t border-gray-200 text-xs text-gray-600 flex items-center gap-2">
-            <span className="font-bold text-gray-700 shrink-0">
-              {allProofs.length > 1 ? `Installment #${activeIndex + 1} Remarks:` : 'Notes:'}
-            </span>
-            <span className="truncate">{activeProof.notes || notes}</span>
-          </div>
-        )}
+        {(() => {
+          const rawNote = activeProof?.notes || notes;
+          if (!rawNote || (typeof rawNote === 'string' && rawNote.trim().startsWith('{'))) return null;
+          return (
+            <div className="px-4 py-2 bg-gray-50 border-t border-gray-200 text-xs text-gray-600 flex items-center gap-2">
+              <span className="font-bold text-gray-700 shrink-0">
+                {allProofs.length > 1 ? `Slip #${activeIndex + 1} Remarks:` : 'Notes:'}
+              </span>
+              <span className="truncate">{rawNote}</span>
+            </div>
+          );
+        })()}
 
         {/* Modal Bottom Actions */}
         <div className="px-4 sm:px-6 py-3 bg-white border-t border-gray-200 flex flex-wrap items-center justify-between gap-2.5 flex-shrink-0">

@@ -8,7 +8,7 @@ import {
   VENDOR_WHITELISTED_LOCATIONS,
   isValidVendorLocation,
 } from '../constants/vendorConstants.js';
-import { generateNextPONumber } from './purchaseOrderController.js';
+import { generateNextPONumber, extractPaymentProofs } from './purchaseOrderController.js';
 import { enrichPOWithSettlementDetails } from '../utils/settlementHelper.js';
 export { enrichPOWithSettlementDetails } from '../utils/settlementHelper.js';
 
@@ -334,7 +334,13 @@ export async function getVendorPOs(req: AuthRequest, res: Response) {
       };
     });
 
-    const enriched = sanitizedPOs.map((p) => enrichPOWithSettlementDetails(p));
+    const enriched = sanitizedPOs.map((p) => {
+      const withSettlement = enrichPOWithSettlementDetails(p);
+      return {
+        ...withSettlement,
+        paymentProofs: extractPaymentProofs(p),
+      };
+    });
     return res.json(enriched);
   } catch (error: any) {
     console.error('getVendorPOs error:', error);

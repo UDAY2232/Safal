@@ -207,6 +207,51 @@ export function extractPaymentProofs(p: any): PaymentProofItem[] {
     });
   }
 
+  // 4. FinancialRecord costNotes (advanceProofUrls) & revenueNotes (finalSettlementProofUrls)
+  if (p.financialRecord?.costNotes) {
+    try {
+      const cn = typeof p.financialRecord.costNotes === 'string' ? JSON.parse(p.financialRecord.costNotes) : p.financialRecord.costNotes;
+      const advList: string[] = Array.isArray(cn.advanceProofUrls) ? cn.advanceProofUrls : (cn.advanceProofUrl ? [cn.advanceProofUrl] : []);
+      advList.forEach((u, idx) => {
+        if (u && !proofsMap.has(u)) {
+          proofsMap.set(u, {
+            id: `adv_proof_${p.id || 'cost'}_${idx}`,
+            url: u,
+            amount: idx === 0 ? Number(cn.advanceAmount || p.advanceAmount || 0) : 0,
+            paymentMode: cn.advancePaymentMode || 'Bank Transfer (RTGS / NEFT)',
+            reference: cn.advancePaymentUtr || '',
+            notes: `Advance Payment Slip #${idx + 1}`,
+            submittedBy: cn.advanceDisbursedBy || 'Safal Accounts',
+            submittedAt: cn.advanceDisbursedAt || (p.createdAt ? new Date(p.createdAt).toISOString() : new Date().toISOString()),
+            verified: true,
+          });
+        }
+      });
+    } catch {}
+  }
+
+  if (p.financialRecord?.revenueNotes) {
+    try {
+      const rn = typeof p.financialRecord.revenueNotes === 'string' ? JSON.parse(p.financialRecord.revenueNotes) : p.financialRecord.revenueNotes;
+      const setList: string[] = Array.isArray(rn.finalSettlementProofUrls) ? rn.finalSettlementProofUrls : (rn.finalSettlementProofUrl ? [rn.finalSettlementProofUrl] : []);
+      setList.forEach((u, idx) => {
+        if (u && !proofsMap.has(u)) {
+          proofsMap.set(u, {
+            id: `set_proof_${p.id || 'rev'}_${idx}`,
+            url: u,
+            amount: idx === 0 ? Number(rn.finalBalancePaid || 0) : 0,
+            paymentMode: rn.finalPaymentMode || 'Bank Transfer (RTGS / NEFT)',
+            reference: rn.finalPaymentUtr || '',
+            notes: `Settlement Slip #${idx + 1}`,
+            submittedBy: rn.settledBy || 'Safal Accounts',
+            submittedAt: rn.settledAt || (p.createdAt ? new Date(p.createdAt).toISOString() : new Date().toISOString()),
+            verified: true,
+          });
+        }
+      });
+    } catch {}
+  }
+
   return Array.from(proofsMap.values()).sort(
     (a, b) => new Date(a.submittedAt || 0).getTime() - new Date(b.submittedAt || 0).getTime()
   );

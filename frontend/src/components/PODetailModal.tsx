@@ -372,6 +372,78 @@ export const PODetailModal: React.FC<PODetailModalProps> = ({
     }
   };
 
+  // Collect all available payment proofs from order, paymentProofNotes JSON, and settlementDetails
+  const orderProofs: PaymentProofItem[] = useMemo(() => {
+    let list: PaymentProofItem[] = [];
+    if (order.paymentProofs && order.paymentProofs.length > 0) {
+      list = [...order.paymentProofs];
+    }
+
+    if (order.paymentProofNotes && typeof order.paymentProofNotes === 'string' && order.paymentProofNotes.trim().startsWith('{')) {
+      try {
+        const parsed = JSON.parse(order.paymentProofNotes);
+        if (parsed && Array.isArray(parsed.proofs) && parsed.proofs.length > 0) {
+          for (let i = 0; i < parsed.proofs.length; i++) {
+            const it = parsed.proofs[i];
+            if (it && it.url && !list.some((p) => p.url === it.url)) {
+              list.push({
+                id: it.id || `prf_note_${i + 1}`,
+                url: it.url,
+                amount: it.amount !== undefined ? Number(it.amount) : undefined,
+                paymentMode: it.paymentMode || order.paymentProofType || 'BANK_TRANSFER',
+                reference: it.reference || '',
+                notes: it.notes || `Payment Proof #${list.length + 1}`,
+                submittedBy: it.submittedBy || 'Accounts',
+                submittedAt: it.submittedAt || '',
+                verified: it.verified ?? Boolean(parsed.adminVerified),
+              });
+            }
+          }
+        }
+      } catch {}
+    }
+
+    const settle = (order as any).settlementDetails;
+    if (settle) {
+      const advUrls: string[] = Array.isArray(settle.advanceProofUrls) ? settle.advanceProofUrls : (settle.advanceProofUrl ? [settle.advanceProofUrl] : []);
+      advUrls.forEach((u: string, idx: number) => {
+        if (u && !list.some((p) => p.url === u)) {
+          list.push({
+            id: `adv_proof_${idx + 1}`,
+            url: u,
+            amount: idx === 0 ? Number(settle.advanceAmount || order.advanceAmount || 0) : 0,
+            paymentMode: settle.advancePaymentMode || 'Bank Transfer (RTGS / NEFT)',
+            notes: `Advance Payment Slip #${idx + 1}`,
+          });
+        }
+      });
+
+      const setUrls: string[] = Array.isArray(settle.finalSettlementProofUrls) ? settle.finalSettlementProofUrls : (settle.finalSettlementProofUrl ? [settle.finalSettlementProofUrl] : []);
+      setUrls.forEach((u: string, idx: number) => {
+        if (u && !list.some((p) => p.url === u)) {
+          list.push({
+            id: `settle_proof_${idx + 1}`,
+            url: u,
+            amount: idx === 0 ? Number(settle.finalBalancePaid || 0) : 0,
+            paymentMode: settle.finalPaymentMode || 'Bank Transfer (RTGS / NEFT)',
+            notes: `Settlement Slip #${idx + 1}`,
+          });
+        }
+      });
+    }
+
+    if (order.paymentProofUrl && !list.some((p) => p.url === order.paymentProofUrl)) {
+      list.unshift({
+        id: 'prf_single',
+        url: order.paymentProofUrl,
+        amount: order.grandTotal,
+        paymentMode: order.paymentProofType || 'BANK_TRANSFER',
+      });
+    }
+
+    return list;
+  }, [order]);
+
   return (
     <div className="modal-backdrop">
       <div className="modal !w-[940px] max-w-[96vw] max-h-[92vh] flex flex-col p-3.5 sm:p-5 md:p-6 overflow-hidden">
@@ -414,25 +486,25 @@ export const PODetailModal: React.FC<PODetailModalProps> = ({
         {/* Scrollable Body */}
         <div className="overflow-y-auto flex-1 py-4 pr-1 space-y-4 text-xs">
           {/* Payment Proof Review Banner */}
-          {order.paymentProofUrl && (
+          {(order.paymentProofUrl || orderProofs.length > 0) && (
             <div className="p-3.5 bg-emerald-50 border border-emerald-300 rounded-xl flex flex-col sm:flex-row items-center justify-between gap-3 shadow-xs">
               <div
                 onClick={() => setShowProofViewer(true)}
                 className="flex items-center gap-3 cursor-pointer group flex-1"
-                title="Tap to Inspect Proof Image"
+                title="Tap to Inspect Proof Images"
               >
                 <div className="w-12 h-12 rounded-lg bg-emerald-100 text-emerald-800 flex items-center justify-center flex-shrink-0 border border-emerald-200 group-hover:bg-emerald-200 transition">
                   <ImageIcon size={22} />
                 </div>
                 <div>
                   <span className="font-extrabold text-emerald-950 text-xs block group-hover:text-emerald-700 transition">
-                    {order.paymentProofs && order.paymentProofs.length > 1
-                      ? `${order.paymentProofs.length} Payment Proofs / Installments Attached`
+                    {orderProofs.length > 1
+                      ? `${orderProofs.length} Payment Proofs / Slips Attached`
                       : 'Verified Payment Proof / Receipt Attached'}
                   </span>
                   <div className="flex items-center gap-1.5 flex-wrap mt-1">
-                    {order.paymentProofs && order.paymentProofs.length > 1 ? (
-                      order.paymentProofs.map((prf, pidx) => (
+                    {orderProofs.length > 1 ? (
+                      orderProofs.map((prf, pidx) => (
                         <button
                           key={prf.id || pidx}
                           type="button"
@@ -442,7 +514,7 @@ export const PODetailModal: React.FC<PODetailModalProps> = ({
                           }}
                           className="px-2 py-0.5 rounded-md bg-emerald-100 hover:bg-emerald-200 text-emerald-900 font-extrabold text-[10px] border border-emerald-300 transition cursor-pointer"
                         >
-                          #{pidx + 1}: ₹{Number(prf.amount || 0).toLocaleString('en-IN')}
+                          Slip #{pidx + 1}{prf.amount ? `: ₹${Number(prf.amount).toLocaleString('en-IN')}` : ''}
                         </button>
                       ))
                     ) : (
@@ -464,9 +536,9 @@ export const PODetailModal: React.FC<PODetailModalProps> = ({
                 <button
                   type="button"
                   onClick={() => setShowProofViewer(true)}
-                  className="px-3 py-1.5 bg-emerald-100 hover:bg-emerald-200 text-emerald-900 rounded-xl font-bold text-xs inline-flex items-center gap-1.5 transition cursor-pointer"
+                  className="px-3 py-1.5 bg-[#087A3E] hover:bg-[#064D2B] text-white rounded-xl font-bold text-xs inline-flex items-center gap-1.5 transition cursor-pointer shadow-xs active:scale-95"
                 >
-                  <Eye size={13} /> View Proof
+                  <Eye size={13} /> {orderProofs.length > 1 ? `View All ${orderProofs.length} Slips` : 'View Proof'}
                 </button>
                 {(isAdmin || isAccountant) && order.status !== 'CLOSED' && !isRejected && isCD && (
                   <button
@@ -1222,18 +1294,13 @@ export const PODetailModal: React.FC<PODetailModalProps> = ({
                     <div className="flex items-center justify-between py-1 text-gray-700">
                       <div className="flex items-center gap-1.5 flex-wrap">
                         <span>Advance Disbursed ({order.orderPersonPlace || 'Warangal Hub'})</span>
-                        {((order as any).settlementDetails?.advanceProofUrl || order.paymentProofUrl) && (
+                        {(order.paymentProofUrl || orderProofs.length > 0) && (
                           <button
                             type="button"
-                            onClick={() =>
-                              setActiveDocPreview({
-                                url: resolvePhotoUrl((order as any).settlementDetails?.advanceProofUrl || order.paymentProofUrl),
-                                title: `${order.poNumber} - Advance Bank Transfer Slip`,
-                              })
-                            }
+                            onClick={() => setShowProofViewer(true)}
                             className="px-2 py-0.5 bg-emerald-100 hover:bg-emerald-200 text-emerald-900 rounded font-bold text-[10px] inline-flex items-center gap-1 cursor-pointer"
                           >
-                            <Eye size={10} /> View Advance Slip ↗
+                            <Eye size={10} /> View Advance Slip{orderProofs.length > 1 ? `s (${orderProofs.length})` : ''} ↗
                           </button>
                         )}
                       </div>
@@ -1255,15 +1322,10 @@ export const PODetailModal: React.FC<PODetailModalProps> = ({
                             <strong className={isFullyCleared ? 'text-emerald-950 font-black' : hasSettlement ? 'text-amber-950 font-black' : 'text-gray-800 font-bold'}>
                               {isFullyCleared ? 'Final Balance Settled & Realized' : hasSettlement ? 'Final Balance Due Pending' : 'Net Balance Due (Awaiting Mandi Realization)'}
                             </strong>
-                            {(settle?.finalSettlementProofUrl || (isFullyCleared && order.paymentProofUrl)) && (
+                            {(settle?.finalSettlementProofUrl || (isFullyCleared && (order.paymentProofUrl || orderProofs.length > 0))) && (
                               <button
                                 type="button"
-                                onClick={() =>
-                                  setActiveDocPreview({
-                                    url: resolvePhotoUrl(settle?.finalSettlementProofUrl || order.paymentProofUrl),
-                                    title: `${order.poNumber} - Final Mandi Settlement Slip`,
-                                  })
-                                }
+                                onClick={() => setShowProofViewer(true)}
                                 className="px-2 py-0.5 bg-blue-100 hover:bg-blue-200 text-blue-900 rounded font-bold text-[10px] inline-flex items-center gap-1 cursor-pointer"
                               >
                                 <Eye size={10} /> View Settlement Slip ↗
@@ -2167,10 +2229,10 @@ export const PODetailModal: React.FC<PODetailModalProps> = ({
       )}
 
       {/* Payment Proof Viewer Modal */}
-      {showProofViewer && (order.paymentProofUrl || (order.paymentProofs && order.paymentProofs.length > 0)) && (
+      {showProofViewer && (order.paymentProofUrl || orderProofs.length > 0) && (
         <ProofViewerModal
-          proofUrl={order.paymentProofUrl}
-          proofs={order.paymentProofs}
+          proofUrl={order.paymentProofUrl || orderProofs[0]?.url || null}
+          proofs={orderProofs}
           orderNumber={order.poNumber}
           supplierName={order.supplierName || order.supplier?.name}
           amount={order.grandTotal}

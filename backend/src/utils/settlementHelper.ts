@@ -128,11 +128,25 @@ export function enrichPOWithSettlementDetails(po: any): any {
   // Collect all advance proof URLs (single or multiple)
   let advanceProofUrls: string[] = [];
   if (Array.isArray(storedAdvance?.advanceProofUrls) && storedAdvance.advanceProofUrls.length > 0) {
-    advanceProofUrls = storedAdvance.advanceProofUrls;
+    advanceProofUrls = [...storedAdvance.advanceProofUrls];
   } else if (storedAdvance?.advanceProofUrl) {
     advanceProofUrls = [storedAdvance.advanceProofUrl];
   } else if (po.paymentProofUrl) {
     advanceProofUrls = [po.paymentProofUrl];
+  }
+
+  // Also collect any proofs from paymentProofNotes JSON if present
+  if (po.paymentProofNotes && typeof po.paymentProofNotes === 'string' && po.paymentProofNotes.trim().startsWith('{')) {
+    try {
+      const parsed = JSON.parse(po.paymentProofNotes);
+      if (parsed && Array.isArray(parsed.proofs)) {
+        for (const prf of parsed.proofs) {
+          if (prf && prf.url && !advanceProofUrls.includes(prf.url)) {
+            advanceProofUrls.push(prf.url);
+          }
+        }
+      }
+    } catch {}
   }
 
   // Collect all final settlement proof URLs
