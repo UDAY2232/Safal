@@ -1488,74 +1488,29 @@ export const VendorsAdminPage: React.FC<VendorsAdminPageProps> = ({
 
           {/* 7 Fruits Pricing Grid */}
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            {/* 1. Kashmir Apples */}
-            <div className="p-4 rounded-2xl border border-gray-200 bg-white shadow-2xs space-y-3">
+            {/* 1. Kashmir Apples - 100% Manual Mandi Entry */}
+            <div className="p-4 rounded-2xl border border-emerald-200 bg-gradient-to-br from-emerald-50/40 via-white to-gray-50 shadow-2xs space-y-3">
               <div className="flex items-center justify-between pb-2 border-b border-gray-100">
                 <div>
                   <h3 className="font-extrabold text-sm text-gray-900">1. Kashmir Apples</h3>
                   <span className="text-[10px] text-gray-500">Telescopic Cartons (~20-22 Kg/box)</span>
                 </div>
-                <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-50 text-emerald-900 border border-emerald-200">
-                  BOX
+                <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-100 text-amber-900 border border-amber-300">
+                  MANUAL ENTRY
                 </span>
               </div>
 
-              <div className="space-y-2 text-xs">
-                <div>
-                  <label className="block text-gray-700 font-bold mb-1">4L (4-Layer Large Size)</label>
-                  <div className="relative">
-                    <span className="absolute left-3 top-2 text-gray-400 font-bold">₹</span>
-                    <input
-                      type="number"
-                      value={fruitRates.apples.layer4L}
-                      onChange={(e) =>
-                        setFruitRates({
-                          ...fruitRates,
-                          apples: { ...fruitRates.apples, layer4L: Number(e.target.value) || 0 },
-                        })
-                      }
-                      disabled={!isAdmin}
-                      className="w-full h-8 pl-7 pr-3 border border-gray-300 rounded-lg text-xs font-bold text-gray-900 bg-white focus:outline-none focus:border-[#087A3E]"
-                    />
-                  </div>
+              <div className="p-3 bg-amber-50/80 border border-amber-200 rounded-xl space-y-2 text-xs">
+                <div className="flex items-center gap-1.5 font-black text-amber-950">
+                  <span className="w-2 h-2 rounded-full bg-emerald-600 inline-block animate-pulse" />
+                  <span>Manual Mandi Rates (No Fixed Suggestions)</span>
                 </div>
-
-                <div>
-                  <label className="block text-gray-700 font-bold mb-1">5L (5-Layer Medium Size)</label>
-                  <div className="relative">
-                    <span className="absolute left-3 top-2 text-gray-400 font-bold">₹</span>
-                    <input
-                      type="number"
-                      value={fruitRates.apples.layer5L}
-                      onChange={(e) =>
-                        setFruitRates({
-                          ...fruitRates,
-                          apples: { ...fruitRates.apples, layer5L: Number(e.target.value) || 0 },
-                        })
-                      }
-                      disabled={!isAdmin}
-                      className="w-full h-8 pl-7 pr-3 border border-gray-300 rounded-lg text-xs font-bold text-gray-900 bg-white focus:outline-none focus:border-[#087A3E]"
-                    />
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block text-gray-700 font-bold mb-1">Roll (Roller Mixed Run)</label>
-                  <div className="relative">
-                    <span className="absolute left-3 top-2 text-gray-400 font-bold">₹</span>
-                    <input
-                      type="number"
-                      value={fruitRates.apples.roll}
-                      onChange={(e) =>
-                        setFruitRates({
-                          ...fruitRates,
-                          apples: { ...fruitRates.apples, roll: Number(e.target.value) || 0 },
-                        })
-                      }
-                      disabled={!isAdmin}
-                      className="w-full h-8 pl-7 pr-3 border border-gray-300 rounded-lg text-xs font-bold text-gray-900 bg-white focus:outline-none focus:border-[#087A3E]"
-                    />
-                  </div>
+                <p className="text-[11px] text-gray-600 leading-relaxed">
+                  Fixed suggestions (4L / 5L / Roll rates) have been removed. Vendors and purchase operators enter layer sizes, box counts, and rates <strong>100% manually</strong> during consignment loading &amp; PO creation based on live Sopore/Shopian daily mandi auction prices.
+                </p>
+                <div className="pt-1 flex items-center justify-between text-[10px] font-bold text-emerald-800">
+                  <span>Dynamic Layer Entry: Active</span>
+                  <span className="text-gray-500 font-mono">Consignment &amp; PO</span>
                 </div>
               </div>
             </div>

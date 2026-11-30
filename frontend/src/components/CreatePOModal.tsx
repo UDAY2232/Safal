@@ -180,8 +180,8 @@ export const CreatePOModal: React.FC<CreatePOModalProps> = ({ onClose, onSuccess
         const rates = getStoredFruitRates();
         const fname = String(val).toLowerCase();
         if (fname.includes('apple')) {
-          item.ratePerUnit = String(rates.apples.layer4L);
-          if (!item.varietyGrade || item.varietyGrade === 'Grade A') item.varietyGrade = '4L (Large)';
+          // Kashmir Apples rates are 100% manual enter - zero auto-suggestions
+          item.ratePerUnit = '';
         } else if (fname.includes('pomegranate')) {
           item.ratePerUnit = String(rates.pomegranate);
           if (!item.varietyGrade || item.varietyGrade === 'Grade A') item.varietyGrade = 'Export Grade A';
@@ -198,12 +198,6 @@ export const CreatePOModal: React.FC<CreatePOModalProps> = ({ onClose, onSuccess
         } else if (fname.includes('plum')) {
           item.ratePerUnit = String(rates.plum);
         }
-      } else if (field === 'varietyGrade' && String(item.fruitName).toLowerCase().includes('apple')) {
-        const rates = getStoredFruitRates();
-        const vgrade = String(val);
-        if (vgrade.includes('5L')) item.ratePerUnit = String(rates.apples.layer5L);
-        else if (vgrade.toLowerCase().includes('roll')) item.ratePerUnit = String(rates.apples.roll);
-        else if (vgrade.includes('4L')) item.ratePerUnit = String(rates.apples.layer4L);
       }
 
       const qty = Number(item.quantity) || 0;
@@ -232,44 +226,6 @@ export const CreatePOModal: React.FC<CreatePOModalProps> = ({ onClose, onSuccess
       ...prev,
       { id: nextId, fruitName: '', varietyGrade: 'Grade A', quantity: '', unit: 'BOX', ratePerUnit: '', lineTotal: 0 },
     ]);
-  };
-
-  const addAppleLayerItems = () => {
-    const rates = getStoredFruitRates();
-    setItems((prev) => {
-      const existing = prev.filter((it) => it.fruitName.trim() || Number(it.quantity) > 0);
-      const nextId = existing.length + 1;
-      return [
-        ...existing,
-        {
-          id: String(nextId),
-          fruitName: 'Kashmir Apples',
-          varietyGrade: '4L (Large)',
-          quantity: '',
-          unit: 'BOX',
-          ratePerUnit: String(rates.apples.layer4L),
-          lineTotal: 0,
-        },
-        {
-          id: String(nextId + 1),
-          fruitName: 'Kashmir Apples',
-          varietyGrade: '5L (Medium)',
-          quantity: '',
-          unit: 'BOX',
-          ratePerUnit: String(rates.apples.layer5L),
-          lineTotal: 0,
-        },
-        {
-          id: String(nextId + 2),
-          fruitName: 'Kashmir Apples',
-          varietyGrade: 'Roll (Running)',
-          quantity: '',
-          unit: 'BOX',
-          ratePerUnit: String(rates.apples.roll),
-          lineTotal: 0,
-        },
-      ];
-    });
   };
 
   const removeItemRow = (index: number) => {
@@ -619,23 +575,13 @@ export const CreatePOModal: React.FC<CreatePOModalProps> = ({ onClose, onSuccess
                 </p>
               </div>
 
-              <div className="flex items-center gap-2 flex-wrap">
-                <button
-                  type="button"
-                  onClick={addAppleLayerItems}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-red-50 hover:bg-red-100 text-red-800 border border-red-300 text-xs font-bold rounded-xl shadow-2xs transition cursor-pointer"
-                  title="Quick-add Kashmir Apples 4L, 5L, and Roll layer rows"
-                >
-                  🍎 + Apple Layers (4L/5L/Roll)
-                </button>
-                <button
-                  type="button"
-                  onClick={addItemRow}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#064D2B] hover:bg-[#087A3E] text-white text-xs font-bold rounded-xl shadow-xs transition cursor-pointer"
-                >
-                  <Plus size={14} /> + Add Item
-                </button>
-              </div>
+              <button
+                type="button"
+                onClick={addItemRow}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#064D2B] hover:bg-[#087A3E] text-white text-xs font-bold rounded-xl shadow-xs transition cursor-pointer"
+              >
+                <Plus size={14} /> + Add Item
+              </button>
             </div>
 
             {/* Datalist for fast fruit suggestions */}

@@ -299,13 +299,13 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
     plum: 850,
   });
 
-  // 1. Kashmir Apples Layer Breakdown (4L, 5L, Roll, Total, Amount)
+  // 1. Kashmir Apples Layer Breakdown (100% Manual Rate Entry - Zero Pre-filled Suggestions)
   const [layer4LBoxes, setLayer4LBoxes] = useState<string>('');
-  const [layer4LRate, setLayer4LRate] = useState<string>('1300');
+  const [layer4LRate, setLayer4LRate] = useState<string>('');
   const [layer5LBoxes, setLayer5LBoxes] = useState<string>('');
-  const [layer5LRate, setLayer5LRate] = useState<string>('1400');
+  const [layer5LRate, setLayer5LRate] = useState<string>('');
   const [rollBoxes, setRollBoxes] = useState<string>('');
-  const [rollRate, setRollRate] = useState<string>('600');
+  const [rollRate, setRollRate] = useState<string>('');
 
   // 2. Pomegranate (No. Of boxes, Total amount)
   const [pomegranateBoxes, setPomegranateBoxes] = useState<string>('');
@@ -551,11 +551,7 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
           orange: r.orange ? Number(r.orange) : prev.orange,
           plum: r.plum ? Number(r.plum) : prev.plum,
         }));
-        if (r.apples) {
-          if (r.apples.layer4L) setLayer4LRate(String(r.apples.layer4L));
-          if (r.apples.layer5L) setLayer5LRate(String(r.apples.layer5L));
-          if (r.apples.roll) setRollRate(String(r.apples.roll));
-        }
+        // Note: Kashmir Apples rates are 100% manual enter - zero auto-suggestions
         if (r.pomegranate) setPomegranateRate(String(r.pomegranate));
         if (r.watermelon) setWatermelonRate(String(r.watermelon));
         if (r.muskmelon) setMuskmelonRate(String(r.muskmelon));
@@ -588,11 +584,7 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
           orange: Number(r.orange) || 780,
           plum: Number(r.plum) || 850,
         });
-        if (r.apples) {
-          if (r.apples.layer4L) setLayer4LRate(String(r.apples.layer4L));
-          if (r.apples.layer5L) setLayer5LRate(String(r.apples.layer5L));
-          if (r.apples.roll) setRollRate(String(r.apples.roll));
-        }
+        // Note: Kashmir Apples rates are 100% manual enter - zero auto-suggestions
         if (r.pomegranate) setPomegranateRate(String(r.pomegranate));
         if (r.watermelon) setWatermelonRate(String(r.watermelon));
         if (r.muskmelon) setMuskmelonRate(String(r.muskmelon));
@@ -824,9 +816,7 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
   const handleFruitSelect = (fruit: string) => {
     setSelectedFruit(fruit);
     if (fruit === 'Kashmir Apples' || fruit.toLowerCase().includes('apple')) {
-      setLayer4LRate(String(adminFruitRates.apples.layer4L || 1300));
-      setLayer5LRate(String(adminFruitRates.apples.layer5L || 1400));
-      setRollRate(String(adminFruitRates.apples.roll || 600));
+      // Kashmir Apples rates are 100% manual enter - zero pre-filled suggestions
     } else if (fruit === 'Pomegranate') {
       setPomegranateRate(String(adminFruitRates.pomegranate || 950));
     } else if (fruit === 'Watermelon') {
@@ -1130,12 +1120,17 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
         const b4L = Number(layer4LBoxes) || 0;
         const b5L = Number(layer5LBoxes) || 0;
         const bRoll = Number(rollBoxes) || 0;
-        const r4L = Number(layer4LRate) || adminFruitRates.apples.layer4L || 1300;
-        const r5L = Number(layer5LRate) || adminFruitRates.apples.layer5L || 1400;
-        const rRoll = Number(rollRate) || adminFruitRates.apples.roll || 600;
+        const r4L = Number(layer4LRate) || 0;
+        const r5L = Number(layer5LRate) || 0;
+        const rRoll = Number(rollRate) || 0;
         const totalB = b4L + b5L + bRoll;
         if (totalB <= 0) {
           setDispatchError('Please enter at least one apple box (4L, 5L, or Roll) loaded onto the vehicle.');
+          setIsSubmittingDispatch(false);
+          return;
+        }
+        if ((b4L > 0 && r4L <= 0) || (b5L > 0 && r5L <= 0) || (bRoll > 0 && rRoll <= 0)) {
+          setDispatchError('Please enter the manual procurement rate (₹/Box) for each loaded apple layer.');
           setIsSubmittingDispatch(false);
           return;
         }
@@ -1345,11 +1340,11 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
       const it5L = po.items?.find((i: any) => i.varietyGrade?.includes('5L'));
       const itRoll = po.items?.find((i: any) => i.varietyGrade?.includes('Roll'));
       setLayer4LBoxes(it4L && it4L.quantity ? String(it4L.quantity) : '');
-      setLayer4LRate(String(adminFruitRates.apples.layer4L || 1300));
+      setLayer4LRate(it4L && it4L.ratePerUnit ? String(it4L.ratePerUnit) : '');
       setLayer5LBoxes(it5L && it5L.quantity ? String(it5L.quantity) : '');
-      setLayer5LRate(String(adminFruitRates.apples.layer5L || 1400));
+      setLayer5LRate(it5L && it5L.ratePerUnit ? String(it5L.ratePerUnit) : '');
       setRollBoxes(itRoll && itRoll.quantity ? String(itRoll.quantity) : '');
-      setRollRate(String(adminFruitRates.apples.roll || 600));
+      setRollRate(itRoll && itRoll.ratePerUnit ? String(itRoll.ratePerUnit) : '');
     } else if (fruit === 'Pomegranate') {
       const pIt = po.items?.[0];
       setPomegranateBoxes(pIt && pIt.quantity ? String(pIt.quantity) : '');
@@ -4653,8 +4648,8 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
                               min="0"
                               value={layer4LRate}
                               onChange={(e) => setLayer4LRate(e.target.value)}
-                              placeholder="1300"
-                              className="w-full h-8 pl-5 pr-1.5 border border-emerald-300 rounded-lg text-xs sm:text-sm font-black text-emerald-900 bg-emerald-50/40 text-right focus:border-emerald-600 focus:outline-none shadow-2xs"
+                              placeholder="Rate ₹"
+                              className="w-full h-8 pl-5 pr-1.5 border border-gray-300 rounded-lg text-xs sm:text-sm font-bold text-gray-900 bg-white text-right focus:border-emerald-600 focus:outline-none shadow-2xs"
                             />
                           </div>
                         </div>
@@ -4687,8 +4682,8 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
                               min="0"
                               value={layer5LRate}
                               onChange={(e) => setLayer5LRate(e.target.value)}
-                              placeholder="1400"
-                              className="w-full h-8 pl-5 pr-1.5 border border-emerald-300 rounded-lg text-xs sm:text-sm font-black text-emerald-900 bg-emerald-50/40 text-right focus:border-emerald-600 focus:outline-none shadow-2xs"
+                              placeholder="Rate ₹"
+                              className="w-full h-8 pl-5 pr-1.5 border border-gray-300 rounded-lg text-xs sm:text-sm font-bold text-gray-900 bg-white text-right focus:border-emerald-600 focus:outline-none shadow-2xs"
                             />
                           </div>
                         </div>
@@ -4721,8 +4716,8 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
                               min="0"
                               value={rollRate}
                               onChange={(e) => setRollRate(e.target.value)}
-                              placeholder="600"
-                              className="w-full h-8 pl-5 pr-1.5 border border-emerald-300 rounded-lg text-xs sm:text-sm font-black text-emerald-900 bg-emerald-50/40 text-right focus:border-emerald-600 focus:outline-none shadow-2xs"
+                              placeholder="Rate ₹"
+                              className="w-full h-8 pl-5 pr-1.5 border border-gray-300 rounded-lg text-xs sm:text-sm font-bold text-gray-900 bg-white text-right focus:border-emerald-600 focus:outline-none shadow-2xs"
                             />
                           </div>
                         </div>
