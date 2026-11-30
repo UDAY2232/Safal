@@ -289,13 +289,13 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
     orange: number;
     plum: number;
   }>({
-    apples: { layer4L: 1300, layer5L: 1400, roll: 600 },
-    pomegranate: 950,
-    watermelon: 14000,
-    muskmelon: 18000,
-    banana: 550,
-    orange: 780,
-    plum: 850,
+    apples: { layer4L: 0, layer5L: 0, roll: 0 },
+    pomegranate: 0,
+    watermelon: 0,
+    muskmelon: 0,
+    banana: 0,
+    orange: 0,
+    plum: 0,
   });
 
   // 1. Kashmir Apples Layer Breakdown (100% Manual Rate Entry - Zero Pre-filled Suggestions)
@@ -378,9 +378,9 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
   const isOrange = selectedFruit === 'Orange';
   const isPlum = selectedFruit === 'Plum';
 
-  const effective4LRate = Number(adminFruitRates.apples?.layer4L) || 1300;
-  const effective5LRate = Number(adminFruitRates.apples?.layer5L) || 1400;
-  const effectiveRollRate = Number(adminFruitRates.apples?.roll) || 600;
+  const effective4LRate = Number(adminFruitRates.apples?.layer4L) || 0;
+  const effective5LRate = Number(adminFruitRates.apples?.layer5L) || 0;
+  const effectiveRollRate = Number(adminFruitRates.apples?.roll) || 0;
 
   const apple4LAmount = (Number(layer4LBoxes) || 0) * effective4LRate;
   const apple5LAmount = (Number(layer5LBoxes) || 0) * effective5LRate;
@@ -576,16 +576,16 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
         const r = e.detail;
         setAdminFruitRates({
           apples: {
-            layer4L: Number(r.apples?.layer4L) || 1300,
-            layer5L: Number(r.apples?.layer5L) || 1400,
-            roll: Number(r.apples?.roll) || 600,
+            layer4L: Number(r.apples?.layer4L) || 0,
+            layer5L: Number(r.apples?.layer5L) || 0,
+            roll: Number(r.apples?.roll) || 0,
           },
-          pomegranate: Number(r.pomegranate) || 950,
-          watermelon: Number(r.watermelon) || 14000,
-          muskmelon: Number(r.muskmelon) || 18000,
-          banana: Number(r.banana) || 550,
-          orange: Number(r.orange) || 780,
-          plum: Number(r.plum) || 850,
+          pomegranate: Number(r.pomegranate) || 0,
+          watermelon: Number(r.watermelon) || 0,
+          muskmelon: Number(r.muskmelon) || 0,
+          banana: Number(r.banana) || 0,
+          orange: Number(r.orange) || 0,
+          plum: Number(r.plum) || 0,
         });
         // Note: Kashmir Apples rates are 100% manual enter - zero auto-suggestions
         if (r.pomegranate) setPomegranateRate(String(r.pomegranate));
@@ -1346,31 +1346,31 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
     } else if (fruit === 'Pomegranate') {
       const pIt = po.items?.[0];
       setPomegranateBoxes(pIt && pIt.quantity ? String(pIt.quantity) : '');
-      setPomegranateRate(String(adminFruitRates.pomegranate || 950));
+      setPomegranateRate(adminFruitRates.pomegranate ? String(adminFruitRates.pomegranate) : '');
     } else if (fruit === 'Watermelon') {
       const wIt = po.items?.[0];
       setWatermelonWeight(wIt && wIt.quantity ? String(wIt.quantity) : '');
-      setWatermelonRate(String(adminFruitRates.watermelon || 14000));
+      setWatermelonRate(adminFruitRates.watermelon ? String(adminFruitRates.watermelon) : '');
     } else if (fruit === 'Muskmelon') {
       const mIt = po.items?.[0];
       setMuskmelonWeight(mIt && mIt.quantity ? String(mIt.quantity) : '');
-      setMuskmelonRate(String(adminFruitRates.muskmelon || 18000));
+      setMuskmelonRate(adminFruitRates.muskmelon ? String(adminFruitRates.muskmelon) : '');
     } else if (fruit === 'Banana') {
       const bIt = po.items?.[0];
       setBananaBoxes(bIt && bIt.quantity ? String(bIt.quantity) : '');
-      setBananaRate(String(adminFruitRates.banana || 550));
+      setBananaRate(adminFruitRates.banana ? String(adminFruitRates.banana) : '');
     } else if (fruit === 'Orange') {
       const oIt = po.items?.[0];
       setOrangeBoxes(oIt && oIt.quantity ? String(oIt.quantity) : '');
-      setOrangeRate(String(adminFruitRates.orange || 780));
+      setOrangeRate(adminFruitRates.orange ? String(adminFruitRates.orange) : '');
     } else if (fruit === 'Plum') {
       const plIt = po.items?.[0];
       setPlumBoxes(plIt && plIt.quantity ? String(plIt.quantity) : '');
-      setPlumRate(String(adminFruitRates.plum || 850));
+      setPlumRate(adminFruitRates.plum ? String(adminFruitRates.plum) : '');
     } else {
       const otIt = po.items?.[0];
       setOtherQuantity(otIt && otIt.quantity ? String(otIt.quantity) : '');
-      setOtherRate(String(adminFruitRates.other || 950));
+      setOtherRate('');
     }
   };
 

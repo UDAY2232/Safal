@@ -190,21 +190,21 @@ export const VendorsAdminPage: React.FC<VendorsAdminPageProps> = ({
 
   // Admin Fruit Procurement Rates Desk State (Fixed by Admin for all Vendors)
   const [fruitRates, setFruitRates] = useState<{
-    apples: { layer4L: number; layer5L: number; roll: number };
-    pomegranate: number;
-    watermelon: number;
-    muskmelon: number;
-    banana: number;
-    orange: number;
-    plum: number;
+    apples: { layer4L: number | ''; layer5L: number | ''; roll: number | '' };
+    pomegranate: number | '';
+    watermelon: number | '';
+    muskmelon: number | '';
+    banana: number | '';
+    orange: number | '';
+    plum: number | '';
   }>({
-    apples: { layer4L: 1300, layer5L: 1400, roll: 600 },
-    pomegranate: 950,
-    watermelon: 14000,
-    muskmelon: 18000,
-    banana: 550,
-    orange: 780,
-    plum: 850,
+    apples: { layer4L: '', layer5L: '', roll: '' },
+    pomegranate: '',
+    watermelon: '',
+    muskmelon: '',
+    banana: '',
+    orange: '',
+    plum: '',
   });
   const [savingFruitRates, setSavingFruitRates] = useState(false);
 
@@ -262,19 +262,39 @@ export const VendorsAdminPage: React.FC<VendorsAdminPageProps> = ({
       }
       if (settingsData.status === 'fulfilled' && settingsData.value?.fruitProcurementRates) {
         const r = settingsData.value.fruitProcurementRates;
-        setFruitRates({
-          apples: {
-            layer4L: Number(r.apples?.layer4L) || 1300,
-            layer5L: Number(r.apples?.layer5L) || 1400,
-            roll: Number(r.apples?.roll) || 600,
-          },
-          pomegranate: Number(r.pomegranate) || 950,
-          watermelon: Number(r.watermelon) || 14000,
-          muskmelon: Number(r.muskmelon) || 18000,
-          banana: Number(r.banana) || 550,
-          orange: Number(r.orange) || 780,
-          plum: Number(r.plum) || 850,
-        });
+        const isLegacyDummy =
+          (r.apples?.layer4L === 1300 || r.apples?.layer4L === '1300') &&
+          (r.apples?.layer5L === 1400 || r.apples?.layer5L === '1400') &&
+          (r.apples?.roll === 600 || r.apples?.roll === '600') &&
+          (r.pomegranate === 950 || r.pomegranate === '950') &&
+          (r.watermelon === 14000 || r.watermelon === '14000') &&
+          (r.muskmelon === 18000 || r.muskmelon === '18000');
+
+        if (isLegacyDummy) {
+          setFruitRates({
+            apples: { layer4L: '', layer5L: '', roll: '' },
+            pomegranate: '',
+            watermelon: '',
+            muskmelon: '',
+            banana: '',
+            orange: '',
+            plum: '',
+          });
+        } else {
+          setFruitRates({
+            apples: {
+              layer4L: r.apples?.layer4L !== undefined && r.apples?.layer4L !== '' ? Number(r.apples.layer4L) : '',
+              layer5L: r.apples?.layer5L !== undefined && r.apples?.layer5L !== '' ? Number(r.apples.layer5L) : '',
+              roll: r.apples?.roll !== undefined && r.apples?.roll !== '' ? Number(r.apples.roll) : '',
+            },
+            pomegranate: r.pomegranate !== undefined && r.pomegranate !== '' ? Number(r.pomegranate) : '',
+            watermelon: r.watermelon !== undefined && r.watermelon !== '' ? Number(r.watermelon) : '',
+            muskmelon: r.muskmelon !== undefined && r.muskmelon !== '' ? Number(r.muskmelon) : '',
+            banana: r.banana !== undefined && r.banana !== '' ? Number(r.banana) : '',
+            orange: r.orange !== undefined && r.orange !== '' ? Number(r.orange) : '',
+            plum: r.plum !== undefined && r.plum !== '' ? Number(r.plum) : '',
+          });
+        }
       }
     } catch (err: any) {
       console.error('Failed to load vendors & operations:', err);
@@ -1508,12 +1528,13 @@ export const VendorsAdminPage: React.FC<VendorsAdminPageProps> = ({
                     <input
                       type="number"
                       value={fruitRates.apples.layer4L}
+                      placeholder="Enter rate (₹)"
                       onChange={(e) =>
                         setFruitRates({
                           ...fruitRates,
                           apples: {
                             ...fruitRates.apples,
-                            layer4L: Number(e.target.value) || 0,
+                            layer4L: e.target.value === '' ? '' : Number(e.target.value),
                           },
                         })
                       }
@@ -1530,12 +1551,13 @@ export const VendorsAdminPage: React.FC<VendorsAdminPageProps> = ({
                     <input
                       type="number"
                       value={fruitRates.apples.layer5L}
+                      placeholder="Enter rate (₹)"
                       onChange={(e) =>
                         setFruitRates({
                           ...fruitRates,
                           apples: {
                             ...fruitRates.apples,
-                            layer5L: Number(e.target.value) || 0,
+                            layer5L: e.target.value === '' ? '' : Number(e.target.value),
                           },
                         })
                       }
@@ -1552,12 +1574,13 @@ export const VendorsAdminPage: React.FC<VendorsAdminPageProps> = ({
                     <input
                       type="number"
                       value={fruitRates.apples.roll}
+                      placeholder="Enter rate (₹)"
                       onChange={(e) =>
                         setFruitRates({
                           ...fruitRates,
                           apples: {
                             ...fruitRates.apples,
-                            roll: Number(e.target.value) || 0,
+                            roll: e.target.value === '' ? '' : Number(e.target.value),
                           },
                         })
                       }
@@ -1589,10 +1612,11 @@ export const VendorsAdminPage: React.FC<VendorsAdminPageProps> = ({
                     <input
                       type="number"
                       value={fruitRates.pomegranate}
+                      placeholder="Enter rate (₹)"
                       onChange={(e) =>
                         setFruitRates({
                           ...fruitRates,
-                          pomegranate: Number(e.target.value) || 0,
+                          pomegranate: e.target.value === '' ? '' : Number(e.target.value),
                         })
                       }
                       disabled={!isAdmin}
@@ -1626,10 +1650,11 @@ export const VendorsAdminPage: React.FC<VendorsAdminPageProps> = ({
                     <input
                       type="number"
                       value={fruitRates.watermelon}
+                      placeholder="Enter rate (₹)"
                       onChange={(e) =>
                         setFruitRates({
                           ...fruitRates,
-                          watermelon: Number(e.target.value) || 0,
+                          watermelon: e.target.value === '' ? '' : Number(e.target.value),
                         })
                       }
                       disabled={!isAdmin}
@@ -1637,7 +1662,7 @@ export const VendorsAdminPage: React.FC<VendorsAdminPageProps> = ({
                     />
                   </div>
                   <span className="text-[10px] text-emerald-700 font-bold block mt-1">
-                    ≈ ₹{Math.round(fruitRates.watermelon / 1000)} / Kg net fruit rate
+                    {fruitRates.watermelon ? `≈ ₹${Math.round(Number(fruitRates.watermelon) / 1000)} / Kg net fruit rate` : 'Enter rate per Ton'}
                   </span>
                 </div>
               </div>
@@ -1663,10 +1688,11 @@ export const VendorsAdminPage: React.FC<VendorsAdminPageProps> = ({
                     <input
                       type="number"
                       value={fruitRates.muskmelon}
+                      placeholder="Enter rate (₹)"
                       onChange={(e) =>
                         setFruitRates({
                           ...fruitRates,
-                          muskmelon: Number(e.target.value) || 0,
+                          muskmelon: e.target.value === '' ? '' : Number(e.target.value),
                         })
                       }
                       disabled={!isAdmin}
@@ -1674,7 +1700,7 @@ export const VendorsAdminPage: React.FC<VendorsAdminPageProps> = ({
                     />
                   </div>
                   <span className="text-[10px] text-emerald-700 font-bold block mt-1">
-                    ≈ ₹{Math.round(fruitRates.muskmelon / 1000)} / Kg net fruit rate
+                    {fruitRates.muskmelon ? `≈ ₹${Math.round(Number(fruitRates.muskmelon) / 1000)} / Kg net fruit rate` : 'Enter rate per Ton'}
                   </span>
                 </div>
               </div>
@@ -1700,10 +1726,11 @@ export const VendorsAdminPage: React.FC<VendorsAdminPageProps> = ({
                     <input
                       type="number"
                       value={fruitRates.banana}
+                      placeholder="Enter rate (₹)"
                       onChange={(e) =>
                         setFruitRates({
                           ...fruitRates,
-                          banana: Number(e.target.value) || 0,
+                          banana: e.target.value === '' ? '' : Number(e.target.value),
                         })
                       }
                       disabled={!isAdmin}
@@ -1737,10 +1764,11 @@ export const VendorsAdminPage: React.FC<VendorsAdminPageProps> = ({
                     <input
                       type="number"
                       value={fruitRates.orange}
+                      placeholder="Enter rate (₹)"
                       onChange={(e) =>
                         setFruitRates({
                           ...fruitRates,
-                          orange: Number(e.target.value) || 0,
+                          orange: e.target.value === '' ? '' : Number(e.target.value),
                         })
                       }
                       disabled={!isAdmin}
@@ -1774,10 +1802,11 @@ export const VendorsAdminPage: React.FC<VendorsAdminPageProps> = ({
                     <input
                       type="number"
                       value={fruitRates.plum}
+                      placeholder="Enter rate (₹)"
                       onChange={(e) =>
                         setFruitRates({
                           ...fruitRates,
-                          plum: Number(e.target.value) || 0,
+                          plum: e.target.value === '' ? '' : Number(e.target.value),
                         })
                       }
                       disabled={!isAdmin}

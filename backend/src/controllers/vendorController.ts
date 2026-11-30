@@ -479,9 +479,9 @@ export async function submitPODispatch(req: AuthRequest, res: Response) {
       if (setting?.value) officialFruitRates = JSON.parse(setting.value);
     } catch {}
 
-    const default4L = Number(officialFruitRates?.apples?.layer4L) || 1300;
-    const default5L = Number(officialFruitRates?.apples?.layer5L) || 1400;
-    const defaultRoll = Number(officialFruitRates?.apples?.roll) || 600;
+    const default4L = Number(officialFruitRates?.apples?.layer4L) || 0;
+    const default5L = Number(officialFruitRates?.apples?.layer5L) || 0;
+    const defaultRoll = Number(officialFruitRates?.apples?.roll) || 0;
 
     const d4LBoxes = Number(req.body.layer4LBoxes) || 0;
     const d4LRate = Number(req.body.layer4LRate) > 0 ? Number(req.body.layer4LRate) : default4L;
@@ -1441,9 +1441,9 @@ export async function createVendorSupplyPO(req: AuthRequest, res: Response) {
       if (setting?.value) officialFruitRates = JSON.parse(setting.value);
     } catch {}
 
-    const default4L = Number(officialFruitRates?.apples?.layer4L) || 1300;
-    const default5L = Number(officialFruitRates?.apples?.layer5L) || 1400;
-    const defaultRoll = Number(officialFruitRates?.apples?.roll) || 600;
+    const default4L = Number(officialFruitRates?.apples?.layer4L) || 0;
+    const default5L = Number(officialFruitRates?.apples?.layer5L) || 0;
+    const defaultRoll = Number(officialFruitRates?.apples?.roll) || 0;
 
     // If apple layer fields are passed directly in body:
     const layer4LBoxes = Number(req.body.layer4LBoxes) || 0;

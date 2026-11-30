@@ -28,16 +28,16 @@ const defaultSettings: Record<string, any> = {
   wageTypes: ['Monthly Salary', 'Daily Wages', 'Hourly Wages'],
   fruitProcurementRates: {
     apples: {
-      layer4L: 1300,
-      layer5L: 1400,
-      roll: 600,
+      layer4L: '',
+      layer5L: '',
+      roll: '',
     },
-    pomegranate: 950,
-    watermelon: 14000,
-    muskmelon: 18000,
-    banana: 550,
-    orange: 780,
-    plum: 850,
+    pomegranate: '',
+    watermelon: '',
+    muskmelon: '',
+    banana: '',
+    orange: '',
+    plum: '',
   },
   vendorCommissionRates: {
     safalPercent: 5,
@@ -71,6 +71,35 @@ export async function getSettings(_req: AuthRequest, res: Response) {
         result[s.key] = s.value;
       }
     });
+
+    // Clear legacy hardcoded dummy rates if present so Admin enters rates manually
+    if (result.fruitProcurementRates) {
+      const fr = result.fruitProcurementRates;
+      const isLegacyDummy =
+        (fr.apples?.layer4L === 1300 || fr.apples?.layer4L === '1300') &&
+        (fr.apples?.layer5L === 1400 || fr.apples?.layer5L === '1400') &&
+        (fr.apples?.roll === 600 || fr.apples?.roll === '600') &&
+        (fr.pomegranate === 950 || fr.pomegranate === '950') &&
+        (fr.watermelon === 14000 || fr.watermelon === '14000') &&
+        (fr.muskmelon === 18000 || fr.muskmelon === '18000');
+      if (isLegacyDummy) {
+        result.fruitProcurementRates = {
+          apples: { layer4L: '', layer5L: '', roll: '' },
+          pomegranate: '',
+          watermelon: '',
+          muskmelon: '',
+          banana: '',
+          orange: '',
+          plum: '',
+        };
+        await prisma.applicationSetting
+          .updateMany({
+            where: { key: 'fruitProcurementRates' },
+            data: { value: JSON.stringify(result.fruitProcurementRates) },
+          })
+          .catch(() => {});
+      }
+    }
 
     return res.json(result);
   } catch (error) {
