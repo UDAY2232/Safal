@@ -2785,8 +2785,10 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
                   const advAmount = Number(settle?.advanceAmount ?? po.advanceAmount ?? Math.round(total * 0.70));
                   const hasSafalSettlement = Boolean(settle?.hasSettlementEntry || settle?.settlementCompleted);
                   const finalBalanceDue = Number(settle?.finalBalanceDue ?? 0);
-                  const remainingPending = Number(po.pendingAmount ?? Math.max(0, total - (isAdvDisbursed ? advAmount : 0)));
+                  const remainingPendingRaw = Number(po.pendingAmount ?? Math.max(0, total - (isAdvDisbursed ? advAmount : 0)));
                   const isWriteOffPO = Number((po as any).closureLossAmount || 0) > 0 && po.status === 'CLOSED';
+                  const unadjustedDue = Math.max(0, total - (isAdvDisbursed ? advAmount : 0));
+                  const remainingPending = isWriteOffPO ? unadjustedDue : (remainingPendingRaw > 0 ? remainingPendingRaw : unadjustedDue);
 
                   return (
                     <div key={po.id || idx} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-gray-50/60 transition">
@@ -2820,7 +2822,10 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
                           <span>
                             Balance Due:{' '}
                             {isWriteOffPO ? (
-                              <strong className="text-orange-700 font-bold">₹0 (SAFAL Settled)</strong>
+                              <>
+                                <strong className="text-amber-700 font-bold">₹{remainingPending.toLocaleString('en-IN')}</strong>
+                                <span className="text-[10px] text-amber-600 ml-1 font-medium">(Awaiting SAFAL Settlement)</span>
+                              </>
                             ) : (hasSafalSettlement && finalBalanceDue <= 0) ? (
                               <strong className="text-emerald-700 font-bold">₹0 (Settled &amp; Cleared)</strong>
                             ) : hasSafalSettlement ? (
@@ -6755,6 +6760,8 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
                                 <td className="py-2.5 px-3 text-right font-mono font-black text-amber-900">
                                   {isRejected ? (
                                     <span className="text-gray-400">₹0</span>
+                                  ) : isWriteOffOnly ? (
+                                    `₹${Math.max(0, total - adv).toLocaleString('en-IN')}`
                                   ) : hasSettlement ? (
                                     `₹${due.toLocaleString('en-IN')}`
                                   ) : (
@@ -6767,8 +6774,8 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
                                       Order Rejected
                                     </span>
                                   ) : isWriteOffOnly ? (
-                                    <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-orange-100 text-orange-800 border border-orange-300 inline-flex items-center gap-1">
-                                      SAFAL Settled
+                                    <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-amber-100 text-amber-900 border border-amber-300 inline-flex items-center gap-1">
+                                      <Clock size={11} className="text-amber-700" /> Awaiting SAFAL Settlement
                                     </span>
                                   ) : isCleared ? (
                                     <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-emerald-100 text-emerald-900 border border-emerald-300 inline-flex items-center gap-1">
