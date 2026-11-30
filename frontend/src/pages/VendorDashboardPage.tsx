@@ -4611,7 +4611,7 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
                           APPLE MANDI LAYER BOX GRADING (4L / 5L / ROLL)
                         </span>
                         <p className="text-[10px] sm:text-[11px] text-gray-600 mt-0.5">
-                          Wholesale apple telescopic cartons (~20-22 Kg/box). Enter loaded box counts.
+                          Wholesale apple cartons (~20-22 Kg/box). Enter loaded box counts and manual rates.
                         </p>
                       </div>
                       <span className="px-2 py-0.5 sm:px-2.5 sm:py-1 bg-red-100 text-red-800 rounded-lg text-[10px] sm:text-[11px] font-black flex-shrink-0">
@@ -4619,93 +4619,163 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
                       </span>
                     </div>
 
-                    {/* Mandi 2-Column Responsive Matrix */}
-                    <div className="rounded-xl border border-emerald-200 bg-white shadow-2xs overflow-hidden w-full divide-y divide-gray-100">
-                      <div className="bg-[#064D2B] text-white font-black text-[10px] sm:text-xs uppercase tracking-wider flex items-center justify-between px-3 sm:px-4 py-2.5">
-                        <div className="text-left">LAYER GRADE</div>
-                        <div className="text-right">NO. OF BOXES</div>
+                    {/* Mandi 4-Column Responsive Matrix */}
+                    <div className="rounded-xl border border-emerald-300 bg-white shadow-2xs overflow-hidden w-full divide-y divide-gray-100">
+                      {/* Header */}
+                      <div className="bg-[#064D2B] text-white font-black text-[10px] sm:text-xs uppercase tracking-wider grid grid-cols-12 items-center px-3 sm:px-4 py-2.5 gap-2">
+                        <div className="col-span-4 sm:col-span-4 text-left">LAYER GRADE</div>
+                        <div className="col-span-3 sm:col-span-3 text-center">NO. OF BOXES</div>
+                        <div className="col-span-3 sm:col-span-3 text-center">RATE (₹/BOX)</div>
+                        <div className="col-span-2 sm:col-span-2 text-right">TOTAL (₹)</div>
                       </div>
 
                       {/* 4L Row */}
-                      <div className="flex items-center justify-between px-3 sm:px-4 py-2.5 hover:bg-gray-50/70 transition">
-                        <div>
+                      <div className="grid grid-cols-12 items-center px-3 sm:px-4 py-2.5 hover:bg-emerald-50/30 transition gap-2">
+                        <div className="col-span-4 sm:col-span-4">
                           <div className="font-extrabold text-gray-900 leading-tight text-xs sm:text-sm">4L (Large)</div>
                           <span className="text-[10px] text-gray-500 font-medium block">Premium 4-Layer</span>
                         </div>
-                        <div>
+                        <div className="col-span-3 sm:col-span-3 flex justify-center">
                           <input
                             type="number"
                             min="0"
                             value={layer4LBoxes}
                             onChange={(e) => setLayer4LBoxes(e.target.value)}
                             placeholder="0"
-                            className="w-24 sm:w-28 h-8 px-2 border border-gray-300 rounded-lg text-xs sm:text-sm font-bold text-gray-900 bg-white text-right focus:border-emerald-600 focus:outline-none shadow-2xs"
+                            className="w-full max-w-[90px] h-8 px-2 border border-gray-300 rounded-lg text-xs sm:text-sm font-bold text-gray-900 bg-white text-center focus:border-emerald-600 focus:outline-none shadow-2xs"
                           />
+                        </div>
+                        <div className="col-span-3 sm:col-span-3 flex justify-center">
+                          <div className="relative w-full max-w-[100px]">
+                            <span className="absolute left-2 top-2 text-gray-400 font-bold text-xs">₹</span>
+                            <input
+                              type="number"
+                              min="0"
+                              value={layer4LRate}
+                              onChange={(e) => setLayer4LRate(e.target.value)}
+                              placeholder="1300"
+                              className="w-full h-8 pl-5 pr-1.5 border border-emerald-300 rounded-lg text-xs sm:text-sm font-black text-emerald-900 bg-emerald-50/40 text-right focus:border-emerald-600 focus:outline-none shadow-2xs"
+                            />
+                          </div>
+                        </div>
+                        <div className="col-span-2 sm:col-span-2 text-right font-mono font-bold text-xs sm:text-sm text-gray-900 truncate" title={`₹${((Number(layer4LBoxes) || 0) * (Number(layer4LRate) || 0)).toLocaleString('en-IN')}`}>
+                          ₹{((Number(layer4LBoxes) || 0) * (Number(layer4LRate) || 0)).toLocaleString('en-IN')}
                         </div>
                       </div>
 
                       {/* 5L Row */}
-                      <div className="flex items-center justify-between px-3 sm:px-4 py-2.5 hover:bg-gray-50/70 transition">
-                        <div>
+                      <div className="grid grid-cols-12 items-center px-3 sm:px-4 py-2.5 hover:bg-emerald-50/30 transition gap-2">
+                        <div className="col-span-4 sm:col-span-4">
                           <div className="font-extrabold text-gray-900 leading-tight text-xs sm:text-sm">5L (Medium)</div>
                           <span className="text-[10px] text-gray-500 font-medium block">Standard 5-Layer</span>
                         </div>
-                        <div>
+                        <div className="col-span-3 sm:col-span-3 flex justify-center">
                           <input
                             type="number"
                             min="0"
                             value={layer5LBoxes}
                             onChange={(e) => setLayer5LBoxes(e.target.value)}
                             placeholder="0"
-                            className="w-24 sm:w-28 h-8 px-2 border border-gray-300 rounded-lg text-xs sm:text-sm font-bold text-gray-900 bg-white text-right focus:border-emerald-600 focus:outline-none shadow-2xs"
+                            className="w-full max-w-[90px] h-8 px-2 border border-gray-300 rounded-lg text-xs sm:text-sm font-bold text-gray-900 bg-white text-center focus:border-emerald-600 focus:outline-none shadow-2xs"
                           />
+                        </div>
+                        <div className="col-span-3 sm:col-span-3 flex justify-center">
+                          <div className="relative w-full max-w-[100px]">
+                            <span className="absolute left-2 top-2 text-gray-400 font-bold text-xs">₹</span>
+                            <input
+                              type="number"
+                              min="0"
+                              value={layer5LRate}
+                              onChange={(e) => setLayer5LRate(e.target.value)}
+                              placeholder="1400"
+                              className="w-full h-8 pl-5 pr-1.5 border border-emerald-300 rounded-lg text-xs sm:text-sm font-black text-emerald-900 bg-emerald-50/40 text-right focus:border-emerald-600 focus:outline-none shadow-2xs"
+                            />
+                          </div>
+                        </div>
+                        <div className="col-span-2 sm:col-span-2 text-right font-mono font-bold text-xs sm:text-sm text-gray-900 truncate" title={`₹${((Number(layer5LBoxes) || 0) * (Number(layer5LRate) || 0)).toLocaleString('en-IN')}`}>
+                          ₹{((Number(layer5LBoxes) || 0) * (Number(layer5LRate) || 0)).toLocaleString('en-IN')}
                         </div>
                       </div>
 
                       {/* Roll Row */}
-                      <div className="flex items-center justify-between px-3 sm:px-4 py-2.5 hover:bg-gray-50/70 transition">
-                        <div>
+                      <div className="grid grid-cols-12 items-center px-3 sm:px-4 py-2.5 hover:bg-emerald-50/30 transition gap-2">
+                        <div className="col-span-4 sm:col-span-4">
                           <div className="font-extrabold text-gray-900 leading-tight text-xs sm:text-sm">Roll (Running)</div>
                           <span className="text-[10px] text-gray-500 font-medium block">Mandi Bulk Pack</span>
                         </div>
-                        <div>
+                        <div className="col-span-3 sm:col-span-3 flex justify-center">
                           <input
                             type="number"
                             min="0"
                             value={rollBoxes}
                             onChange={(e) => setRollBoxes(e.target.value)}
                             placeholder="0"
-                            className="w-24 sm:w-28 h-8 px-2 border border-gray-300 rounded-lg text-xs sm:text-sm font-bold text-gray-900 bg-white text-right focus:border-emerald-600 focus:outline-none shadow-2xs"
+                            className="w-full max-w-[90px] h-8 px-2 border border-gray-300 rounded-lg text-xs sm:text-sm font-bold text-gray-900 bg-white text-center focus:border-emerald-600 focus:outline-none shadow-2xs"
                           />
+                        </div>
+                        <div className="col-span-3 sm:col-span-3 flex justify-center">
+                          <div className="relative w-full max-w-[100px]">
+                            <span className="absolute left-2 top-2 text-gray-400 font-bold text-xs">₹</span>
+                            <input
+                              type="number"
+                              min="0"
+                              value={rollRate}
+                              onChange={(e) => setRollRate(e.target.value)}
+                              placeholder="600"
+                              className="w-full h-8 pl-5 pr-1.5 border border-emerald-300 rounded-lg text-xs sm:text-sm font-black text-emerald-900 bg-emerald-50/40 text-right focus:border-emerald-600 focus:outline-none shadow-2xs"
+                            />
+                          </div>
+                        </div>
+                        <div className="col-span-2 sm:col-span-2 text-right font-mono font-bold text-xs sm:text-sm text-gray-900 truncate" title={`₹${((Number(rollBoxes) || 0) * (Number(rollRate) || 0)).toLocaleString('en-IN')}`}>
+                          ₹{((Number(rollBoxes) || 0) * (Number(rollRate) || 0)).toLocaleString('en-IN')}
                         </div>
                       </div>
 
                       {/* Total Row */}
-                      <div className="flex items-center justify-between px-3 sm:px-4 py-2.5 bg-emerald-50/90 font-black border-t-2 border-emerald-300 text-xs">
-                        <div className="uppercase text-[10px] sm:text-xs text-gray-900 font-black">
+                      <div className="grid grid-cols-12 items-center px-3 sm:px-4 py-2.5 bg-emerald-50/90 font-black border-t-2 border-emerald-300 text-xs gap-2">
+                        <div className="col-span-4 sm:col-span-4 uppercase text-[10px] sm:text-xs text-gray-900 font-black">
                           TOTAL CONSIGNMENT
                         </div>
-                        <div className="text-right text-xs sm:text-sm font-black text-gray-900 whitespace-nowrap">
+                        <div className="col-span-3 sm:col-span-3 text-center text-xs sm:text-sm font-black text-[#064D2B] whitespace-nowrap">
                           {totalAppleBoxes.toLocaleString('en-IN')} Boxes
+                        </div>
+                        <div className="col-span-3 sm:col-span-3 text-center text-[10px] text-gray-500 font-bold">
+                          Avg: ₹{totalAppleBoxes > 0 ? Math.round(totalAppleAmount / totalAppleBoxes) : 0}/Box
+                        </div>
+                        <div className="col-span-2 sm:col-span-2 text-right text-xs sm:text-sm font-black text-emerald-900 font-mono whitespace-nowrap">
+                          ₹{totalAppleAmount.toLocaleString('en-IN')}
                         </div>
                       </div>
                     </div>
 
-                    {/* Prominent Total Apple Amount Summary Card */}
-                    <div className="p-3 bg-white rounded-xl border border-emerald-300 flex flex-wrap items-center justify-between gap-2 shadow-xs">
-                      <div className="min-w-[170px]">
-                        <span className="text-xs font-bold text-gray-700 block">Total Apple Amount:</span>
-                        <span className="text-[10px] text-gray-500 font-bold block">
-                          {totalAppleBoxes.toLocaleString('en-IN')} Boxes (4L: {layer4LBoxes || 0}, 5L: {layer5LBoxes || 0}, Roll: {rollBoxes || 0})
-                        </span>
+                    {/* Prominent Total Apple Amount & Advance Breakdown Summary Card */}
+                    <div className="p-3.5 bg-gradient-to-r from-emerald-50 to-teal-50/50 rounded-xl border border-emerald-300 space-y-2 shadow-xs">
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-emerald-200/60 pb-2">
+                        <div>
+                          <span className="text-xs font-black text-gray-900 block">Total Kashmir Apples Value:</span>
+                          <span className="text-[10px] text-gray-600 font-bold block">
+                            {totalAppleBoxes.toLocaleString('en-IN')} Boxes (4L: {layer4LBoxes || 0} @ ₹{layer4LRate || 0}, 5L: {layer5LBoxes || 0} @ ₹{layer5LRate || 0}, Roll: {rollBoxes || 0} @ ₹{rollRate || 0})
+                          </span>
+                        </div>
+                        <div className="text-right">
+                          <span className="text-lg sm:text-xl font-black text-[#064D2B] block font-mono">
+                            ₹{totalAppleAmount.toLocaleString('en-IN')}
+                          </span>
+                        </div>
                       </div>
-                      <div className="text-right">
-                        <span className="text-base sm:text-lg font-black text-emerald-800 block font-mono">
-                          ₹{totalAppleAmount.toLocaleString('en-IN')}
-                        </span>
-                        <span className="text-[10px] text-emerald-700 font-bold">
-                          Direct 70% Advance: ₹{Math.round(totalAppleAmount * 0.70).toLocaleString('en-IN')}
-                        </span>
+                      <div className="grid grid-cols-2 gap-2 pt-0.5">
+                        <div className="p-2 bg-white rounded-lg border border-emerald-200">
+                          <span className="text-[10px] text-gray-500 font-bold block uppercase">Direct 70% RTGS Advance</span>
+                          <span className="text-sm font-black text-emerald-800 font-mono">
+                            ₹{Math.round(totalAppleAmount * 0.70).toLocaleString('en-IN')}
+                          </span>
+                        </div>
+                        <div className="p-2 bg-white rounded-lg border border-amber-200">
+                          <span className="text-[10px] text-gray-500 font-bold block uppercase">30% Mandi Balance Due</span>
+                          <span className="text-sm font-black text-amber-900 font-mono">
+                            ₹{Math.max(0, totalAppleAmount - Math.round(totalAppleAmount * 0.70)).toLocaleString('en-IN')}
+                          </span>
+                        </div>
                       </div>
                     </div>
                   </div>
@@ -4724,19 +4794,37 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
                       </span>
                     </div>
 
-                    <div>
-                      <label className="block text-[11px] font-extrabold text-gray-800 mb-1">
-                        No. of Boxes *
-                      </label>
-                      <input
-                        type="number"
-                        min="1"
-                        value={pomegranateBoxes}
-                        onChange={(e) => setPomegranateBoxes(e.target.value)}
-                        placeholder="e.g. 300"
-                        className="w-full h-10 px-3 border border-gray-300 rounded-xl text-xs font-bold text-gray-900 bg-white text-right focus:border-rose-500 focus:outline-none"
-                        required
-                      />
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <div>
+                        <label className="block text-[11px] font-extrabold text-gray-800 mb-1">
+                          No. of Boxes *
+                        </label>
+                        <input
+                          type="number"
+                          min="1"
+                          value={pomegranateBoxes}
+                          onChange={(e) => setPomegranateBoxes(e.target.value)}
+                          placeholder="e.g. 300"
+                          className="w-full h-9 px-3 border border-gray-300 rounded-xl text-xs font-bold text-gray-900 bg-white text-right focus:border-rose-500 focus:outline-none"
+                          required
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-extrabold text-gray-800 mb-1">
+                          Rate (₹ / Box)
+                        </label>
+                        <div className="relative">
+                          <span className="absolute left-2.5 top-2 text-gray-400 font-bold text-xs">₹</span>
+                          <input
+                            type="number"
+                            min="0"
+                            value={pomegranateRate}
+                            onChange={(e) => setPomegranateRate(e.target.value)}
+                            placeholder="950"
+                            className="w-full h-9 pl-6 pr-3 border border-rose-300 rounded-xl text-xs font-bold text-rose-900 bg-rose-50/30 text-right focus:border-rose-500 focus:outline-none"
+                          />
+                        </div>
+                      </div>
                     </div>
 
                     <div className="p-3 bg-rose-50/50 rounded-xl border border-rose-200 flex items-center justify-between">
@@ -4759,20 +4847,38 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
                       </span>
                     </div>
 
-                    <div>
-                      <label className="block text-[11px] font-extrabold text-gray-800 mb-1">
-                        Total Weight ({watermelonUnit}) *
-                      </label>
-                      <input
-                        type="number"
-                        step="any"
-                        min="0.1"
-                        value={watermelonWeight}
-                        onChange={(e) => setWatermelonWeight(e.target.value)}
-                        placeholder="Weight"
-                        className="w-full h-10 px-3 border border-gray-300 rounded-xl text-xs font-bold text-gray-900 bg-white text-right focus:border-emerald-500 focus:outline-none"
-                        required
-                      />
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <div>
+                        <label className="block text-[11px] font-extrabold text-gray-800 mb-1">
+                          Total Weight ({watermelonUnit}) *
+                        </label>
+                        <input
+                          type="number"
+                          step="any"
+                          min="0.1"
+                          value={watermelonWeight}
+                          onChange={(e) => setWatermelonWeight(e.target.value)}
+                          placeholder="Weight"
+                          className="w-full h-9 px-3 border border-gray-300 rounded-xl text-xs font-bold text-gray-900 bg-white text-right focus:border-emerald-500 focus:outline-none"
+                          required
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-extrabold text-gray-800 mb-1">
+                          Rate (₹ / {watermelonUnit})
+                        </label>
+                        <div className="relative">
+                          <span className="absolute left-2.5 top-2 text-gray-400 font-bold text-xs">₹</span>
+                          <input
+                            type="number"
+                            min="0"
+                            value={watermelonRate}
+                            onChange={(e) => setWatermelonRate(e.target.value)}
+                            placeholder="14000"
+                            className="w-full h-9 pl-6 pr-3 border border-emerald-300 rounded-xl text-xs font-bold text-emerald-900 bg-emerald-50/30 text-right focus:border-emerald-500 focus:outline-none"
+                          />
+                        </div>
+                      </div>
                     </div>
 
                     <div className="p-3 bg-emerald-50/50 rounded-xl border border-emerald-200 flex items-center justify-between">
@@ -4795,20 +4901,38 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
                       </span>
                     </div>
 
-                    <div>
-                      <label className="block text-[11px] font-extrabold text-gray-800 mb-1">
-                        Total Weight ({muskmelonUnit}) *
-                      </label>
-                      <input
-                        type="number"
-                        step="any"
-                        min="0.1"
-                        value={muskmelonWeight}
-                        onChange={(e) => setMuskmelonWeight(e.target.value)}
-                        placeholder="Weight"
-                        className="w-full h-10 px-3 border border-gray-300 rounded-xl text-xs font-bold text-gray-900 bg-white text-right focus:border-amber-500 focus:outline-none"
-                        required
-                      />
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <div>
+                        <label className="block text-[11px] font-extrabold text-gray-800 mb-1">
+                          Total Weight ({muskmelonUnit}) *
+                        </label>
+                        <input
+                          type="number"
+                          step="any"
+                          min="0.1"
+                          value={muskmelonWeight}
+                          onChange={(e) => setMuskmelonWeight(e.target.value)}
+                          placeholder="Weight"
+                          className="w-full h-9 px-3 border border-gray-300 rounded-xl text-xs font-bold text-gray-900 bg-white text-right focus:border-amber-500 focus:outline-none"
+                          required
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-extrabold text-gray-800 mb-1">
+                          Rate (₹ / {muskmelonUnit})
+                        </label>
+                        <div className="relative">
+                          <span className="absolute left-2.5 top-2 text-gray-400 font-bold text-xs">₹</span>
+                          <input
+                            type="number"
+                            min="0"
+                            value={muskmelonRate}
+                            onChange={(e) => setMuskmelonRate(e.target.value)}
+                            placeholder="18000"
+                            className="w-full h-9 pl-6 pr-3 border border-amber-300 rounded-xl text-xs font-bold text-amber-900 bg-amber-50/30 text-right focus:border-amber-500 focus:outline-none"
+                          />
+                        </div>
+                      </div>
                     </div>
 
                     <div className="p-3 bg-amber-50/50 rounded-xl border border-amber-200 flex items-center justify-between">
@@ -4831,19 +4955,37 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
                       </span>
                     </div>
 
-                    <div>
-                      <label className="block text-[11px] font-extrabold text-gray-800 mb-1">
-                        No. of Boxes *
-                      </label>
-                      <input
-                        type="number"
-                        min="1"
-                        value={bananaBoxes}
-                        onChange={(e) => setBananaBoxes(e.target.value)}
-                        placeholder="e.g. 400"
-                        className="w-full h-10 px-3 border border-gray-300 rounded-xl text-xs font-bold text-gray-900 bg-white text-right focus:border-yellow-500 focus:outline-none"
-                        required
-                      />
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <div>
+                        <label className="block text-[11px] font-extrabold text-gray-800 mb-1">
+                          No. of Boxes *
+                        </label>
+                        <input
+                          type="number"
+                          min="1"
+                          value={bananaBoxes}
+                          onChange={(e) => setBananaBoxes(e.target.value)}
+                          placeholder="e.g. 400"
+                          className="w-full h-9 px-3 border border-gray-300 rounded-xl text-xs font-bold text-gray-900 bg-white text-right focus:border-yellow-500 focus:outline-none"
+                          required
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-extrabold text-gray-800 mb-1">
+                          Rate (₹ / Box)
+                        </label>
+                        <div className="relative">
+                          <span className="absolute left-2.5 top-2 text-gray-400 font-bold text-xs">₹</span>
+                          <input
+                            type="number"
+                            min="0"
+                            value={bananaRate}
+                            onChange={(e) => setBananaRate(e.target.value)}
+                            placeholder="550"
+                            className="w-full h-9 pl-6 pr-3 border border-yellow-300 rounded-xl text-xs font-bold text-yellow-900 bg-yellow-50/30 text-right focus:border-yellow-500 focus:outline-none"
+                          />
+                        </div>
+                      </div>
                     </div>
 
                     <div className="p-3 bg-yellow-50/50 rounded-xl border border-yellow-200 flex items-center justify-between">
@@ -4866,7 +5008,7 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
                       </span>
                     </div>
 
-                    <div className="grid grid-cols-2 gap-3 items-end">
+                    <div className="grid grid-cols-3 gap-2 items-end">
                       <div>
                         <label className="block text-[11px] font-extrabold text-gray-800 mb-1">
                           Count *
@@ -4874,7 +5016,7 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
                         <select
                           value={orangeCount}
                           onChange={(e) => setOrangeCount(e.target.value)}
-                          className="w-full h-10 px-2 border border-gray-300 rounded-xl text-xs font-bold text-gray-900 bg-white focus:border-orange-500 focus:outline-none"
+                          className="w-full h-9 px-2 border border-gray-300 rounded-xl text-xs font-bold text-gray-900 bg-white focus:border-orange-500 focus:outline-none"
                         >
                           {ORANGE_COUNTS.map((c) => (
                             <option key={c} value={c}>
@@ -4893,9 +5035,25 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
                           value={orangeBoxes}
                           onChange={(e) => setOrangeBoxes(e.target.value)}
                           placeholder="e.g. 350"
-                          className="w-full h-10 px-3 border border-gray-300 rounded-xl text-xs font-bold text-gray-900 bg-white text-right focus:border-orange-500 focus:outline-none"
+                          className="w-full h-9 px-3 border border-gray-300 rounded-xl text-xs font-bold text-gray-900 bg-white text-right focus:border-orange-500 focus:outline-none"
                           required
                         />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-extrabold text-gray-800 mb-1">
+                          Rate (₹ / Box)
+                        </label>
+                        <div className="relative">
+                          <span className="absolute left-2.5 top-2 text-gray-400 font-bold text-xs">₹</span>
+                          <input
+                            type="number"
+                            min="0"
+                            value={orangeRate}
+                            onChange={(e) => setOrangeRate(e.target.value)}
+                            placeholder="780"
+                            className="w-full h-9 pl-6 pr-3 border border-orange-300 rounded-xl text-xs font-bold text-orange-900 bg-orange-50/30 text-right focus:border-orange-500 focus:outline-none"
+                          />
+                        </div>
                       </div>
                     </div>
 
@@ -4919,19 +5077,37 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
                       </span>
                     </div>
 
-                    <div>
-                      <label className="block text-[11px] font-extrabold text-gray-800 mb-1">
-                        No. of Boxes *
-                      </label>
-                      <input
-                        type="number"
-                        min="1"
-                        value={plumBoxes}
-                        onChange={(e) => setPlumBoxes(e.target.value)}
-                        placeholder="e.g. 200"
-                        className="w-full h-10 px-3 border border-gray-300 rounded-xl text-xs font-bold text-gray-900 bg-white text-right focus:border-purple-500 focus:outline-none"
-                        required
-                      />
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <div>
+                        <label className="block text-[11px] font-extrabold text-gray-800 mb-1">
+                          No. of Boxes *
+                        </label>
+                        <input
+                          type="number"
+                          min="1"
+                          value={plumBoxes}
+                          onChange={(e) => setPlumBoxes(e.target.value)}
+                          placeholder="e.g. 200"
+                          className="w-full h-9 px-3 border border-gray-300 rounded-xl text-xs font-bold text-gray-900 bg-white text-right focus:border-purple-500 focus:outline-none"
+                          required
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-extrabold text-gray-800 mb-1">
+                          Rate (₹ / Box)
+                        </label>
+                        <div className="relative">
+                          <span className="absolute left-2.5 top-2 text-gray-400 font-bold text-xs">₹</span>
+                          <input
+                            type="number"
+                            min="0"
+                            value={plumRate}
+                            onChange={(e) => setPlumRate(e.target.value)}
+                            placeholder="850"
+                            className="w-full h-9 pl-6 pr-3 border border-purple-300 rounded-xl text-xs font-bold text-purple-900 bg-purple-50/30 text-right focus:border-purple-500 focus:outline-none"
+                          />
+                        </div>
+                      </div>
                     </div>
 
                     <div className="p-3 bg-purple-50/50 rounded-xl border border-purple-200 flex items-center justify-between">

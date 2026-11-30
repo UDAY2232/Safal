@@ -1481,8 +1481,8 @@ export const VendorsAdminPage: React.FC<VendorsAdminPageProps> = ({
           <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl flex items-start gap-2.5 text-xs text-amber-900">
             <AlertCircle size={16} className="text-amber-700 flex-shrink-0 mt-0.5" />
             <div>
-              <strong className="block font-bold">Safal Corporate Pricing Policy:</strong>
-              Vendors cannot edit rates. Whenever a vendor logs in to create a consignment supply PO, these exact rates are automatically populated and locked. Any changes saved here apply immediately.
+              <strong className="block font-bold">Safal Wholesale Baseline Pricing Policy:</strong>
+              These rates serve as the official enterprise baseline. When vendors or operators create consignments, these baseline rates automatically populate by default and can be manually adjusted per consignment according to daily mandi market rates. Any changes saved here apply immediately across the ERP.
             </div>
           </div>
 
