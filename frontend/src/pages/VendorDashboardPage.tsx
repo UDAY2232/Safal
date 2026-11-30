@@ -2786,6 +2786,7 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
                   const hasSafalSettlement = Boolean(settle?.hasSettlementEntry || settle?.settlementCompleted);
                   const finalBalanceDue = Number(settle?.finalBalanceDue ?? 0);
                   const remainingPending = Number(po.pendingAmount ?? Math.max(0, total - (isAdvDisbursed ? advAmount : 0)));
+                  const isWriteOffPO = Number((po as any).closureLossAmount || 0) > 0 && po.status === 'CLOSED';
 
                   return (
                     <div key={po.id || idx} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-gray-50/60 transition">
@@ -2818,7 +2819,9 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
                           </span>
                           <span>
                             Balance Due:{' '}
-                            {po.status === 'CLOSED' || (hasSafalSettlement && finalBalanceDue <= 0) ? (
+                            {isWriteOffPO ? (
+                              <strong className="text-orange-700 font-bold">₹0 (SAFAL Settled)</strong>
+                            ) : (hasSafalSettlement && finalBalanceDue <= 0) ? (
                               <strong className="text-emerald-700 font-bold">₹0 (Settled &amp; Cleared)</strong>
                             ) : hasSafalSettlement ? (
                               <strong className="text-amber-700 font-bold">₹{finalBalanceDue.toLocaleString('en-IN')}</strong>
@@ -6719,9 +6722,10 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
                               po.paymentProofUrl
                             );
                             const adv = isAdvancePaid ? Number(settle?.advanceAmount ?? po.advanceAmount ?? Math.round(total * 0.70)) : 0;
-                            const hasSettlement = !isRejected && Boolean(settle?.hasSettlementEntry || settle?.settlementCompleted || (po.status === 'CLOSED' && Number(po.pendingAmount || 0) === 0 && Number((po as any).closureLossAmount || 0) === 0));
+                            const isWriteOffOnly = !isRejected && Number((po as any).closureLossAmount || 0) > 0 && Number(po.pendingAmount || 0) === 0;
+                            const hasSettlement = !isRejected && !isWriteOffOnly && Boolean(settle?.hasSettlementEntry || settle?.settlementCompleted || (po.status === 'CLOSED' && Number(po.pendingAmount || 0) === 0 && Number((po as any).closureLossAmount || 0) === 0));
                             const due = hasSettlement ? Number(settle?.finalBalanceDue ?? 0) : 0;
-                            const isCleared = hasSettlement && due === 0 && (Boolean(settle?.settlementCompleted) || (po.status === 'CLOSED' && Number(po.pendingAmount || 0) === 0 && Number((po as any).closureLossAmount || 0) === 0));
+                            const isCleared = hasSettlement && due === 0 && !isWriteOffOnly && (Boolean(settle?.settlementCompleted) || (po.status === 'CLOSED' && Number(po.pendingAmount || 0) === 0 && Number((po as any).closureLossAmount || 0) === 0));
 
                             return (
                               <tr key={po.id} className="hover:bg-amber-50/20">
@@ -6761,6 +6765,10 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
                                   {isRejected ? (
                                     <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-rose-100 text-rose-800 border border-rose-300 inline-flex items-center gap-1">
                                       Order Rejected
+                                    </span>
+                                  ) : isWriteOffOnly ? (
+                                    <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-orange-100 text-orange-800 border border-orange-300 inline-flex items-center gap-1">
+                                      SAFAL Settled
                                     </span>
                                   ) : isCleared ? (
                                     <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-emerald-100 text-emerald-900 border border-emerald-300 inline-flex items-center gap-1">
