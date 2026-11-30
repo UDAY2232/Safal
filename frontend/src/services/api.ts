@@ -408,5 +408,71 @@ export const api = {
   getAdminMonthlyReport: (params: string = '') => request<any>(`/field/seller-business/admin/monthly-report${params}`),
   transferSellerAttribution: (data: { sellerId: string; toEmployeeId: string; reason?: string }) =>
     request<any>('/field/seller-business/admin/transfer-seller', { method: 'POST', body: JSON.stringify(data) }),
+
+  // Live Truck Tracking & Driver Management
+  getActiveTruckTrips: () => request<any[]>('/tracking/active-trips'),
+  getTruckTripById: (id: string) => request<any>(`/tracking/trips/${id}`),
+  createTruckTrip: (data: any) =>
+    request<any>('/tracking/trips', { method: 'POST', body: JSON.stringify(data) }),
+  revokeTruckTripToken: (id: string) =>
+    request<any>(`/tracking/trips/${id}/revoke-token`, { method: 'POST' }),
+  regenerateTruckTripToken: (id: string) =>
+    request<any>(`/tracking/trips/${id}/regenerate-token`, { method: 'POST' }),
+  verifyTruckTripDelivery: (id: string, proofId?: string) =>
+    request<any>(`/tracking/trips/${id}/verify-delivery`, { method: 'POST', body: JSON.stringify({ proofId }) }),
+  searchTrackingLocations: (query: string) =>
+    request<any[]>(`/tracking/search-locations?q=${encodeURIComponent(query)}`),
+  calculateTrackingRoute: (data: { originLat: number; originLng: number; destLat: number; destLng: number }) =>
+    request<any>('/tracking/calculate-route', { method: 'POST', body: JSON.stringify(data) }),
+
+  // Driver Public API (Token Based - No login required)
+  driverGetTrip: async (token: string) => {
+    const res = await fetch(`${API_BASE}/tracking/driver/${token}`);
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error || 'Failed to load driver tracking details');
+    }
+    return res.json();
+  },
+  driverRecordConsent: async (token: string) => {
+    const res = await fetch(`${API_BASE}/tracking/driver/${token}/consent`, { method: 'POST' });
+    if (!res.ok) throw new Error('Failed to record GPS consent');
+    return res.json();
+  },
+  driverPostAction: async (token: string, data: any) => {
+    const res = await fetch(`${API_BASE}/tracking/driver/${token}/action`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error || 'Action failed');
+    }
+    return res.json();
+  },
+  driverPingGPS: async (token: string, data: any) => {
+    const res = await fetch(`${API_BASE}/tracking/driver/${token}/ping`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error || 'GPS ping failed');
+    }
+    return res.json();
+  },
+  driverUploadProof: async (token: string, formData: FormData) => {
+    const res = await fetch(`${API_BASE}/tracking/driver/${token}/delivery-proof`, {
+      method: 'POST',
+      body: formData,
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error || 'Upload failed');
+    }
+    return res.json();
+  },
 };
 

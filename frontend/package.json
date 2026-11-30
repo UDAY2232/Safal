@@ -15,7 +15,9 @@
     "typecheck": "tsc --noEmit -p tsconfig.app.json"
   },
   "dependencies": {
+    "@types/mapbox-gl": "^3.4.1",
     "lucide-react": "^0.446.0",
+    "mapbox-gl": "^3.36.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "react-router-dom": "^7.18.5",

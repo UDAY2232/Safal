@@ -25,4 +25,6 @@ dist-ssr
 backend/.env
 backend/uploads/*
 !backend/uploads/.gitkeep
+uploads/*
+!uploads/.gitkeep
 

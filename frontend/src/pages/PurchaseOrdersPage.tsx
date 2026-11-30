@@ -38,7 +38,7 @@ import { CreatePOModal } from '../components/CreatePOModal';
 import { SubmitDuePaymentModal } from '../components/SubmitDuePaymentModal';
 import { AddDuePOModal } from '../components/AddDuePOModal';
 import { ProofViewerModal } from '../components/ProofViewerModal';
-import { getDestinationHub } from './VendorDashboardPage';
+import { getDestinationHub } from '../utils/hubHelpers';
 
 interface PurchaseOrdersPageProps {
   onNotify: (msg: string) => void;

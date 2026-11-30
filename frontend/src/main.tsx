@@ -2,6 +2,7 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import App from './App.tsx';
 import './index.css';
+import 'mapbox-gl/dist/mapbox-gl.css';
 import { registerSafalServiceWorker } from './utils/mobilePush.ts';
 
 // Auto-recovery: If an asset chunk fails to load due to a new deployment, auto-reload to latest bundle

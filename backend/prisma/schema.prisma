@@ -177,6 +177,7 @@ model VendorProfile {
   kycLockedAt          DateTime?
   status               String          @default("ACTIVE")
   purchaseOrders       PurchaseOrder[]
+  truckTrips           TruckTrip[]
   createdAt            DateTime        @default(now())
   updatedAt            DateTime        @updatedAt
 
@@ -270,6 +271,7 @@ model PurchaseOrder {
   items                PurchaseOrderItem[]
   statusHistory        PurchaseOrderStatusHistory[]
   financialRecord      PurchaseOrderFinancialRecord?
+  truckTrips           TruckTrip[]
   createdAt            DateTime                      @default(now())
   updatedAt            DateTime                      @updatedAt
 
@@ -953,3 +955,137 @@ model EmployeeMonthlyTarget {
 
 
 
+
+
+// ==========================================
+// 8. LIVE TRUCK TRACKING & DRIVER MANAGEMENT
+// ==========================================
+
+model TruckTrip {
+  id                   String                @id @default(cuid())
+  tripNumber           String                @unique // e.g. TRIP-2026-001
+  purchaseOrderId      String?
+  purchaseOrder        PurchaseOrder?        @relation(fields: [purchaseOrderId], references: [id], onDelete: SetNull)
+  vendorProfileId      String?
+  vendorProfile        VendorProfile?        @relation(fields: [vendorProfileId], references: [id], onDelete: SetNull)
+  vehicleNumber        String
+  driverName           String
+  driverPhone          String
+  originName           String
+  originAddress        String?
+  originLat            Float
+  originLng            Float
+  destName             String
+  destAddress          String?
+  destLat              Float
+  destLng              Float
+  plannedDistanceKm    Float?
+  plannedDurationMin   Float?
+  routeGeometry        String?               @db.Text // GeoJSON LineString
+  currentLat           Float?
+  currentLng           Float?
+  currentBearing       Float?                @default(0)
+  currentSpeed         Float?                @default(0) // km/h
+  currentAccuracy      Float?
+  currentAddress       String?
+  lastPingAt           DateTime?
+  temperature          Float?                // Reefer compartment temp in °C (e.g. 3.8)
+  targetMinTemp        Float?                @default(0)
+  targetMaxTemp        Float?                @default(8)
+  status               String                @default("ASSIGNED") // 'ASSIGNED', 'ACCEPTED', 'VEHICLE_CONFIRMED', 'LOADING', 'IN_TRANSIT', 'PAUSED', 'DELAYED', 'BREAKDOWN', 'ARRIVED', 'COMPLETED', 'CANCELLED'
+  condition            String                @default("NORMAL") // 'NORMAL', 'DELAYED_GPS', 'GPS_UNAVAILABLE', 'PAUSED', 'UNEXPECTED_STOP', 'ROUTE_DEVIATION', 'COMPLETED'
+  pauseReason          String?
+  delayReason          String?
+  breakdownNotes       String?
+  unexpectedStopDetectedAt DateTime?
+  routeDeviationAlert  Boolean               @default(false)
+  cargoSummary         String?
+  totalBoxes           Int?
+  startedAt            DateTime?
+  completedAt          DateTime?
+  createdById          String?
+  trackingTokens       DriverTrackingToken[]
+  gpsHistory           TripGPSHistory[]
+  milestones           TripMilestone[]
+  deliveryProofs       TripDeliveryProof[]
+  createdAt            DateTime              @default(now())
+  updatedAt            DateTime              @updatedAt
+
+  @@index([purchaseOrderId])
+  @@index([vendorProfileId])
+  @@index([vehicleNumber])
+  @@index([status])
+  @@map("truck_trips")
+}
+
+model DriverTrackingToken {
+  id             String    @id @default(cuid())
+  tripId         String
+  trip           TruckTrip @relation(fields: [tripId], references: [id], onDelete: Cascade)
+  token          String    @unique
+  driverPhone    String?
+  consentGiven   Boolean   @default(false)
+  consentGivenAt DateTime?
+  revoked        Boolean   @default(false)
+  revokedAt      DateTime?
+  expiresAt      DateTime
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  @@index([token])
+  @@index([tripId])
+  @@map("driver_tracking_tokens")
+}
+
+model TripGPSHistory {
+  id           String    @id @default(cuid())
+  tripId       String
+  trip         TruckTrip @relation(fields: [tripId], references: [id], onDelete: Cascade)
+  lat          Float
+  lng          Float
+  speed        Float?    // km/h
+  bearing      Float?    // degrees (0-360)
+  accuracy     Float?    // meters
+  batteryLevel Float?    // 0-100%
+  isMoving     Boolean   @default(true)
+  recordedAt   DateTime  @default(now())
+
+  @@index([tripId, recordedAt])
+  @@map("trip_gps_history")
+}
+
+model TripMilestone {
+  id          String    @id @default(cuid())
+  tripId      String
+  trip        TruckTrip @relation(fields: [tripId], references: [id], onDelete: Cascade)
+  type        String    // 'TRIP_ASSIGNED', 'ACCEPTED', 'VEHICLE_CONFIRMED', 'LOADING_STARTED', 'LOADING_COMPLETED', 'TRIP_STARTED', 'PAUSED', 'RESUMED', 'DELAY_REPORTED', 'BREAKDOWN_REPORTED', 'ARRIVED', 'DELIVERY_PROOF_UPLOADED', 'COMPLETED'
+  title       String
+  description String?
+  lat         Float?
+  lng         Float?
+  photoUrl    String?
+  metadata    String?   @db.Text
+  recordedAt  DateTime  @default(now())
+
+  @@index([tripId])
+  @@map("trip_milestones")
+}
+
+model TripDeliveryProof {
+  id               String    @id @default(cuid())
+  tripId           String
+  trip             TruckTrip @relation(fields: [tripId], references: [id], onDelete: Cascade)
+  photoUrls        String[]
+  weighmentSlipUrl String?
+  receivedGrossKg  Float?
+  receivedTareKg   Float?
+  receivedNetKg    Float?
+  remarks          String?
+  verified         Boolean   @default(false)
+  verifiedAt       DateTime?
+  verifiedById     String?
+  createdAt        DateTime  @default(now())
+
+  @@index([tripId])
+  @@map("trip_delivery_proofs")
+}

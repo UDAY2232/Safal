@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
   X,
   ShoppingCart,
@@ -30,7 +30,8 @@ import { useAuth } from '../context/AuthContext';
 import { POFinancialsModal } from './POFinancialsModal';
 import { ProofViewerModal } from './ProofViewerModal';
 import { resolvePhotoUrl, compressImageFile } from '../utils/imageUtils';
-import { getDestinationHub } from '../pages/VendorDashboardPage';
+import { getDestinationHub } from '../utils/hubHelpers';
+import { extractAllProofItems } from '../utils/proofHelpers';
 
 interface PODetailModalProps {
   order: PurchaseOrder;
@@ -374,74 +375,7 @@ export const PODetailModal: React.FC<PODetailModalProps> = ({
 
   // Collect all available payment proofs from order, paymentProofNotes JSON, and settlementDetails
   const orderProofs: PaymentProofItem[] = useMemo(() => {
-    let list: PaymentProofItem[] = [];
-    if (order.paymentProofs && order.paymentProofs.length > 0) {
-      list = [...order.paymentProofs];
-    }
-
-    if (order.paymentProofNotes && typeof order.paymentProofNotes === 'string' && order.paymentProofNotes.trim().startsWith('{')) {
-      try {
-        const parsed = JSON.parse(order.paymentProofNotes);
-        if (parsed && Array.isArray(parsed.proofs) && parsed.proofs.length > 0) {
-          for (let i = 0; i < parsed.proofs.length; i++) {
-            const it = parsed.proofs[i];
-            if (it && it.url && !list.some((p) => p.url === it.url)) {
-              list.push({
-                id: it.id || `prf_note_${i + 1}`,
-                url: it.url,
-                amount: it.amount !== undefined ? Number(it.amount) : undefined,
-                paymentMode: it.paymentMode || order.paymentProofType || 'BANK_TRANSFER',
-                reference: it.reference || '',
-                notes: it.notes || `Payment Proof #${list.length + 1}`,
-                submittedBy: it.submittedBy || 'Accounts',
-                submittedAt: it.submittedAt || '',
-                verified: it.verified ?? Boolean(parsed.adminVerified),
-              });
-            }
-          }
-        }
-      } catch {}
-    }
-
-    const settle = (order as any).settlementDetails;
-    if (settle) {
-      const advUrls: string[] = Array.isArray(settle.advanceProofUrls) ? settle.advanceProofUrls : (settle.advanceProofUrl ? [settle.advanceProofUrl] : []);
-      advUrls.forEach((u: string, idx: number) => {
-        if (u && !list.some((p) => p.url === u)) {
-          list.push({
-            id: `adv_proof_${idx + 1}`,
-            url: u,
-            amount: idx === 0 ? Number(settle.advanceAmount || order.advanceAmount || 0) : 0,
-            paymentMode: settle.advancePaymentMode || 'Bank Transfer (RTGS / NEFT)',
-            notes: `Advance Payment Slip #${idx + 1}`,
-          });
-        }
-      });
-
-      const setUrls: string[] = Array.isArray(settle.finalSettlementProofUrls) ? settle.finalSettlementProofUrls : (settle.finalSettlementProofUrl ? [settle.finalSettlementProofUrl] : []);
-      setUrls.forEach((u: string, idx: number) => {
-        if (u && !list.some((p) => p.url === u)) {
-          list.push({
-            id: `settle_proof_${idx + 1}`,
-            url: u,
-            amount: idx === 0 ? Number(settle.finalBalancePaid || 0) : 0,
-            paymentMode: settle.finalPaymentMode || 'Bank Transfer (RTGS / NEFT)',
-            notes: `Settlement Slip #${idx + 1}`,
-          });
-        }
-      });
-    }
-
-    if (order.paymentProofUrl && !list.some((p) => p.url === order.paymentProofUrl)) {
-      list.unshift({
-        id: 'prf_single',
-        url: order.paymentProofUrl,
-        amount: order.grandTotal,
-        paymentMode: order.paymentProofType || 'BANK_TRANSFER',
-      });
-    }
-
-    return list;
+    return extractAllProofItems(order);
   }, [order]);
 
   return (

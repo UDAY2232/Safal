@@ -387,8 +387,8 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({ onNotify }) => {
             </div>
             <span className="text-xs text-gray-500 font-semibold">FY 2026-27</span>
           </div>
-          <div className="h-64 sm:h-72 w-full">
-            <ResponsiveContainer width="100%" height="100%">
+          <div className="h-64 sm:h-72 w-full min-w-0">
+            <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={0}>
               <BarChart data={charts.monthlyData} margin={{ top: 10, right: 10, left: -15, bottom: 0 }}>
                 <XAxis dataKey="month" stroke="#888" fontSize={11} />
                 <YAxis stroke="#888" fontSize={10} tickFormatter={(v) => `₹${v / 1000}k`} />
@@ -420,7 +420,7 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({ onNotify }) => {
               </div>
             ) : (
               <>
-                <ResponsiveContainer width="100%" height={170}>
+                <ResponsiveContainer width="100%" height={170} minWidth={0} minHeight={0}>
                   <PieChart>
                     <Pie
                       data={donutData}

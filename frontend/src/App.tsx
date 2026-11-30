@@ -26,6 +26,8 @@ import { MobileBottomNav } from './components/MobileBottomNav';
 import { ServerMaintenanceScreen } from './components/ServerMaintenanceScreen';
 import { useLiveAppUpdate } from './hooks/useLiveAppUpdate';
 import { useRealtimeSync } from './hooks/useRealtimeSync';
+import { DriverMobileTrackingPage } from './pages/DriverMobileTrackingPage';
+import { LiveTrackingPage } from './pages/LiveTrackingPage';
 
 // Direct safety redirect for /uploads/*: immediately rewrite to /api/uploads/* so Express returns the binary image file directly instead of rendering a blank SPA screen
 if (typeof window !== 'undefined' && window.location.pathname.startsWith('/uploads/')) {
@@ -33,6 +35,18 @@ if (typeof window !== 'undefined' && window.location.pathname.startsWith('/uploa
 }
 
 function MainApp() {
+  // Public Driver Tracking Link Route (/track/:token or ?trackToken=...)
+  const currentPath = typeof window !== 'undefined' ? window.location.pathname : '';
+  const searchParams = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
+  const driverTokenMatch = currentPath.match(/^\/track\/([a-zA-Z0-9_-]+)/);
+  const driverToken = driverTokenMatch
+    ? driverTokenMatch[1]
+    : searchParams?.get('trackToken') || searchParams?.get('driverToken');
+
+  if (driverToken) {
+    return <DriverMobileTrackingPage token={driverToken} />;
+  }
+
   const { user, token, isLoading, isMaintenance, maintenanceMessage, logout, checkMaintenance } = useAuth();
   const { hasNewVersion, isUpdating, countdown, applyUpdate } = useLiveAppUpdate();
   useRealtimeSync();
@@ -89,6 +103,7 @@ function MainApp() {
       const vendorAllowed = [
         'Dashboard',
         'Purchase Order (PO)',
+        'Live Truck Tracking',
         'Supply Consignments',
         'Ready for Dispatch',
         'Weighbridge & QC Slips',
@@ -119,6 +134,8 @@ function MainApp() {
       clean = 'Attendance';
     } else if (clean.startsWith('vendors')) {
       clean = 'Vendors (KYC)';
+    } else if (clean.startsWith('tracking') || clean.startsWith('live-tracking')) {
+      clean = 'Live Truck Tracking';
     } else if (clean.startsWith('field-work-mgmt') || clean.startsWith('field-management')) {
       clean = 'Field Work Management';
     } else if (clean.startsWith('field-work') || clean.startsWith('field')) {
@@ -364,6 +381,9 @@ function MainApp() {
               initialOpenProof={navParams?.openProof}
               onClearInitialAction={() => setNavParams(null)}
             />
+          )}
+          {activePage === 'Live Truck Tracking' && (
+            <LiveTrackingPage onNotify={notify} onNavigate={navigate} />
           )}
           {activePage === 'Invoices' && user?.role !== 'EMPLOYEE' && user?.role !== 'VENDOR' && <InvoicesPage onNotify={notify} />}
           {activePage === 'Employee Expenses' && user?.role !== 'VENDOR' && (

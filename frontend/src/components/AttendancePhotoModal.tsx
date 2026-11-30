@@ -8,7 +8,6 @@ import {
   MapPin,
   Clock,
   Compass,
-  Navigation,
   RefreshCw,
   ExternalLink,
   ShieldCheck,
@@ -445,7 +444,7 @@ export const AttendancePhotoModal: React.FC<AttendancePhotoModalProps> = ({
               className="px-3 py-1.5 rounded-lg text-xs font-bold bg-white shadow-xs border border-gray-300 hover:bg-gray-50 flex items-center justify-center gap-1.5 transition shrink-0 self-start sm:self-center"
               title="Refresh GPS Position"
             >
-              <Navigation size={13} />
+              <Compass size={13} />
               <span>Retry GPS</span>
             </button>
           </div>

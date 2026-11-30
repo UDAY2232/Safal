@@ -26,6 +26,7 @@ import {
   User,
   MapPin,
   TrendingUp,
+  Route,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { Role } from '../types';
@@ -49,6 +50,7 @@ interface NavEntry {
 const navItems: NavEntry[] = [
   { label: 'Dashboard', icon: Home, roles: ['ADMIN', 'ACCOUNTANT', 'EMPLOYEE', 'VENDOR'] },
   { label: 'Purchase Order (PO)', icon: ShoppingCart, roles: ['ADMIN', 'ACCOUNTANT', 'VENDOR'] },
+  { label: 'Live Truck Tracking', icon: Route, roles: ['ADMIN', 'ACCOUNTANT', 'VENDOR'] },
   { label: 'Supply Consignments', icon: Package, roles: ['VENDOR'] },
   { label: 'Ready for Dispatch', icon: Truck, roles: ['VENDOR'] },
   { label: 'Weighbridge & QC Slips', icon: Scale, roles: ['VENDOR'] },

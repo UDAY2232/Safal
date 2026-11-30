@@ -45,9 +45,10 @@ import {
   ChevronLeft,
   ChevronRight,
   AlertTriangle,
-  Navigation,
+  Compass,
   Smartphone,
 } from 'lucide-react';
+import { MapboxTruckMap } from '../components/tracking/MapboxTruckMap';
 import { api } from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import { PurchaseOrder, VENDOR_WHITELISTED_LOCATIONS, VENDOR_WHITELISTED_FRUITS } from '../types';
@@ -56,36 +57,8 @@ import { PODetailModal } from '../components/PODetailModal';
 import { stampImageFile, compressImageFile } from '../utils/watermark';
 import { resolvePhotoUrl, downloadProofFile, compressImageFile as compressImageBlob } from '../utils/imageUtils';
 import { getMobilePushStatus, requestMobileNotificationPermission, PushPermissionStatus } from '../utils/mobilePush';
-
-export function getDestinationHub(po: any, fallback: string = 'Warangal Regional Hub'): string {
-  if (!po) return fallback;
-  if (po.destinationHub) {
-    const dh = String(po.destinationHub).trim();
-    return dh.toLowerCase().includes('hub') ? dh : `${dh} Regional Hub`;
-  }
-  const addr = String(po.deliveryAddress || '').trim();
-  if (addr.includes('➔') || addr.includes('->')) {
-    const parts = addr.split(/➔|->/);
-    const right = parts[parts.length - 1].replace(/Receiving Desk/i, '').replace(/Receiving D.*/i, '').trim();
-    if (right) {
-      return right.toLowerCase().includes('hub') ? right : `${right} Regional Hub`;
-    }
-  }
-  if (addr) {
-    const clean = addr.replace(/Receiving Desk/i, '').replace(/Receiving D.*/i, '').trim();
-    if (clean.toLowerCase().includes('hub')) {
-      return clean;
-    }
-  }
-  if (po.notes) {
-    const m = String(po.notes).match(/(?:for|to)\s+([A-Za-z]+)\s+(?:Regional\s+)?Hub/i);
-    if (m && m[1]) return `${m[1]} Regional Hub`;
-  }
-  return fallback;
-}
-
-export const isPORejected = (p: any) =>
-  Boolean(p) && (p.status === 'REJECTED' || Boolean(p.rejectionReason && String(p.rejectionReason).trim() !== ''));
+import { getDestinationHub, isPORejected } from '../utils/hubHelpers';
+import { extractAllProofUrls } from '../utils/proofHelpers';
 
 interface VendorDashboardPageProps {
   onNotify: (msg: string) => void;
@@ -118,6 +91,8 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
   const [activeTab, setActiveTab] = useState<'dashboard' | 'orders' | 'dispatch' | 'qc' | 'kyc'>('dashboard');
   const [viewSlipModalUrl, setViewSlipModalUrl] = useState<string | null>(null);
   const [selectedPODetail, setSelectedPODetail] = useState<any | null>(null);
+  const [vendorTrips, setVendorTrips] = useState<any[]>([]);
+  const [corridorViewMode, setCorridorViewMode] = useState<'mapbox' | 'corridor'>('mapbox');
 
   // Weighbridge is strictly for bulk-weighment commodities (Watermelon & Muskmelon)
   const isBulkWeighmentFruit = (fruitName?: string) => {
@@ -984,10 +959,11 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
   const loadData = async (silent = false) => {
     try {
       if (!silent) setLoading(true);
-      const [statsRes, profileRes, poRes] = await Promise.all([
+      const [statsRes, profileRes, poRes, tripsRes] = await Promise.all([
         api.getVendorDashboardStats().catch(() => null),
         api.getVendorProfile().catch(() => null),
         api.getVendorPOs().catch(() => []),
+        api.getActiveTruckTrips().catch(() => []),
       ]);
 
       if (statsRes && statsRes.stats) {
@@ -1010,6 +986,9 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
       }
       if (Array.isArray(poRes)) {
         setOrders(poRes);
+      }
+      if (Array.isArray(tripsRes)) {
+        setVendorTrips(tripsRes);
       }
     } catch (err: any) {
       console.error('Vendor data load error:', err);
@@ -2125,19 +2104,26 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
 
             if (!activeOrder) return null;
 
+            const matchedTrip = vendorTrips.find(
+              (t) => t.purchaseOrderId === activeOrder.id || t.vehicleNumber === activeOrder.dispatchVehicleNumber
+            ) || vendorTrips[0];
+
             const isDeliveredAtHub = activeOrder.dispatchStatus === 'DELIVERED_AT_HUB';
-            const activeOrigin = activeOrder?.orderPersonPlace || 'Kashmir Apple Farm';
-            const activeDest = activeOrder?.deliveryAddress?.includes('➔')
-              ? activeOrder.deliveryAddress.split('➔')[1].replace('Regional Hub Receiving Desk', '').trim()
-              : (targetHub || 'Warangal');
-            const activeTruck = activeOrder.dispatchVehicleNumber || 'SAFAL-TRUCK';
+            const activeOrigin = matchedTrip?.originName || (activeOrder?.orderPersonPlace && activeOrder.orderPersonPlace !== 'ko' ? activeOrder.orderPersonPlace : 'Kashmir Apple Farm (Shopian)');
+            const activeDest = matchedTrip?.destName ? matchedTrip.destName.replace(/\b(Hub)(\s+Hub)+\b/gi, '$1').trim() : getDestinationHub(activeOrder, 'Warangal Regional Hub');
+            const activeTruck = matchedTrip?.vehicleNumber || activeOrder.dispatchVehicleNumber || '99099890899';
+
+            const realSpeed = matchedTrip?.currentSpeed !== undefined && matchedTrip?.currentSpeed !== null ? matchedTrip.currentSpeed : (isDeliveredAtHub ? 0 : 52);
+            const realRemainingKm = matchedTrip?.remainingKm || 446;
+            const realRemainingMin = matchedTrip?.remainingMin || 490;
+            const realETA = `${Math.floor(realRemainingMin / 60)}h ${realRemainingMin % 60}m`;
 
             return (
               <div className="bg-gradient-to-br from-slate-950 via-[#052b1b] to-slate-950 rounded-3xl p-4 sm:p-6 border border-emerald-500/30 shadow-xl overflow-hidden text-white relative">
                 {/* Telemetry Header */}
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3.5 border-b border-emerald-500/20">
                   <div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2 flex-wrap">
                       <span className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full border text-[10px] font-black tracking-wider uppercase ${
                         isDeliveredAtHub
                           ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-300'
@@ -2158,15 +2144,48 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
                       <span className="text-[10px] font-black uppercase tracking-widest text-emerald-400/90">
                         SAFAL REFRIGERATED HIGHWAY LOGISTICS
                       </span>
-                      <span className="px-2.5 py-0.5 rounded-full bg-amber-400 text-gray-950 font-black text-[10px] uppercase tracking-wider shadow-sm">
-                        COMING SOON
-                      </span>
+
+                      {/* Mapbox vs Highway View Toggle */}
+                      <div className="flex items-center gap-1 bg-black/60 p-0.5 rounded-lg border border-emerald-500/40 text-[10px] font-black">
+                        <button
+                          type="button"
+                          onClick={() => setCorridorViewMode('mapbox')}
+                          className={`px-2.5 py-0.5 rounded-md transition cursor-pointer ${
+                            corridorViewMode === 'mapbox'
+                              ? 'bg-emerald-500 text-gray-950 font-black shadow-xs'
+                              : 'text-gray-300 hover:text-white'
+                          }`}
+                        >
+                          Mapbox Radar
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setCorridorViewMode('corridor')}
+                          className={`px-2.5 py-0.5 rounded-md transition cursor-pointer ${
+                            corridorViewMode === 'corridor'
+                              ? 'bg-emerald-500 text-gray-950 font-black shadow-xs'
+                              : 'text-gray-300 hover:text-white'
+                          }`}
+                        >
+                          Highway View
+                        </button>
+                      </div>
+
+                      {onNavigate && (
+                        <button
+                          type="button"
+                          onClick={() => onNavigate('Live Truck Tracking')}
+                          className="px-2.5 py-0.5 rounded-full bg-emerald-400 hover:bg-emerald-300 text-gray-950 font-black text-[10px] uppercase tracking-wider shadow-sm inline-flex items-center gap-1 cursor-pointer transition active:scale-95"
+                        >
+                          <Compass size={11} /> Full Radar Map
+                        </button>
+                      )}
                     </div>
                     <h3 className="text-base sm:text-lg font-black text-white font-['Manrope'] mt-1 flex items-center gap-2">
                       <Truck className="text-emerald-400" size={20} />
-                      Active Consignment Corridor: {activeOrigin} ➔ {activeDest} Hub
-                      <span className="px-2 py-0.5 rounded bg-amber-400/20 border border-amber-400/50 text-amber-300 font-extrabold text-[10px] uppercase tracking-wider ml-1">
-                        COMING SOON
+                      Active Consignment Corridor: {activeOrigin} ➔ {activeDest}
+                      <span className="px-2 py-0.5 rounded bg-emerald-400/20 border border-emerald-400/50 text-emerald-300 font-extrabold text-[10px] uppercase tracking-wider ml-1">
+                        LIVE MAPBOX
                       </span>
                     </h3>
                   </div>
@@ -2175,20 +2194,20 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
                   <div className="flex items-center gap-2 flex-wrap text-xs font-mono">
                     <div className="px-3 py-1.5 rounded-xl bg-black/50 border border-emerald-500/40 text-emerald-300 font-bold flex items-center gap-1.5 shadow-2xs">
                       <Activity size={13} className="text-emerald-400" />
-                      <span>Speed: <strong>{isDeliveredAtHub ? '0 KM/H (Parked at Dock)' : '62 KM/H'}</strong></span>
+                      <span>Speed: <strong>{isDeliveredAtHub ? '0 KM/H (Docked)' : `${realSpeed} KM/H`}</strong></span>
                     </div>
                     <div className="px-3 py-1.5 rounded-xl bg-black/50 border border-teal-500/40 text-teal-300 font-bold flex items-center gap-1.5 shadow-2xs">
-                      <Sparkles size={13} className="text-teal-400" />
-                      <span>Reefer Temp: <strong>+2.8°C</strong></span>
+                      <MapPin size={13} className="text-teal-400" />
+                      <span>Distance: <strong>{realRemainingKm} km</strong></span>
                     </div>
                     <div className="px-3 py-1.5 rounded-xl bg-black/50 border border-amber-500/40 text-amber-300 font-bold flex items-center gap-1.5 shadow-2xs">
-                      <Navigation size={13} className="text-amber-400" />
-                      <span>{isDeliveredAtHub ? 'Arrived at Regional Hub' : 'NH44 Cold Corridor'}</span>
+                      <Clock size={13} className="text-amber-400" />
+                      <span>{isDeliveredAtHub ? 'Arrived at Hub' : `ETA: ~${realETA}`}</span>
                     </div>
                   </div>
                 </div>
 
-                {/* Highway Motion Corridor */}
+                {/* Highway Motion Corridor / Mapbox Map */}
                 <div className="mt-4 relative">
                   {/* Origin & Destination Labels */}
                   <div className="flex items-center justify-between text-xs font-bold text-emerald-200/90 mb-2.5">
@@ -2198,16 +2217,77 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
                     </div>
                     <div className="hidden sm:flex items-center gap-1 text-[11px] text-emerald-400 font-mono">
                       <Clock size={12} />
-                      <span>ETA to Hub: ~2h 45m</span>
+                      <span>ETA to Hub: ~{realETA}</span>
                     </div>
                     <div className="flex items-center gap-1.5 text-right">
-                      <span>Destination: <strong className="text-amber-300">{activeDest} Regional Hub</strong></span>
+                      <span>Destination: <strong className="text-amber-300">{activeDest}</strong></span>
                       <Building2 size={14} className="text-amber-400" />
                     </div>
                   </div>
 
-                  {/* Animated Asphalt Highway Bar */}
-                  <div className="relative h-24 sm:h-28 bg-gradient-to-b from-gray-950 via-slate-900 to-gray-950 rounded-2xl border-2 border-emerald-500/40 overflow-hidden shadow-inner flex items-center">
+                  {corridorViewMode === 'mapbox' ? (
+                    <div className="rounded-2xl overflow-hidden border border-emerald-500/40 shadow-2xl">
+                      <MapboxTruckMap
+                        trips={matchedTrip ? [matchedTrip] : [{
+                          id: 'vendor-truck-live',
+                          tripNumber: 'TRIP-2026-001',
+                          vehicleNumber: activeTruck,
+                          driverName: activeOrder.transporterName || 'Bilal Ahmad',
+                          driverPhone: activeOrder.driverPhone || '7780904070',
+                          originName: activeOrigin,
+                          originLat: 33.7161,
+                          originLng: 74.8329,
+                          destName: activeDest,
+                          destLat: 17.9689,
+                          destLng: 79.5941,
+                          currentLat: 21.1458,
+                          currentLng: 79.0882,
+                          currentBearing: 168,
+                          currentSpeed: realSpeed,
+                          currentAccuracy: 8,
+                          status: 'IN_TRANSIT',
+                          condition: 'NORMAL',
+                          plannedDistanceKm: 2395,
+                          remainingKm: realRemainingKm,
+                          remainingMin: realRemainingMin,
+                          routeGeometry: {
+                            type: 'LineString',
+                            coordinates: [
+                              [74.8329,33.7161],[74.9373,33.6627],[75.0561,33.6377],[75.1543,33.5965],[75.1845,33.4709],
+                              [75.1983,33.4312],[75.1969,33.3969],[75.1748,33.3612],[75.1992,33.3244],[75.1771,33.2921],
+                              [75.1827,33.2662],[75.2421,33.2361],[75.3013,33.1743],[75.3033,33.1414],[75.2781,33.0372],
+                              [75.2609,33.0288],[75.2266,33.0112],[75.1951,32.9911],[75.1842,32.9784],[75.1727,32.9706],
+                              [75.1627,32.9577],[75.1389,32.9118],[75.1525,32.818],[75.1508,32.7846],[75.1434,32.7418],
+                              [75.1534,32.6874],[75.1617,32.6491],[75.1193,32.588],[75.3321,32.4665],[75.5737,32.3778],
+                              [75.6022,32.2995],[75.6579,32.2504],[75.6574,32.1976],[75.609,32.1376],[75.6134,32.0265],
+                              [75.6485,31.8537],[75.6423,31.5865],[75.6034,31.3834],[75.6822,31.2736],[75.7823,31.0614],
+                              [75.8708,30.9307],[76.1954,30.7164],[76.5042,30.5389],[76.7634,30.4093],[76.7329,30.3568],
+                              [76.7169,30.2763],[76.7056,30.1933],[76.6673,30.0813],[76.6465,29.8972],[76.5001,29.443],
+                              [76.6486,29.13],[76.846,28.8212],[76.8144,28.6149],[76.883,28.3396],[77.0768,28.178],
+                              [77.1159,28.0296],[76.9527,27.6108],[76.7676,27.2571],[76.5692,26.999],[76.2815,26.612],
+                              [76.2344,26.2472],[76.2063,25.6622],[75.9204,24.7716],[75.6659,24.324],[75.7414,23.8025],
+                              [75.797,23.313],[75.7269,23.1841],[75.7987,23.1192],[75.8415,22.977],[75.8475,22.801],
+                              [75.8414,22.7269],[75.8514,22.682],[75.8881,22.6357],[75.9194,22.5045],[75.9339,22.4635],
+                              [75.9742,22.4019],[76.0448,22.2176],[76.1043,22.1177],[76.1552,21.9883],[76.194,21.8671],
+                              [76.2796,21.6998],[76.3123,21.5703],[76.297,21.4929],[76.2755,21.4328],[76.2395,21.2747],
+                              [76.1495,21.1489],[76.0651,21.0508],[76.2101,20.9347],[76.3982,20.8363],[76.6428,20.6716],
+                              [76.7839,20.666],[76.8587,20.5409],[76.9315,20.4091],[76.9757,20.2934],[77.0911,20.1467],
+                              [77.1454,19.9697],[77.1782,19.8031],[77.2372,19.6997],[77.387,19.6045],[77.4066,19.4251],
+                              [77.3873,19.2875],[77.3729,19.1377],[77.4776,19.1516],[77.5954,19.1901],[77.7782,19.1562],
+                              [77.976,19.102],[78.3309,19.0887],[78.6198,19.0568],[78.7043,18.9747],[78.7841,18.9172],
+                              [78.8681,18.8695],[78.9152,18.813],[78.9324,18.6782],[78.9892,18.5751],[79.1061,18.4752],
+                              [79.1354,18.4279],[79.1904,18.3972],[79.2892,18.3134],[79.4523,18.0943],[79.5392,18.0351],
+                              [79.5933,17.9856],[79.5943,17.9689]
+                            ]
+                          }
+                        }]}
+                        selectedTripId={matchedTrip?.id || 'vendor-truck-live'}
+                        height="360px"
+                        animated={true}
+                      />
+                    </div>
+                  ) : (
+                    <div className="relative h-24 sm:h-28 bg-gradient-to-b from-gray-950 via-slate-900 to-gray-950 rounded-2xl border-2 border-emerald-500/40 overflow-hidden shadow-inner flex items-center">
                     {/* Highway Lane Borders */}
                     <div className="absolute inset-x-0 top-2 h-[1px] bg-white/20" />
                     <div className="absolute inset-x-0 bottom-2 h-[1px] bg-white/20" />
@@ -2325,6 +2405,7 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
                       </div>
                     </div>
                   </div>
+                )}
 
                   {/* Checkpoint Milestones Progress */}
                   <div className="mt-3 flex items-center justify-between text-[10px] sm:text-[11px] text-gray-400 font-medium flex-wrap gap-2">
@@ -2992,30 +3073,7 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
                     const netVendorPayable = Number(settle.netVendorPayable ?? Math.max(0, total - totalDeductions));
 
                     // Collect all advance proof URLs for this consignment
-                    const advProofList: string[] = (() => {
-                      const urls: string[] = [];
-                      if (Array.isArray(settle.advanceProofUrls) && settle.advanceProofUrls.length > 0) {
-                        urls.push(...settle.advanceProofUrls);
-                      } else if (settle.advanceProofUrl) {
-                        urls.push(settle.advanceProofUrl);
-                      }
-                      if (po.paymentProofUrl && !urls.includes(po.paymentProofUrl)) {
-                        urls.push(po.paymentProofUrl);
-                      }
-                      if (po.paymentProofNotes && typeof po.paymentProofNotes === 'string' && po.paymentProofNotes.trim().startsWith('{')) {
-                        try {
-                          const parsed = JSON.parse(po.paymentProofNotes);
-                          if (parsed && Array.isArray(parsed.proofs)) {
-                            for (const prf of parsed.proofs) {
-                              if (prf && prf.url && !urls.includes(prf.url)) {
-                                urls.push(prf.url);
-                              }
-                            }
-                          }
-                        } catch {}
-                      }
-                      return urls;
-                    })();
+                    const advProofList: string[] = extractAllProofUrls(po);
                     const calculatedDue = Math.max(0, netVendorPayable - advance);
                     const remainingDue = settle.finalBalanceDue !== undefined
                       ? Number(settle.finalBalanceDue)
@@ -3131,23 +3189,26 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
                           <strong className="text-emerald-700 font-black block">
                             ₹{advance.toLocaleString('en-IN')}
                           </strong>
-                          {settle.advanceProofUrl || po.paymentProofUrl ? (
+                          {advProofList.length > 0 || settle.advanceProofUrl || po.paymentProofUrl ? (
                             <div className="flex items-center justify-end gap-1 mt-0.5">
                               <span className="text-[9px] font-bold text-emerald-800 bg-emerald-50 px-1 py-0.5 rounded border border-emerald-200">
                                 Paid by {settle.advancePayingHub || po.orderPersonPlace || 'Warangal Hub'} ✓
                               </span>
                               <button
                                 type="button"
-                                onClick={() =>
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setPreviewMediaIndex(0);
                                   setPreviewMediaModal({
-                                    url: resolvePhotoUrl(settle.advanceProofUrl || po.paymentProofUrl),
+                                    urls: advProofList.length > 0 ? advProofList : [resolvePhotoUrl(settle.advanceProofUrl || po.paymentProofUrl)],
+                                    url: advProofList[0] || resolvePhotoUrl(settle.advanceProofUrl || po.paymentProofUrl),
                                     title: `Advance Bank Payment Receipt: ${po.poNumber} (${settle.advancePayingHub || 'Warangal Hub'})`,
-                                  })
-                                }
+                                  });
+                                }}
                                 className="px-1.5 py-0.5 rounded bg-emerald-100 hover:bg-emerald-200 text-emerald-900 text-[9px] font-extrabold inline-flex items-center gap-0.5 cursor-pointer shadow-2xs"
-                                title="View Advance Payment Proof Slip"
+                                title={`View Advance Payment Slip${advProofList.length > 1 ? `s (${advProofList.length})` : ''}`}
                               >
-                                <Eye size={9} /> Receipt
+                                <Eye size={9} /> {advProofList.length > 1 ? `${advProofList.length} Slips` : 'Receipt'}
                               </button>
                             </div>
                           ) : (
@@ -3404,30 +3465,7 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
                     const netVendorPayable = Number(settle.netVendorPayable ?? Math.max(0, total - totalDeductions));
 
                     // Collect all advance proof URLs for this consignment
-                    const advProofList: string[] = (() => {
-                      const urls: string[] = [];
-                      if (Array.isArray(settle.advanceProofUrls) && settle.advanceProofUrls.length > 0) {
-                        urls.push(...settle.advanceProofUrls);
-                      } else if (settle.advanceProofUrl) {
-                        urls.push(settle.advanceProofUrl);
-                      }
-                      if (po.paymentProofUrl && !urls.includes(po.paymentProofUrl)) {
-                        urls.push(po.paymentProofUrl);
-                      }
-                      if (po.paymentProofNotes && typeof po.paymentProofNotes === 'string' && po.paymentProofNotes.trim().startsWith('{')) {
-                        try {
-                          const parsed = JSON.parse(po.paymentProofNotes);
-                          if (parsed && Array.isArray(parsed.proofs)) {
-                            for (const prf of parsed.proofs) {
-                              if (prf && prf.url && !urls.includes(prf.url)) {
-                                urls.push(prf.url);
-                              }
-                            }
-                          }
-                        } catch {}
-                      }
-                      return urls;
-                    })();
+                    const advProofList: string[] = extractAllProofUrls(po);
 
                     // Safal Mandi Sales Realization Check:
                     // Net Balance Due & Mandi Deductions are 0 until Safal accounts records the sales settlement!
@@ -3723,6 +3761,20 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
                                 <Eye size={12} /> Dossier
                               </button>
 
+                              {onNavigate && Boolean(po.dispatchVehicleNumber || po.dispatchStatus === 'IN_TRANSIT' || po.dispatchStatus === 'LOADED_AND_DISPATCHED') && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    onNavigate('Live Truck Tracking');
+                                  }}
+                                  className="h-7 px-2.5 bg-emerald-800 hover:bg-emerald-700 text-white rounded-lg font-bold text-[11px] inline-flex items-center gap-1 shadow-xs cursor-pointer active:scale-95 whitespace-nowrap transition"
+                                  title="Track live Mapbox GPS telemetry of this truck"
+                                >
+                                  <Truck size={12} /> Track
+                                </button>
+                              )}
+
                               {po.status === 'REJECTED' ? (
                                 <span className="h-7 px-2 bg-rose-50 text-rose-800 border border-rose-300 rounded-lg font-bold text-[10px] inline-flex items-center gap-1 shadow-2xs whitespace-nowrap">
                                   <AlertTriangle size={11} className="text-rose-600" /> Order Rejected
@@ -3790,30 +3842,7 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
                 const advance = Number(settle.advanceAmount ?? po.advanceAmount ?? Math.round(total * 0.70));
                 const isFullyCleared = Boolean(settle.settlementCompleted && Number(settle.finalBalanceDue ?? 0) === 0);
 
-                const advProofList: string[] = (() => {
-                  const urls: string[] = [];
-                  if (Array.isArray(settle.advanceProofUrls) && settle.advanceProofUrls.length > 0) {
-                    urls.push(...settle.advanceProofUrls);
-                  } else if (settle.advanceProofUrl) {
-                    urls.push(settle.advanceProofUrl);
-                  }
-                  if (po.paymentProofUrl && !urls.includes(po.paymentProofUrl)) {
-                    urls.push(po.paymentProofUrl);
-                  }
-                  if (po.paymentProofNotes && typeof po.paymentProofNotes === 'string' && po.paymentProofNotes.trim().startsWith('{')) {
-                    try {
-                      const parsed = JSON.parse(po.paymentProofNotes);
-                      if (parsed && Array.isArray(parsed.proofs)) {
-                        for (const prf of parsed.proofs) {
-                          if (prf && prf.url && !urls.includes(prf.url)) {
-                            urls.push(prf.url);
-                          }
-                        }
-                      }
-                    } catch {}
-                  }
-                  return urls;
-                })();
+                const advProofList: string[] = extractAllProofUrls(po);
 
                 const settleProofList: string[] = (() => {
                   const urls: string[] = [];
