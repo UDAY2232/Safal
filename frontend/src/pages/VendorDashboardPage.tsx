@@ -48,7 +48,6 @@ import {
   Compass,
   Smartphone,
 } from 'lucide-react';
-import { MapboxTruckMap } from '../components/tracking/MapboxTruckMap';
 import { api } from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import { PurchaseOrder, VENDOR_WHITELISTED_LOCATIONS, VENDOR_WHITELISTED_FRUITS } from '../types';
@@ -2151,7 +2150,7 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
                               : 'text-gray-300 hover:text-white'
                           }`}
                         >
-                          Mapbox Radar
+                          Mapbox Radar (Coming Soon)
                         </button>
                         <button
                           type="button"
@@ -2180,7 +2179,7 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
                       <Truck className="text-emerald-400" size={20} />
                       Active Consignment Corridor: {activeOrigin} ➔ {activeDest}
                       <span className="px-2 py-0.5 rounded bg-emerald-400/20 border border-emerald-400/50 text-emerald-300 font-extrabold text-[10px] uppercase tracking-wider ml-1">
-                        LIVE MAPBOX
+                        RADAR: COMING SOON
                       </span>
                     </h3>
                   </div>
@@ -2221,65 +2220,61 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
                   </div>
 
                   {corridorViewMode === 'mapbox' ? (
-                    <div className="rounded-2xl overflow-hidden border border-emerald-500/40 shadow-2xl">
-                      <MapboxTruckMap
-                        trips={matchedTrip ? [matchedTrip] : [{
-                          id: 'vendor-truck-live',
-                          tripNumber: 'TRIP-2026-001',
-                          vehicleNumber: activeTruck,
-                          driverName: activeOrder.transporterName || 'Bilal Ahmad',
-                          driverPhone: activeOrder.driverPhone || '7780904070',
-                          originName: activeOrigin,
-                          originLat: 33.7161,
-                          originLng: 74.8329,
-                          destName: activeDest,
-                          destLat: 17.9689,
-                          destLng: 79.5941,
-                          currentLat: 21.1458,
-                          currentLng: 79.0882,
-                          currentBearing: 168,
-                          currentSpeed: realSpeed,
-                          currentAccuracy: 8,
-                          status: 'IN_TRANSIT',
-                          condition: 'NORMAL',
-                          plannedDistanceKm: 2395,
-                          remainingKm: realRemainingKm,
-                          remainingMin: realRemainingMin,
-                          routeGeometry: {
-                            type: 'LineString',
-                            coordinates: [
-                              [74.8329,33.7161],[74.9373,33.6627],[75.0561,33.6377],[75.1543,33.5965],[75.1845,33.4709],
-                              [75.1983,33.4312],[75.1969,33.3969],[75.1748,33.3612],[75.1992,33.3244],[75.1771,33.2921],
-                              [75.1827,33.2662],[75.2421,33.2361],[75.3013,33.1743],[75.3033,33.1414],[75.2781,33.0372],
-                              [75.2609,33.0288],[75.2266,33.0112],[75.1951,32.9911],[75.1842,32.9784],[75.1727,32.9706],
-                              [75.1627,32.9577],[75.1389,32.9118],[75.1525,32.818],[75.1508,32.7846],[75.1434,32.7418],
-                              [75.1534,32.6874],[75.1617,32.6491],[75.1193,32.588],[75.3321,32.4665],[75.5737,32.3778],
-                              [75.6022,32.2995],[75.6579,32.2504],[75.6574,32.1976],[75.609,32.1376],[75.6134,32.0265],
-                              [75.6485,31.8537],[75.6423,31.5865],[75.6034,31.3834],[75.6822,31.2736],[75.7823,31.0614],
-                              [75.8708,30.9307],[76.1954,30.7164],[76.5042,30.5389],[76.7634,30.4093],[76.7329,30.3568],
-                              [76.7169,30.2763],[76.7056,30.1933],[76.6673,30.0813],[76.6465,29.8972],[76.5001,29.443],
-                              [76.6486,29.13],[76.846,28.8212],[76.8144,28.6149],[76.883,28.3396],[77.0768,28.178],
-                              [77.1159,28.0296],[76.9527,27.6108],[76.7676,27.2571],[76.5692,26.999],[76.2815,26.612],
-                              [76.2344,26.2472],[76.2063,25.6622],[75.9204,24.7716],[75.6659,24.324],[75.7414,23.8025],
-                              [75.797,23.313],[75.7269,23.1841],[75.7987,23.1192],[75.8415,22.977],[75.8475,22.801],
-                              [75.8414,22.7269],[75.8514,22.682],[75.8881,22.6357],[75.9194,22.5045],[75.9339,22.4635],
-                              [75.9742,22.4019],[76.0448,22.2176],[76.1043,22.1177],[76.1552,21.9883],[76.194,21.8671],
-                              [76.2796,21.6998],[76.3123,21.5703],[76.297,21.4929],[76.2755,21.4328],[76.2395,21.2747],
-                              [76.1495,21.1489],[76.0651,21.0508],[76.2101,20.9347],[76.3982,20.8363],[76.6428,20.6716],
-                              [76.7839,20.666],[76.8587,20.5409],[76.9315,20.4091],[76.9757,20.2934],[77.0911,20.1467],
-                              [77.1454,19.9697],[77.1782,19.8031],[77.2372,19.6997],[77.387,19.6045],[77.4066,19.4251],
-                              [77.3873,19.2875],[77.3729,19.1377],[77.4776,19.1516],[77.5954,19.1901],[77.7782,19.1562],
-                              [77.976,19.102],[78.3309,19.0887],[78.6198,19.0568],[78.7043,18.9747],[78.7841,18.9172],
-                              [78.8681,18.8695],[78.9152,18.813],[78.9324,18.6782],[78.9892,18.5751],[79.1061,18.4752],
-                              [79.1354,18.4279],[79.1904,18.3972],[79.2892,18.3134],[79.4523,18.0943],[79.5392,18.0351],
-                              [79.5933,17.9856],[79.5943,17.9689]
-                            ]
-                          }
-                        }]}
-                        selectedTripId={matchedTrip?.id || 'vendor-truck-live'}
-                        height="360px"
-                        animated={true}
-                      />
+                    <div className="rounded-2xl overflow-hidden border border-emerald-500/40 bg-gradient-to-br from-slate-950 via-[#032014] to-slate-950 shadow-2xl p-6 sm:p-10 flex flex-col items-center justify-center text-center relative min-h-[340px]">
+                      {/* Background radar grid pattern */}
+                      <div className="absolute inset-0 bg-[radial-gradient(#10b981_1px,transparent_1px)] [background-size:24px_24px] opacity-15 pointer-events-none" />
+
+                      {/* Glowing Radar Beacon */}
+                      <div className="relative mb-4">
+                        <div className="w-16 h-16 rounded-full bg-emerald-500/10 border-2 border-emerald-400/50 flex items-center justify-center shadow-[0_0_35px_rgba(16,185,129,0.35)]">
+                          <Compass className="text-emerald-400 animate-spin" style={{ animationDuration: '14s' }} size={32} />
+                        </div>
+                        <span className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-emerald-400 border-2 border-slate-950 flex items-center justify-center animate-ping" />
+                        <span className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-emerald-400 border-2 border-slate-950 flex items-center justify-center text-[8px] font-black text-gray-950">●</span>
+                      </div>
+
+                      {/* Coming Soon Badge */}
+                      <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-500/20 border border-emerald-400/60 text-emerald-300 text-[11px] font-black uppercase tracking-widest mb-2 shadow-sm">
+                        <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+                        Mapbox Highway Radar • Coming Soon
+                      </div>
+
+                      <h4 className="text-lg sm:text-xl font-black text-white tracking-tight">
+                        Satellite Live Corridor Radar Under Active Integration
+                      </h4>
+
+                      <p className="text-xs sm:text-[13px] text-emerald-200/80 max-w-lg mt-1.5 leading-relaxed">
+                        Real-time Mapbox satellite fleet tracking for vendor consignments is currently undergoing live GPS integration. Direct driver GPS telemetry will stream live to this map once allotted vehicle departs origin farm.
+                      </p>
+
+                      {/* Feature Preview Badges */}
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 mt-5 w-full max-w-xl text-left">
+                        <div className="p-2.5 rounded-xl bg-white/5 border border-emerald-500/20">
+                          <div className="text-[10px] font-black uppercase tracking-wider text-emerald-400">🛰️ Live Telemetry</div>
+                          <div className="text-xs font-bold text-gray-200 mt-0.5">Satellite GPS Radar</div>
+                        </div>
+                        <div className="p-2.5 rounded-xl bg-white/5 border border-emerald-500/20">
+                          <div className="text-[10px] font-black uppercase tracking-wider text-teal-400">🛣️ Highway Corridor</div>
+                          <div className="text-xs font-bold text-gray-200 mt-0.5">Turn-by-turn Route</div>
+                        </div>
+                        <div className="p-2.5 rounded-xl bg-white/5 border border-emerald-500/20">
+                          <div className="text-[10px] font-black uppercase tracking-wider text-amber-400">⏱️ Dynamic ETA</div>
+                          <div className="text-xs font-bold text-gray-200 mt-0.5">Mandi Arrival Sync</div>
+                        </div>
+                        <div className="p-2.5 rounded-xl bg-white/5 border border-emerald-500/20">
+                          <div className="text-[10px] font-black uppercase tracking-wider text-blue-400">📱 Driver Sync</div>
+                          <div className="text-xs font-bold text-gray-200 mt-0.5">Direct Mobile Link</div>
+                        </div>
+                      </div>
+
+                      {/* Switch to Highway animation button */}
+                      <button
+                        type="button"
+                        onClick={() => setCorridorViewMode('corridor')}
+                        className="mt-5 px-4 py-2 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 hover:brightness-110 text-gray-950 font-black text-xs inline-flex items-center gap-2 shadow-lg transition cursor-pointer active:scale-95"
+                      >
+                        <Truck size={14} /> View Animated Highway Simulation
+                      </button>
                     </div>
                   ) : (
                     <div className="relative h-24 sm:h-28 bg-gradient-to-b from-gray-950 via-slate-900 to-gray-950 rounded-2xl border-2 border-emerald-500/40 overflow-hidden shadow-inner flex items-center">
