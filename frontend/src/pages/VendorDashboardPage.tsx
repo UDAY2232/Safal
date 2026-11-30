@@ -6564,6 +6564,8 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
                             );
                             const adv = isAdvancePaid ? Number(settle?.advanceAmount ?? po.advanceAmount ?? Math.round(total * 0.70)) : 0;
                             const proofUrl = isRejected ? null : (settle?.advanceProofUrl || po.paymentProofUrl);
+                            const advProofList: string[] = isRejected ? [] : extractAllProofUrls(po);
+                            const allProofUrls = advProofList.length > 0 ? advProofList : (proofUrl ? [resolvePhotoUrl(proofUrl)] : []);
                             const utr = isRejected ? '-' : (isAdvancePaid ? (settle?.advancePaymentUtr || po.paymentProofNotes || 'RTGS-MANDI-ADV') : '-');
 
                             return (
@@ -6601,18 +6603,20 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
                                     <span className="px-2 py-0.5 rounded text-[10px] font-black bg-rose-100 text-rose-800 border border-rose-300">
                                       Order Rejected
                                     </span>
-                                  ) : proofUrl ? (
+                                  ) : allProofUrls.length > 0 ? (
                                     <button
                                       type="button"
-                                      onClick={() =>
+                                      onClick={() => {
+                                        setPreviewMediaIndex(0);
                                         setPreviewMediaModal({
-                                          url: proofUrl,
+                                          urls: allProofUrls,
+                                          url: allProofUrls[0],
                                           title: `Advance Bank Slip: ${po.poNumber} (${settle?.advancePayingHub || 'Warangal Hub'})`,
-                                        })
-                                      }
+                                        });
+                                      }}
                                       className="px-2 py-0.5 bg-emerald-100 hover:bg-emerald-200 text-emerald-900 rounded font-bold text-[10px] inline-flex items-center gap-1 cursor-pointer shadow-2xs"
                                     >
-                                      <Eye size={10} /> View Slip ↗
+                                      <Eye size={10} /> {allProofUrls.length > 1 ? `${allProofUrls.length} Slips ↗` : 'View Slip ↗'}
                                     </button>
                                   ) : (
                                     <span className="text-[10px] text-gray-400">Pending</span>
