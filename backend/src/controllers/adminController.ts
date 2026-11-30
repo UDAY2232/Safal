@@ -3,6 +3,7 @@ import bcrypt from 'bcryptjs';
 import { prisma } from '../config/db.js';
 import { AuthRequest } from '../middleware/auth.js';
 import { createAuditLog } from '../services/auditService.js';
+import { enrichPOWithSettlementDetails } from '../utils/settlementHelper.js';
 
 // In-memory dashboard cache with 15s TTL to serve repeated dashboard clicks in < 1ms
 interface CachedDashboard {
@@ -241,24 +242,47 @@ export async function getAdminDashboard(req: AuthRequest, res: Response) {
       p.status === 'REJECTED' ||
       p.status === 'CANCELLED' ||
       Boolean(p.rejectionReason && String(p.rejectionReason).trim() !== '');
-    const poOrders = displayPOs.filter((p) => !isCD(p));
+
+    const isVendorOrder = (p: any) =>
+      p.creatorRole === 'VENDOR' ||
+      Boolean(p.vendorProfileId) ||
+      Boolean(p.isVendor) ||
+      (p.supplier?.supplierCode && p.supplier.supplierCode.startsWith('VND-')) ||
+      (p.notes && p.notes.includes('Vendor Consignment'));
+
+    const poOrders = displayPOs.filter((p) => !isCD(p)).map((p) => enrichPOWithSettlementDetails(p));
     const cdOrders = displayPOs.filter((p) => isCD(p));
+
+    // Strict Accounting Rule:
+    // POs created by Shanker (Admin procurement) are closed directly via write-off (loss recorded, no vendor due).
+    // Remaining Creators (Vendors like Khursheed Aalum): Ready for sell tap chesina ventane clear kadhu!
+    // SAFAL settlement chesi close chestene cleared! Vendor balance is NOT a loss, it is DUE!
+    const isTrulyClosedPO = (p: any) => {
+      if (p.status !== 'CLOSED') return false;
+      if (!isVendorOrder(p)) {
+        return true;
+      }
+      return Boolean(
+        p.settlementDetails?.settlementCompleted &&
+        Number(p.settlementDetails?.finalBalanceDue || 0) === 0
+      );
+    };
 
     // PO Calculations (Strictly POs only, excluding rejected/cancelled orders)
     const validPOs = poOrders.filter((p) => !isOrderRejected(p));
     const totalPOs = poOrders.length;
-    const openPOs = validPOs.filter((p) => p.status !== 'CLOSED').length;
-    const closedPOs = validPOs.filter((p) => p.status === 'CLOSED').length;
+    const openPOs = validPOs.filter((p) => !isTrulyClosedPO(p)).length;
+    const closedPOs = validPOs.filter((p) => isTrulyClosedPO(p)).length;
 
     // Section 6: Specific Financial Overview Metrics
     // 1. Total Active PO Commitments (value of non-closed POs)
     const totalActivePOCommitments = validPOs
-      .filter((p) => p.status !== 'CLOSED')
+      .filter((p) => !isTrulyClosedPO(p))
       .reduce((sum, p) => sum + Number(p.grandTotal || 0), 0);
 
-    // 2. Total Outstanding Vendor Due (only open orders; closed POs have ₹0 due)
+    // 2. Total Outstanding Vendor Due (open/unsettled orders have pending due: grandTotal - advanceAmount)
     const totalOutstandingVendorDue = validPOs
-      .filter((p) => p.status !== 'CLOSED')
+      .filter((p) => !isTrulyClosedPO(p))
       .reduce((sum, p) => {
         const adv = Number(p.advanceAmount || 0);
         const grand = Number(p.grandTotal || 0);
@@ -267,12 +291,12 @@ export async function getAdminDashboard(req: AuthRequest, res: Response) {
 
     // 3. Total Closed PO Value
     const totalClosedPOValue = validPOs
-      .filter((p) => p.status === 'CLOSED')
+      .filter((p) => isTrulyClosedPO(p))
       .reduce((sum, p) => sum + Number(p.grandTotal || 0), 0);
 
-    // 4. Total PO Write-Off / Loss Adjustments
+    // 4. Total PO Write-Off / Loss Adjustments (ONLY truly closed admin POs, NOT vendor due!)
     const totalPOWriteOffLossAdjustments = validPOs
-      .filter((p) => p.status === 'CLOSED')
+      .filter((p) => isTrulyClosedPO(p))
       .reduce((sum, p) => sum + Number(p.closureLossAmount || 0), 0);
 
     const pendingApprovalPOs = poOrders.filter((p) => !isOrderRejected(p) && p.status === 'PENDING_APPROVAL').length;
@@ -444,7 +468,7 @@ export async function getAdminDashboard(req: AuthRequest, res: Response) {
       recentPOs: poOrders.slice(0, 8).map((p) => {
         const adv = Number(p.advanceAmount || 0);
         const grand = Number(p.grandTotal || 0);
-        const isClosed = p.status === 'CLOSED';
+        const isClosed = isTrulyClosedPO(p);
         const currentDue = isClosed ? 0 : Math.max(0, grand - adv);
         const staffMatch = p.notes?.match(/Order Taken By:\s*([^|\n]+)/);
         return {
@@ -458,9 +482,9 @@ export async function getAdminDashboard(req: AuthRequest, res: Response) {
           pendingAmount: currentDue,
           currentDue,
           dueBeforeClosure: p.dueBeforeClosure !== null && p.dueBeforeClosure !== undefined ? Number(p.dueBeforeClosure) : (isClosed ? Number(p.closureLossAmount || 0) : Math.max(0, grand - adv)),
-          closureLossAmount: Number(p.closureLossAmount || 0),
-          closureType: p.closureType || null,
-          status: p.status,
+          closureLossAmount: isClosed ? Number(p.closureLossAmount || 0) : 0,
+          closureType: isClosed ? (p.closureType || null) : null,
+          status: isClosed ? p.status : 'OPEN',
           createdBy: staffMatch ? staffMatch[1].trim() : (p.createdBy?.name || 'User'),
           items: (p.items || []).map((i: any) => ({
             fruitName: i.fruitName,
