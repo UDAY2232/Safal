@@ -185,23 +185,32 @@ export const PODetailModal: React.FC<PODetailModalProps> = ({
   const supplierDisplayName = order.supplierName || (order as any).supplier?.name || (isCD ? 'Retail Customer' : 'Party / Supplier');
   const createdByDisplayName = order.createdByName || (order as any).createdBy?.name || 'Staff';
   const isRejected = order.status === 'REJECTED' || Boolean(order.rejectionReason && String(order.rejectionReason).trim() !== '');
-  const isVendorWriteOffOnly =
-    user?.role === 'VENDOR' &&
-    order.status === 'CLOSED' &&
-    (Number(order.closureLossAmount || 0) > 0 || order.closureType === 'WRITE_OFF_BALANCE') &&
-    !((order as any).settlementDetails?.settlementCompleted && Number((order as any).settlementDetails?.finalBalanceDue || 0) === 0);
-  const effectiveStatus = isRejected ? 'REJECTED' : isVendorWriteOffOnly ? 'APPROVED' : order.status;
-  const financial = order.financial || (order as any).financialRecord || {
-    financialStatus: 'NOT_RECORDED',
-    realizedProfitLoss: null,
-  };
-
   const isVendorPO =
     order.creatorRole === 'VENDOR' ||
     Boolean(order.vendorProfileId) ||
     Boolean((order as any).isVendor) ||
     Boolean(order.supplierName?.toLowerCase().includes('vendor')) ||
     (order.notes && order.notes.includes('Vendor Consignment'));
+  const isCreatedByShanker = Boolean(
+    order.createdByName?.toLowerCase().includes('shanker') ||
+    (!isVendorPO && (order.creatorRole === 'ADMIN' || !order.creatorRole))
+  );
+  const isSafalSettled = Boolean(
+    (order as any).settlementDetails?.settlementCompleted &&
+    Number((order as any).settlementDetails?.finalBalanceDue || 0) === 0
+  );
+  // Strict Rule: ONLY Shanker-created POs are closed with write-off loss.
+  // Remaining creators (Vendors): not a loss, it is due awaiting Safal Mandi settlement!
+  const isVendorWriteOffOnly =
+    !isCreatedByShanker &&
+    order.status === 'CLOSED' &&
+    (Number(order.closureLossAmount || 0) > 0 || order.closureType === 'WRITE_OFF_BALANCE') &&
+    !isSafalSettled;
+  const effectiveStatus = isRejected ? 'REJECTED' : isVendorWriteOffOnly ? 'APPROVED' : order.status;
+  const financial = order.financial || (order as any).financialRecord || {
+    financialStatus: 'NOT_RECORDED',
+    realizedProfitLoss: null,
+  };
   const vendorIdDisplay = (order as any).vendorProfile?.vendorId || (order as any).supplier?.supplierCode || (isVendorPO ? 'VND-REGISTERED' : '-');
 
   const handleSaveEdit = async () => {
@@ -1378,8 +1387,8 @@ export const PODetailModal: React.FC<PODetailModalProps> = ({
             );
           })()}
 
-          {/* Closed PO Financial Breakdown & Audit Record (Admin/Accountant only, NEVER visible to Vendors) */}
-          {order.status === 'CLOSED' && !isVendor && (
+          {/* Closed PO Financial Breakdown & Audit Record (Admin/Accountant only, NEVER visible to Vendors, and NEVER shown for vendor POs awaiting settlement) */}
+          {order.status === 'CLOSED' && !isVendor && !isVendorWriteOffOnly && (
             <div className="rounded-2xl border-2 border-slate-300 bg-gradient-to-br from-slate-50 to-white p-4 space-y-3 shadow-xs">
               <div className="flex items-center justify-between pb-2 border-b border-slate-200">
                 <div className="flex items-center gap-2">

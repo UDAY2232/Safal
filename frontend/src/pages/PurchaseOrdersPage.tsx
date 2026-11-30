@@ -283,26 +283,39 @@ export const PurchaseOrdersPage: React.FC<PurchaseOrdersPageProps> = ({
   const totalAmount = nonRejectedOrders.reduce((sum, o) => sum + Number(o.grandTotal), 0);
   const openCount = orders.filter((o) => {
     if (isOrderRejected(o) || o.status === 'CANCELLED') return false;
-    const isWriteOffOnly =
-      isVendor &&
+    const isVendorPO = isVendorOrder(o);
+    const isCreatedByShanker = Boolean(
+      o.createdByName?.toLowerCase().includes('shanker') ||
+      (!isVendorPO && (o.creatorRole === 'ADMIN' || !o.creatorRole))
+    );
+    const settle = (o as any).settlementDetails;
+    const isSafalSettled = Boolean(settle?.settlementCompleted && Number(settle?.finalBalanceDue || 0) === 0);
+    const isWriteOffOnlyVendorPO =
+      !isCreatedByShanker &&
       o.status === 'CLOSED' &&
       (Number(o.closureLossAmount || 0) > 0 || o.closureType === 'WRITE_OFF_BALANCE') &&
-      !((o as any).settlementDetails?.settlementCompleted && Number((o as any).settlementDetails?.finalBalanceDue || 0) === 0);
-    if (isWriteOffOnly) return true;
+      !isSafalSettled;
+    if (isWriteOffOnlyVendorPO) return true;
     if (o.status === 'CLOSED') return false;
     const pend = Math.max(0, Number(o.grandTotal || 0) - Number(o.advanceAmount || 0));
     return pend > 0 || o.status === 'OPEN';
   }).length;
   const closedCount = orders.filter((o) => {
     if (isOrderRejected(o)) return false;
-    const isWriteOffOnly =
-      isVendor &&
+    const isVendorPO = isVendorOrder(o);
+    const isCreatedByShanker = Boolean(
+      o.createdByName?.toLowerCase().includes('shanker') ||
+      (!isVendorPO && (o.creatorRole === 'ADMIN' || !o.creatorRole))
+    );
+    const settle = (o as any).settlementDetails;
+    const isSafalSettled = Boolean(settle?.settlementCompleted && Number(settle?.finalBalanceDue || 0) === 0);
+    const isWriteOffOnlyVendorPO =
+      !isCreatedByShanker &&
       o.status === 'CLOSED' &&
       (Number(o.closureLossAmount || 0) > 0 || o.closureType === 'WRITE_OFF_BALANCE') &&
-      !((o as any).settlementDetails?.settlementCompleted && Number((o as any).settlementDetails?.finalBalanceDue || 0) === 0);
-    if (isWriteOffOnly) return false;
-    const pend = Math.max(0, Number(o.grandTotal || 0) - Number(o.advanceAmount || 0));
-    return pend <= 0 && o.status === 'CLOSED';
+      !isSafalSettled;
+    if (isWriteOffOnlyVendorPO) return false;
+    return o.status === 'CLOSED';
   }).length;
 
   // 1-Day Window Grace Period for Customer Dues (CD):
@@ -1691,13 +1704,21 @@ export const PurchaseOrdersPage: React.FC<PurchaseOrdersPageProps> = ({
                       const potentialDue = Math.max(0, total - adv);
                       const settle = (order as any).settlementDetails;
                       const isSafalSettled = Boolean(settle?.settlementCompleted && Number(settle?.finalBalanceDue || 0) === 0);
-                      const isWriteOffOnlyForVendor =
-                        isVendor &&
+                      const isVendorPO = isVendorOrder(order);
+                      const isCreatedByShanker = Boolean(
+                        order.createdByName?.toLowerCase().includes('shanker') ||
+                        (!isVendorPO && (order.creatorRole === 'ADMIN' || !order.creatorRole))
+                      );
+                      // Strict Business Rule:
+                      // Created by Shanker = Admin internal procurement. Ethaniki due anedhi undadhu, vakkasari close chestadu -> Closed (Cleared) with loss recorded.
+                      // Remaining Creators (Vendors like Khursheed Aalum): Ready for sell tap chesina ventane clear kadhu!
+                      // Manam official Mandi settlement chesi close chestene status Cleared ravali! Edhi loss kadhu, manaki adhi DUE!
+                      const isWriteOffOnlyVendorPO =
+                        !isCreatedByShanker &&
                         order.status === 'CLOSED' &&
                         (Number(order.closureLossAmount || 0) > 0 || order.closureType === 'WRITE_OFF_BALANCE') &&
                         !isSafalSettled;
-                      // Strict Business Rule: For Vendors, PO is ONLY Closed when Safal actually settles it (never show Admin write-off closure as Closed)
-                      const isClosed = !isPending && !isRejected && !isCancelled && order.status === 'CLOSED' && !isWriteOffOnlyForVendor;
+                      const isClosed = !isPending && !isRejected && !isCancelled && order.status === 'CLOSED' && !isWriteOffOnlyVendorPO;
                       const pendingDue = isRejected ? 0 : isClosed ? 0 : potentialDue;
 
                       return (
@@ -1909,7 +1930,11 @@ export const PurchaseOrdersPage: React.FC<PurchaseOrdersPageProps> = ({
                               </span>
                             ) : order.paymentProofUrl ? (
                               <div className="inline-flex flex-col items-center">
-                                {isProofVerified(order) ? (
+                                {isWriteOffOnlyVendorPO ? (
+                                  <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black bg-amber-100 text-amber-900 border border-amber-300 shadow-2xs">
+                                    Awaiting Settlement (Open)
+                                  </span>
+                                ) : isProofVerified(order) ? (
                                   <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black bg-emerald-100 text-emerald-900 border border-emerald-300 shadow-2xs">
                                     Payment Verified (Open)
                                   </span>
