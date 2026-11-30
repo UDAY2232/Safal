@@ -972,7 +972,7 @@ export const PODetailModal: React.FC<PODetailModalProps> = ({
           {/* Line Items Table with Horizontal Scroll Support */}
           <div className="border border-emerald-700/20 rounded-xl overflow-hidden shadow-sm bg-white">
             <div className="bg-[#064D2B] text-white px-3.5 py-2.5 font-bold flex justify-between items-center text-xs">
-              <span>Procured Fruit Items ({isEditing ? editItems.length : (order.items?.length || order.itemsCount)})</span>
+              <span>Procured Fruit Items ({isEditing ? editItems.length : ((order.items?.filter((i) => Number(i.quantity) > 0).length) || order.items?.length || order.itemsCount)})</span>
               <span>
                 Total: ₹{(isEditing ? Number(editGrandTotal || 0) : order.grandTotal).toLocaleString('en-IN')}
                 {isEditing && (
@@ -1031,7 +1031,10 @@ export const PODetailModal: React.FC<PODetailModalProps> = ({
                       </tr>
                     ))
                   ) : order.items && order.items.length > 0 ? (
-                    order.items.map((item, idx) => (
+                    (order.items.some((i) => Number(i.quantity) > 0)
+                      ? order.items.filter((i) => Number(i.quantity) > 0)
+                      : order.items
+                    ).map((item, idx) => (
                       <tr key={idx} className="hover:bg-emerald-50/40 transition">
                         <td className="p-2.5 font-semibold text-gray-800 whitespace-nowrap">{item.fruitName}</td>
                         <td className="p-2.5 text-gray-600 whitespace-nowrap">
