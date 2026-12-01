@@ -20,6 +20,7 @@ export async function login(req: Request, res: Response) {
     const cleanPassword = typeof password === 'string' ? password.trim() : password;
     const isVendorId = /^VND-\d+$/i.test(loginIdentifier);
     const isEmployeeId = /^EMP-\d+$/i.test(loginIdentifier);
+    const isBuyerId = /^(?:BUY|BUYER)-\d+$/i.test(loginIdentifier);
 
     // Support common aliases/typos for admin (safal vs safel, 'admin', 'shanker')
     const emailVariants = [cleanEmail];
@@ -41,13 +42,16 @@ export async function login(req: Request, res: Response) {
           ...(cleanEmail === 'admin' || cleanEmail === 'shanker' ? [{ role: 'ADMIN' as const }] : []),
           ...(isVendorId ? [{ vendorProfile: { vendorId: loginIdentifier.toUpperCase() } }] : []),
           ...(isEmployeeId ? [{ employee: { employeeId: loginIdentifier.toUpperCase() } }] : []),
+          ...(isBuyerId ? [{ buyerProfile: { buyerCode: loginIdentifier.toUpperCase() } }] : []),
           { phone: loginIdentifier },
+          { buyerProfile: { mobile: loginIdentifier } },
         ],
       },
       include: {
         accountantProfile: true,
         employee: true,
         vendorProfile: true,
+        buyerProfile: true,
       },
     });
 
@@ -85,14 +89,14 @@ export async function login(req: Request, res: Response) {
       });
     }
 
-    if (!user.isActive) {
+    if (!user.isActive || (user.role === 'BUYER' && user.buyerProfile?.status !== 'ACTIVE')) {
       await createAuditLog({
         userId: user.id,
         userName: user.name,
         userRole: user.role,
         action: 'FAILED_LOGIN',
         entityType: 'AUTH',
-        details: 'Account is deactivated',
+        details: user.role === 'BUYER' ? 'Buyer account is inactive or deactivated' : 'Account is deactivated',
         ipAddress: req.ip,
       });
       return res.status(403).json({ error: 'Account has been deactivated. Please contact Admin.' });
@@ -204,6 +208,23 @@ export async function login(req: Request, res: Response) {
               status: user.vendorProfile.status,
             }
           : null,
+        buyerProfile: user.buyerProfile
+          ? {
+              id: user.buyerProfile.id,
+              buyerCode: user.buyerProfile.buyerCode,
+              businessName: user.buyerProfile.businessName,
+              contactPerson: user.buyerProfile.contactPerson,
+              mobile: user.buyerProfile.mobile,
+              email: user.buyerProfile.email,
+              address: user.buyerProfile.address,
+              area: user.buyerProfile.area,
+              city: user.buyerProfile.city,
+              gstNumber: user.buyerProfile.gstNumber,
+              category: user.buyerProfile.category,
+              status: user.buyerProfile.status,
+              registrationDate: user.buyerProfile.registrationDate,
+            }
+          : null,
       },
     });
   } catch (error: any) {
@@ -224,6 +245,7 @@ export async function getCurrentUser(req: AuthRequest, res: Response) {
         accountantProfile: true,
         employee: true,
         vendorProfile: true,
+        buyerProfile: true,
       },
     });
 
@@ -288,6 +310,23 @@ export async function getCurrentUser(req: AuthRequest, res: Response) {
               status: user.vendorProfile.status,
             }
           : null,
+        buyerProfile: user.buyerProfile
+          ? {
+              id: user.buyerProfile.id,
+              buyerCode: user.buyerProfile.buyerCode,
+              businessName: user.buyerProfile.businessName,
+              contactPerson: user.buyerProfile.contactPerson,
+              mobile: user.buyerProfile.mobile,
+              email: user.buyerProfile.email,
+              address: user.buyerProfile.address,
+              area: user.buyerProfile.area,
+              city: user.buyerProfile.city,
+              gstNumber: user.buyerProfile.gstNumber,
+              category: user.buyerProfile.category,
+              status: user.buyerProfile.status,
+              registrationDate: user.buyerProfile.registrationDate,
+            }
+          : null,
       },
     });
   } catch (error) {
@@ -317,6 +356,11 @@ export async function resetPassword(req: AuthRequest, res: Response) {
 
     if (!targetUserId) {
       return res.status(400).json({ error: 'User ID is required' });
+    }
+
+    // Role check: Buyers are read-only; only Admin resets buyer passwords
+    if (req.user?.role === 'BUYER') {
+      return res.status(403).json({ error: 'Buyers cannot change passwords directly. Please contact SAFAL Administration.' });
     }
 
     // Role check: Only ADMIN can reset other users' passwords

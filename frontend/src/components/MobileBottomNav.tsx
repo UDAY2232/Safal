@@ -28,9 +28,18 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
   const isAdmin = user?.role === 'ADMIN';
   const isEmployee = user?.role === 'EMPLOYEE';
   const isVendor = user?.role === 'VENDOR';
+  const isBuyer = user?.role === 'BUYER';
 
   // Keep labels uniform and short so they never wrap or change button height
-  const items = isVendor
+  const items = isBuyer
+    ? [
+        { label: 'Dashboard', shortLabel: 'Dashboard', icon: Home, page: 'Dashboard' },
+        { label: 'My Purchase History', shortLabel: 'Purchases', icon: ShoppingCart, page: 'My Purchase History' },
+        { label: 'My Bills & Invoices', shortLabel: 'Bills', icon: Package, page: 'My Bills & Invoices' },
+        { label: 'Outstanding Dues', shortLabel: 'Dues', icon: CreditCard, page: 'Outstanding Dues' },
+        { label: 'My Profile', shortLabel: 'Profile', icon: User, page: 'My Profile' },
+      ]
+    : isVendor
     ? [
         { label: 'Dashboard', shortLabel: 'Dashboard', icon: Home, page: 'Dashboard' },
         { label: 'Purchase Order (PO)', shortLabel: 'PO', icon: ShoppingCart, page: 'Purchase Order (PO)' },

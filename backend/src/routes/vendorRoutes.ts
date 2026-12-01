@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { authenticateToken } from '../middleware/auth.js';
+import { requireRole } from '../middleware/rbac.js';
 import { upload } from '../middleware/upload.js';
 import {
   getVendorProfile,
@@ -20,6 +21,8 @@ import {
 } from '../controllers/vendorController.js';
 
 const router = Router();
+router.use(authenticateToken);
+router.use(requireRole('ADMIN', 'ACCOUNTANT', 'EMPLOYEE', 'VENDOR'));
 
 // Vendor Self Operations
 router.get('/profile', authenticateToken, getVendorProfile);

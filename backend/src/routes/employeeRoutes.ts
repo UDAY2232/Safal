@@ -13,6 +13,7 @@ import { requireRole } from '../middleware/rbac.js';
 const router = Router();
 
 router.use(authenticateToken);
+router.use(requireRole('ADMIN', 'ACCOUNTANT', 'EMPLOYEE'));
 
 router.get('/', getEmployees);
 router.get('/:id', getEmployeeById);

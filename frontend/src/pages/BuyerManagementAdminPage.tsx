@@ -1,0 +1,2402 @@
+import React, { useState, useEffect, useCallback } from 'react';
+import {
+  Users,
+  UserPlus,
+  ShieldCheck,
+  ShoppingCart,
+  FileText,
+  CreditCard,
+  AlertCircle,
+  FileSpreadsheet,
+  BarChart3,
+  Search,
+  Download,
+  Eye,
+  Edit3,
+  KeyRound,
+  Power,
+  Plus,
+  Trash2,
+  X,
+  RefreshCw,
+  IndianRupee,
+  CheckCircle2,
+  Calendar,
+  Image as ImageIcon,
+  Upload,
+} from 'lucide-react';
+import { api } from '../services/api';
+import { ProofViewerModal } from '../components/ProofViewerModal';
+
+export type BuyerAdminSection =
+  | 'All Buyers'
+  | 'Add Buyer'
+  | 'Buyer Accounts'
+  | 'Buyer Transactions'
+  | 'Buyer Bills & Invoices'
+  | 'Buyer Payments'
+  | 'Outstanding Dues'
+  | 'Buyer Business Reports'
+  | 'Buyer Analytics';
+
+interface BuyerManagementAdminPageProps {
+  onNotify: (msg: string) => void;
+  initialSection?: BuyerAdminSection;
+}
+
+const SECTIONS: Array<{ key: BuyerAdminSection; label: string; icon: any }> = [
+  { key: 'All Buyers', label: 'All Buyers', icon: Users },
+  { key: 'Add Buyer', label: 'Add Buyer', icon: UserPlus },
+  { key: 'Buyer Accounts', label: 'Buyer Accounts', icon: ShieldCheck },
+  { key: 'Buyer Transactions', label: 'Buyer Transactions', icon: ShoppingCart },
+  { key: 'Buyer Bills & Invoices', label: 'Buyer Bills & Invoices', icon: FileText },
+  { key: 'Buyer Payments', label: 'Buyer Payments', icon: CreditCard },
+  { key: 'Outstanding Dues', label: 'Outstanding Dues', icon: AlertCircle },
+  { key: 'Buyer Business Reports', label: 'Buyer Business Reports', icon: FileSpreadsheet },
+  { key: 'Buyer Analytics', label: 'Buyer Analytics', icon: BarChart3 },
+];
+
+const fmtCurrency = (v?: number | string | null) =>
+  `₹${Number(v || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
+
+const fmtDate = (d?: string | null) =>
+  d ? new Date(d).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '—';
+
+const badgeClass = (status: string) => {
+  const s = String(status || '').toUpperCase();
+  if (s === 'ACTIVE' || s === 'PAID' || s === 'COMPLETED') return 'bg-emerald-50 text-emerald-700 border-emerald-200';
+  if (s === 'PARTIAL' || s === 'PARTIALLY_PAID') return 'bg-amber-50 text-amber-700 border-amber-200';
+  if (s === 'INACTIVE' || s === 'OVERDUE' || s === 'CANCELLED') return 'bg-red-50 text-red-700 border-red-200';
+  return 'bg-slate-100 text-slate-700 border-slate-200';
+};
+
+export const BuyerManagementAdminPage: React.FC<BuyerManagementAdminPageProps> = ({
+  onNotify,
+  initialSection = 'All Buyers',
+}) => {
+  const [section, setSection] = useState<BuyerAdminSection>(initialSection);
+  const [loading, setLoading] = useState(false);
+
+  // Sync if user clicks a subsection in Sidebar
+  useEffect(() => {
+    setSection(initialSection);
+  }, [initialSection]);
+
+  const notifyRef = React.useRef(onNotify);
+  notifyRef.current = onNotify;
+
+  // Core Data States
+  const [buyersResp, setBuyersResp] = useState<any>(null);
+  const [buyerDirectory, setBuyerDirectory] = useState<any[]>([]);
+  const [employees, setEmployees] = useState<any[]>([]);
+  const [transactionsResp, setTransactionsResp] = useState<any>(null);
+  const [billsResp, setBillsResp] = useState<any>(null);
+  const [paymentsResp, setPaymentsResp] = useState<any>(null);
+  const [duesResp, setDuesResp] = useState<any>(null);
+  const [analyticsResp, setAnalyticsResp] = useState<any>(null);
+
+  // Filters for All Buyers
+  const [buyerFilters, setBuyerFilters] = useState({
+    search: '',
+    area: 'ALL',
+    status: 'ALL',
+    outstandingOnly: false,
+    fromDate: '',
+    toDate: '',
+    sortBy: 'lastPurchaseDate',
+    sortOrder: 'desc',
+  });
+
+  // Filters for Transactions/Bills/Payments
+  const [txFilters, setTxFilters] = useState({ buyerId: 'ALL', fromDate: '', toDate: '', paymentStatus: 'ALL', search: '' });
+  const [billFilters, setBillFilters] = useState({ buyerId: 'ALL', status: 'ALL', search: '' });
+  const [payFilters, setPayFilters] = useState({ buyerId: 'ALL', paymentMode: 'ALL', search: '' });
+  const [analyticsFilter, setAnalyticsFilter] = useState({ fromDate: '', toDate: '', area: 'ALL' });
+
+  // Buyer Detail Drawer / Modal
+  const [detailBuyerId, setDetailBuyerId] = useState<string | null>(null);
+  const [detailData, setDetailData] = useState<any>(null);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [detailTab, setDetailTab] = useState<'overview' | 'purchases' | 'fruits' | 'bills' | 'payments' | 'dues' | 'timeline'>('overview');
+  const [detailDateFilter, setDetailDateFilter] = useState({ fromDate: '', toDate: '' });
+
+  // Registration Form State
+  const emptyBuyerForm = {
+    businessName: '',
+    contactPerson: '',
+    mobile: '',
+    email: '',
+    address: '',
+    area: '',
+    city: '',
+    gstNumber: '',
+    category: 'WHOLESALER',
+    status: 'ACTIVE',
+    registrationDate: new Date().toISOString().split('T')[0],
+    assignedEmployeeId: '',
+    password: '',
+    notes: '',
+  };
+  const [addForm, setAddForm] = useState(emptyBuyerForm);
+  const [createdCredentials, setCreatedCredentials] = useState<any>(null);
+  const [submitting, setSubmitting] = useState(false);
+
+  // Edit / Password Reset / Sale / Payment Modals
+  const [editingBuyer, setEditingBuyer] = useState<any>(null);
+  const [resetPwdBuyer, setResetPwdBuyer] = useState<any>(null);
+  const [newPwdValue, setNewPwdValue] = useState('');
+
+  const [showSaleModal, setShowSaleModal] = useState(false);
+  const [saleForm, setSaleForm] = useState({
+    buyerId: '',
+    invoiceDate: new Date().toISOString().split('T')[0],
+    dueDate: new Date(Date.now() + 15 * 86400000).toISOString().split('T')[0],
+    taxRate: '0',
+    freightShipping: '0',
+    initialPaidAmount: '0',
+    paymentMode: 'BANK_TRANSFER',
+    paymentReference: '',
+    notes: '',
+    items: [{ fruitName: '', variety: 'Grade A', quantity: '10', unit: 'BOX', weightKg: '', rate: '1200' }],
+  });
+
+  const [showPayModal, setShowPayModal] = useState(false);
+  const [payForm, setPayForm] = useState({
+    buyerId: '',
+    invoiceId: '',
+    amountPaid: '',
+    paymentDate: new Date().toISOString().split('T')[0],
+    paymentMode: 'BANK_TRANSFER',
+    referenceNumber: '',
+    remarks: '',
+  });
+  const [payBuyerBills, setPayBuyerBills] = useState<any[]>([]);
+  const [saleBillProof, setSaleBillProof] = useState<File | null>(null);
+  const [salePaymentProof, setSalePaymentProof] = useState<File | null>(null);
+  const [payProofFile, setPayProofFile] = useState<File | null>(null);
+  const [payProofPreview, setPayProofPreview] = useState<string>('');
+  const [proofViewer, setProofViewer] = useState<{
+    proofUrl: string | null;
+    orderNumber?: string;
+    supplierName?: string;
+    amount?: number | string;
+    pendingAmount?: number | string;
+    paymentMode?: string;
+    notes?: string;
+    proofs?: any[];
+  } | null>(null);
+
+  const loadEmployeesAndDir = useCallback(async () => {
+    try {
+      const [empRes, dirRes] = await Promise.all([
+        api.getEmployees().catch(() => []),
+        api.getBuyersDirectory().catch(() => ({ buyers: [] })),
+      ]);
+      setEmployees(Array.isArray(empRes) ? empRes : empRes?.employees || []);
+      setBuyerDirectory(dirRes?.buyers || []);
+    } catch {}
+  }, []);
+
+  const loadBuyersList = useCallback(async () => {
+    setLoading(true);
+    try {
+      const params: Record<string, string> = {
+        sortBy: buyerFilters.sortBy,
+        sortOrder: buyerFilters.sortOrder,
+      };
+      if (buyerFilters.search.trim()) params.search = buyerFilters.search.trim();
+      if (buyerFilters.area !== 'ALL') params.area = buyerFilters.area;
+      if (buyerFilters.status !== 'ALL') params.status = buyerFilters.status;
+      if (buyerFilters.outstandingOnly) params.outstandingOnly = 'true';
+      if (buyerFilters.fromDate) params.fromDate = buyerFilters.fromDate;
+      if (buyerFilters.toDate) params.toDate = buyerFilters.toDate;
+      const res = await api.getAllBuyersAdmin(params);
+      setBuyersResp(res);
+    } catch (err: any) {
+      if (err?.status !== 401) {
+        notifyRef.current(err.message || 'Failed to load buyers');
+      }
+    } finally {
+      setLoading(false);
+    }
+  }, [buyerFilters]);
+
+  const loadSectionData = useCallback(async () => {
+    if (section === 'All Buyers' || section === 'Buyer Accounts') {
+      await loadBuyersList();
+    } else if (section === 'Add Buyer') {
+      await loadEmployeesAndDir();
+    } else if (section === 'Buyer Transactions') {
+      setLoading(true);
+      try {
+        const params: Record<string, string> = {};
+        if (txFilters.buyerId !== 'ALL') params.buyerId = txFilters.buyerId;
+        if (txFilters.fromDate) params.fromDate = txFilters.fromDate;
+        if (txFilters.toDate) params.toDate = txFilters.toDate;
+        if (txFilters.paymentStatus !== 'ALL') params.paymentStatus = txFilters.paymentStatus;
+        if (txFilters.search.trim()) params.search = txFilters.search.trim();
+        const txRes = await api.getAllBuyerTransactionsAdmin(params);
+        setTransactionsResp(txRes);
+      } catch (err: any) {
+        if (err?.status !== 401) notifyRef.current(err.message || 'Failed to load transactions');
+      } finally {
+        setLoading(false);
+      }
+    } else if (section === 'Buyer Bills & Invoices') {
+      setLoading(true);
+      try {
+        const params: Record<string, string> = {};
+        if (billFilters.buyerId !== 'ALL') params.buyerId = billFilters.buyerId;
+        if (billFilters.status !== 'ALL') params.status = billFilters.status;
+        if (billFilters.search.trim()) params.search = billFilters.search.trim();
+        const bRes = await api.getAllBuyerBillsAdmin(params);
+        setBillsResp(bRes);
+      } catch (err: any) {
+        if (err?.status !== 401) notifyRef.current(err.message || 'Failed to load bills');
+      } finally {
+        setLoading(false);
+      }
+    } else if (section === 'Buyer Payments') {
+      setLoading(true);
+      try {
+        const params: Record<string, string> = {};
+        if (payFilters.buyerId !== 'ALL') params.buyerId = payFilters.buyerId;
+        if (payFilters.paymentMode !== 'ALL') params.paymentMode = payFilters.paymentMode;
+        if (payFilters.search.trim()) params.search = payFilters.search.trim();
+        const pRes = await api.getAllBuyerPaymentsAdmin(params);
+        setPaymentsResp(pRes);
+      } catch (err: any) {
+        if (err?.status !== 401) notifyRef.current(err.message || 'Failed to load payments');
+      } finally {
+        setLoading(false);
+      }
+    } else if (section === 'Outstanding Dues') {
+      setLoading(true);
+      try {
+        const res = await api.getAllOutstandingDuesAdmin();
+        setDuesResp(res);
+      } catch (err: any) {
+        if (err?.status !== 401) notifyRef.current(err.message || 'Failed to load outstanding dues');
+      } finally {
+        setLoading(false);
+      }
+    } else if (section === 'Buyer Analytics' || section === 'Buyer Business Reports') {
+      setLoading(true);
+      try {
+        const params: Record<string, string> = {};
+        if (analyticsFilter.fromDate) params.fromDate = analyticsFilter.fromDate;
+        if (analyticsFilter.toDate) params.toDate = analyticsFilter.toDate;
+        if (analyticsFilter.area !== 'ALL') params.area = analyticsFilter.area;
+        const aRes = await api.getBuyerAnalyticsAdmin(params);
+        setAnalyticsResp(aRes);
+      } catch (err: any) {
+        if (err?.status !== 401) notifyRef.current(err.message || 'Failed to load analytics');
+      } finally {
+        setLoading(false);
+      }
+    }
+  }, [section, loadBuyersList, loadEmployeesAndDir, txFilters, billFilters, payFilters, analyticsFilter]);
+
+  useEffect(() => {
+    loadEmployeesAndDir();
+  }, [loadEmployeesAndDir]);
+
+  useEffect(() => {
+    loadSectionData();
+  }, [loadSectionData]);
+
+  const openBuyerDetail = async (buyerId: string, dates = detailDateFilter) => {
+    setDetailBuyerId(buyerId);
+    setDetailLoading(true);
+    try {
+      const clean: Record<string, string> = {};
+      if (dates.fromDate) clean.fromDate = dates.fromDate;
+      if (dates.toDate) clean.toDate = dates.toDate;
+      const res = await api.getBuyerDetailAdmin(buyerId, clean);
+      setDetailData(res);
+    } catch (err: any) {
+      onNotify(err.message || 'Failed to fetch buyer detail view');
+    } finally {
+      setDetailLoading(false);
+    }
+  };
+
+  const handleCreateBuyer = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSubmitting(true);
+    setCreatedCredentials(null);
+    try {
+      const res = await api.createBuyerAdmin(addForm);
+      setCreatedCredentials(res.credentials);
+      onNotify(res.message || 'Buyer account created successfully!');
+      setAddForm(emptyBuyerForm);
+      loadBuyersList();
+    } catch (err: any) {
+      onNotify(err.message || 'Failed to register buyer');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleSaveEditBuyer = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingBuyer) return;
+    setSubmitting(true);
+    try {
+      await api.updateBuyerAdmin(editingBuyer.id, editingBuyer);
+      onNotify('Buyer profile updated');
+      setEditingBuyer(null);
+      loadBuyersList();
+      if (detailBuyerId === editingBuyer.id) openBuyerDetail(editingBuyer.id);
+    } catch (err: any) {
+      onNotify(err.message || 'Failed to update buyer');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleToggleStatus = async (buyer: any) => {
+    const next = buyer.status === 'ACTIVE' ? 'INACTIVE' : 'ACTIVE';
+    try {
+      await api.toggleBuyerStatusAdmin(buyer.id, next);
+      onNotify(`Buyer ${buyer.businessName} set to ${next}`);
+      loadBuyersList();
+      if (detailBuyerId === buyer.id) openBuyerDetail(buyer.id);
+    } catch (err: any) {
+      onNotify(err.message || 'Failed to change status');
+    }
+  };
+
+  const handleAdminResetPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!resetPwdBuyer || newPwdValue.trim().length < 6) {
+      onNotify('Password must be at least 6 characters');
+      return;
+    }
+    setSubmitting(true);
+    try {
+      await api.resetBuyerPasswordAdmin(resetPwdBuyer.id, newPwdValue.trim());
+      onNotify(`Password reset for ${resetPwdBuyer.businessName}`);
+      setResetPwdBuyer(null);
+      setNewPwdValue('');
+    } catch (err: any) {
+      onNotify(err.message || 'Failed to reset password');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const openRecordSale = (preselectedBuyerId = '') => {
+    setSaleForm({
+      buyerId: preselectedBuyerId || buyersResp?.buyers?.[0]?.id || '',
+      invoiceDate: new Date().toISOString().split('T')[0],
+      dueDate: new Date(Date.now() + 15 * 86400000).toISOString().split('T')[0],
+      taxRate: '0',
+      freightShipping: '0',
+      initialPaidAmount: '0',
+      paymentMode: 'BANK_TRANSFER',
+      paymentReference: '',
+      notes: '',
+      items: [{ fruitName: '', variety: 'Grade A', quantity: '10', unit: 'BOX', weightKg: '', rate: '1200' }],
+    });
+    setSaleBillProof(null);
+    setSalePaymentProof(null);
+    setShowSaleModal(true);
+  };
+
+  const handleRecordSale = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSubmitting(true);
+    try {
+      const normalizedItems = saleForm.items.map((it) => ({
+        ...it,
+        quantity: Number(it.quantity || 0),
+        weightKg: it.weightKg ? Number(it.weightKg) : undefined,
+        rate: Number(it.rate || 0),
+      }));
+      let payload: any;
+      if (saleBillProof || salePaymentProof) {
+        const fd = new FormData();
+        fd.append('buyerId', saleForm.buyerId);
+        fd.append('invoiceDate', saleForm.invoiceDate);
+        fd.append('dueDate', saleForm.dueDate);
+        fd.append('taxRate', String(Number(saleForm.taxRate || 0)));
+        fd.append('freightShipping', String(Number(saleForm.freightShipping || 0)));
+        fd.append('initialPaidAmount', String(Number(saleForm.initialPaidAmount || 0)));
+        fd.append('paymentMode', saleForm.paymentMode);
+        fd.append('paymentReference', saleForm.paymentReference);
+        fd.append('notes', saleForm.notes);
+        fd.append('items', JSON.stringify(normalizedItems));
+        if (saleBillProof) fd.append('billProof', saleBillProof);
+        if (salePaymentProof) fd.append('paymentProof', salePaymentProof);
+        payload = fd;
+      } else {
+        payload = {
+          ...saleForm,
+          taxRate: Number(saleForm.taxRate || 0),
+          freightShipping: Number(saleForm.freightShipping || 0),
+          initialPaidAmount: Number(saleForm.initialPaidAmount || 0),
+          items: normalizedItems,
+        };
+      }
+      const res = await api.recordBuyerSaleAdmin(payload);
+      onNotify(res.message || 'Buyer sale & bill recorded!');
+      setShowSaleModal(false);
+      setSaleBillProof(null);
+      setSalePaymentProof(null);
+      loadSectionData();
+      if (detailBuyerId === saleForm.buyerId) openBuyerDetail(saleForm.buyerId);
+    } catch (err: any) {
+      onNotify(err.message || 'Failed to record sale');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const openRecordPayment = async (preBuyerId = '', preInvoiceId = '', suggestedDue = '') => {
+    setPayForm({
+      buyerId: preBuyerId || buyersResp?.buyers?.[0]?.id || '',
+      invoiceId: preInvoiceId,
+      amountPaid: suggestedDue ? String(suggestedDue) : '',
+      paymentDate: new Date().toISOString().split('T')[0],
+      paymentMode: 'BANK_TRANSFER',
+      referenceNumber: '',
+      remarks: '',
+    });
+    setPayProofFile(null);
+    setPayProofPreview('');
+    setShowPayModal(true);
+    if (preBuyerId) {
+      try {
+        const res = await api.getAllBuyerBillsAdmin({ buyerId: preBuyerId });
+        setPayBuyerBills((res.bills || []).filter((b: any) => Number(b.balanceDue || 0) > 0.01));
+      } catch {
+        setPayBuyerBills([]);
+      }
+    }
+  };
+
+  useEffect(() => {
+    if (!showPayModal || !payForm.buyerId) return;
+    api
+      .getAllBuyerBillsAdmin({ buyerId: payForm.buyerId })
+      .then((res) => {
+        setPayBuyerBills((res.bills || []).filter((b: any) => Number(b.balanceDue || 0) > 0.01));
+      })
+      .catch(() => setPayBuyerBills([]));
+  }, [showPayModal, payForm.buyerId]);
+
+  const handleRecordPayment = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSubmitting(true);
+    try {
+      let payload: any;
+      if (payProofFile) {
+        const fd = new FormData();
+        fd.append('buyerId', payForm.buyerId);
+        if (payForm.invoiceId) fd.append('invoiceId', payForm.invoiceId);
+        fd.append('amountPaid', String(Number(payForm.amountPaid || 0)));
+        fd.append('paymentDate', payForm.paymentDate);
+        fd.append('paymentMode', payForm.paymentMode);
+        fd.append('referenceNumber', payForm.referenceNumber);
+        fd.append('remarks', payForm.remarks);
+        fd.append('proof', payProofFile);
+        payload = fd;
+      } else {
+        payload = {
+          ...payForm,
+          invoiceId: payForm.invoiceId || undefined,
+          amountPaid: Number(payForm.amountPaid || 0),
+        };
+      }
+      const res = await api.recordBuyerPaymentAdmin(payload);
+      onNotify(res.message || 'Payment recorded!');
+      setShowPayModal(false);
+      setPayProofFile(null);
+      setPayProofPreview('');
+      loadSectionData();
+      if (detailBuyerId === payForm.buyerId) openBuyerDetail(payForm.buyerId);
+    } catch (err: any) {
+      onNotify(err.message || 'Failed to record payment');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const exportCsv = (filename: string, headers: string[], rows: any[][]) => {
+    const csv = '\uFEFF' + [headers.join(','), ...rows.map((r) => r.map((c) => `"${String(c ?? '').replace(/"/g, '""')}"`).join(','))].join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    onNotify(`Exported ${filename}`);
+  };
+
+  const allBuyersList = buyersResp?.buyers || buyerDirectory || [];
+
+  return (
+    <div className="space-y-5 pb-12">
+      {/* Header + Top Actions */}
+      <div className="bg-white border border-gray-200 rounded-xl p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+        <div>
+          <span className="text-[11px] font-bold uppercase tracking-wider text-[#064D2B]">
+            SAFAL ERP · Buyer Management
+          </span>
+          <h1 className="text-xl font-bold text-gray-900 mt-0.5">{section}</h1>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            onClick={() => openRecordSale()}
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg bg-[#064D2B] hover:bg-[#087A3E] text-white cursor-pointer"
+          >
+            <Plus size={14} /> Record Buyer Sale &amp; Bill
+          </button>
+          <button
+            onClick={() => openRecordPayment()}
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg border border-[#064D2B] text-[#064D2B] hover:bg-emerald-50 cursor-pointer"
+          >
+            <IndianRupee size={14} /> Record Payment
+          </button>
+          <button
+            onClick={() => setSection('Add Buyer')}
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg border border-gray-300 text-gray-700 hover:bg-gray-50 cursor-pointer"
+          >
+            <UserPlus size={14} /> Add Buyer
+          </button>
+        </div>
+      </div>
+
+      {/* Subsection Quick Tabs */}
+      <div className="bg-white border border-gray-200 rounded-xl p-2 flex flex-wrap gap-1.5">
+        {SECTIONS.map(({ key, label, icon: Icon }) => (
+          <button
+            key={key}
+            onClick={() => setSection(key)}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
+              section === key
+                ? 'bg-[#064D2B] text-white'
+                : 'text-gray-600 hover:bg-gray-100 hover:text-gray-900'
+            }`}
+          >
+            <Icon size={13} /> {label}
+          </button>
+        ))}
+      </div>
+
+      {/* 1. ALL BUYERS */}
+      {section === 'All Buyers' && (
+        <div className="space-y-4">
+          {/* Totals Bar */}
+          <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
+            <div className="bg-white border border-gray-200 rounded-xl p-3.5">
+              <span className="text-[11px] font-semibold text-gray-500">Registered Buyers</span>
+              <p className="text-xl font-bold text-gray-900 mt-1">
+                {buyersResp?.totals?.totalBuyers || 0}{' '}
+                <span className="text-xs font-medium text-emerald-700">({buyersResp?.totals?.activeBuyers || 0} active)</span>
+              </p>
+            </div>
+            <div className="bg-white border border-gray-200 rounded-xl p-3.5">
+              <span className="text-[11px] font-semibold text-gray-500">Total Purchases</span>
+              <p className="text-xl font-bold text-gray-900 mt-1">{fmtCurrency(buyersResp?.totals?.totalPurchases)}</p>
+            </div>
+            <div className="bg-white border border-gray-200 rounded-xl p-3.5">
+              <span className="text-[11px] font-semibold text-gray-500">Total Collected</span>
+              <p className="text-xl font-bold text-emerald-700 mt-1">{fmtCurrency(buyersResp?.totals?.totalPaid)}</p>
+            </div>
+            <div className="bg-white border border-gray-200 rounded-xl p-3.5">
+              <span className="text-[11px] font-semibold text-gray-500">Total Outstanding</span>
+              <p className="text-xl font-bold text-red-700 mt-1">{fmtCurrency(buyersResp?.totals?.totalOutstanding)}</p>
+            </div>
+            <div className="bg-white border border-gray-200 rounded-xl p-3.5">
+              <span className="text-[11px] font-semibold text-gray-500">Total Boxes Sold</span>
+              <p className="text-xl font-bold text-gray-900 mt-1">{Number(buyersResp?.totals?.totalBoxes || 0).toLocaleString('en-IN')}</p>
+            </div>
+          </div>
+
+          {/* Filters */}
+          <div className="bg-white border border-gray-200 rounded-xl p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 text-xs">
+            <div className="lg:col-span-2">
+              <label className="block font-semibold text-gray-600 mb-1">Search Buyer / Mobile / Code</label>
+              <div className="relative">
+                <Search size={13} className="absolute left-2.5 top-2.5 text-gray-400" />
+                <input
+                  type="text"
+                  placeholder="Name, BUYER-450, mobile, city..."
+                  value={buyerFilters.search}
+                  onChange={(e) => setBuyerFilters({ ...buyerFilters, search: e.target.value })}
+                  className="w-full border border-gray-300 rounded-lg pl-7 pr-2.5 py-1.5"
+                />
+              </div>
+            </div>
+            <div>
+              <label className="block font-semibold text-gray-600 mb-1">Area</label>
+              <select
+                value={buyerFilters.area}
+                onChange={(e) => setBuyerFilters({ ...buyerFilters, area: e.target.value })}
+                className="w-full border border-gray-300 rounded-lg px-2.5 py-1.5"
+              >
+                <option value="ALL">All Areas</option>
+                {(buyersResp?.areas || []).map((a: string) => (
+                  <option key={a} value={a}>{a}</option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block font-semibold text-gray-600 mb-1">Status</label>
+              <select
+                value={buyerFilters.status}
+                onChange={(e) => setBuyerFilters({ ...buyerFilters, status: e.target.value })}
+                className="w-full border border-gray-300 rounded-lg px-2.5 py-1.5"
+              >
+                <option value="ALL">All</option>
+                <option value="ACTIVE">Active</option>
+                <option value="INACTIVE">Inactive</option>
+              </select>
+            </div>
+            <div>
+              <label className="block font-semibold text-gray-600 mb-1">Sort By</label>
+              <select
+                value={buyerFilters.sortBy}
+                onChange={(e) => setBuyerFilters({ ...buyerFilters, sortBy: e.target.value })}
+                className="w-full border border-gray-300 rounded-lg px-2.5 py-1.5"
+              >
+                <option value="lastPurchaseDate">Last Purchase</option>
+                <option value="totalPurchases">Total Purchases</option>
+                <option value="totalOutstanding">Outstanding Due</option>
+                <option value="totalPaid">Total Paid</option>
+                <option value="businessName">Buyer Name</option>
+              </select>
+            </div>
+            <div className="flex items-end pb-1">
+              <label className="inline-flex items-center gap-2 font-semibold text-gray-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={buyerFilters.outstandingOnly}
+                  onChange={(e) => setBuyerFilters({ ...buyerFilters, outstandingOnly: e.target.checked })}
+                />
+                Outstanding Dues Only
+              </label>
+            </div>
+          </div>
+
+          {/* Buyers Table */}
+          <div className="bg-white border border-gray-200 rounded-xl overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs text-left">
+                <thead className="bg-[#064D2B] text-white font-semibold">
+                  <tr>
+                    <th className="px-3 py-3">Buyer Name</th>
+                    <th className="px-3 py-3">Mobile</th>
+                    <th className="px-3 py-3">Area</th>
+                    <th className="px-3 py-3 text-right">Total Purchases</th>
+                    <th className="px-3 py-3 text-right">Total Paid</th>
+                    <th className="px-3 py-3 text-right">Total Outstanding</th>
+                    <th className="px-3 py-3 text-right">Boxes</th>
+                    <th className="px-3 py-3">Last Purchase</th>
+                    <th className="px-3 py-3">Status</th>
+                    <th className="px-3 py-3 text-center">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-gray-100">
+                  {loading ? (
+                    <tr><td colSpan={10} className="px-4 py-8 text-center text-gray-500">Loading buyers...</td></tr>
+                  ) : allBuyersList.length === 0 ? (
+                    <tr><td colSpan={10} className="px-4 py-8 text-center text-gray-500">No buyers match the current filter.</td></tr>
+                  ) : (
+                    allBuyersList.map((b: any) => (
+                      <tr key={b.id} className="hover:bg-gray-50">
+                        <td className="px-3 py-2.5">
+                          <button
+                            onClick={() => openBuyerDetail(b.id)}
+                            className="font-bold text-[#064D2B] hover:underline text-left cursor-pointer"
+                          >
+                            {b.businessName}
+                          </button>
+                          <div className="text-[10px] text-gray-500">{b.buyerCode} · {b.contactPerson}</div>
+                        </td>
+                        <td className="px-3 py-2.5 font-medium text-gray-700">{b.mobile}</td>
+                        <td className="px-3 py-2.5 text-gray-600">{b.area || b.city || '—'}</td>
+                        <td className="px-3 py-2.5 text-right font-bold">{fmtCurrency(b.totalPurchases)}</td>
+                        <td className="px-3 py-2.5 text-right text-emerald-700 font-semibold">{fmtCurrency(b.totalPaid)}</td>
+                        <td className="px-3 py-2.5 text-right text-red-700 font-bold">{fmtCurrency(b.totalOutstanding)}</td>
+                        <td className="px-3 py-2.5 text-right">{b.totalBoxesPurchased || 0}</td>
+                        <td className="px-3 py-2.5 text-gray-600 whitespace-nowrap">{fmtDate(b.lastPurchaseDate)}</td>
+                        <td className="px-3 py-2.5">
+                          <span className={`px-2 py-0.5 rounded text-[10px] font-bold border ${badgeClass(b.status)}`}>
+                            {b.status}
+                          </span>
+                        </td>
+                        <td className="px-3 py-2.5 text-center whitespace-nowrap">
+                          <div className="inline-flex items-center gap-1">
+                            <button
+                              onClick={() => openBuyerDetail(b.id)}
+                              title="Full Buyer Detail View"
+                              className="p-1.5 rounded border border-gray-300 hover:bg-gray-100 text-gray-700 cursor-pointer"
+                            >
+                              <Eye size={13} />
+                            </button>
+                            <button
+                              onClick={() => openRecordSale(b.id)}
+                              title="Record Sale"
+                              className="p-1.5 rounded border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 cursor-pointer"
+                            >
+                              <Plus size={13} />
+                            </button>
+                            <button
+                              onClick={() => openRecordPayment(b.id)}
+                              title="Record Payment"
+                              className="p-1.5 rounded border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-800 cursor-pointer"
+                            >
+                              <IndianRupee size={13} />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 2. ADD BUYER */}
+      {section === 'Add Buyer' && (
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+          <form onSubmit={handleCreateBuyer} className="lg:col-span-2 bg-white border border-gray-200 rounded-xl p-5 space-y-4 text-xs">
+            <h2 className="text-base font-bold text-gray-900 border-b border-gray-200 pb-2">
+              Register New SAFAL Buyer &amp; Issue Portal Login
+            </h2>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block font-semibold text-gray-700 mb-1">Buyer / Business Name *</label>
+                <input
+                  type="text"
+                  required
+                  value={addForm.businessName}
+                  onChange={(e) => setAddForm({ ...addForm, businessName: e.target.value })}
+                  placeholder="e.g. Sri Venkateswara Fruit Traders"
+                  className="w-full border border-gray-300 rounded-lg px-3 py-2"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-gray-700 mb-1">Owner / Contact Person *</label>
+                <input
+                  type="text"
+                  required
+                  value={addForm.contactPerson}
+                  onChange={(e) => setAddForm({ ...addForm, contactPerson: e.target.value })}
+                  placeholder="e.g. Srinivas Rao"
+                  className="w-full border border-gray-300 rounded-lg px-3 py-2"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-gray-700 mb-1">Mobile Number (Unique Login ID) *</label>
+                <input
+                  type="text"
+                  required
+                  value={addForm.mobile}
+                  onChange={(e) => setAddForm({ ...addForm, mobile: e.target.value })}
+                  placeholder="e.g. 9876543210"
+                  className="w-full border border-gray-300 rounded-lg px-3 py-2"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-gray-700 mb-1">Email Address</label>
+                <input
+                  type="email"
+                  value={addForm.email}
+                  onChange={(e) => setAddForm({ ...addForm, email: e.target.value })}
+                  placeholder="buyer@company.com"
+                  className="w-full border border-gray-300 rounded-lg px-3 py-2"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-gray-700 mb-1">Area / Market</label>
+                <input
+                  type="text"
+                  value={addForm.area}
+                  onChange={(e) => setAddForm({ ...addForm, area: e.target.value })}
+                  placeholder="e.g. Batasingaram Fruit Market"
+                  className="w-full border border-gray-300 rounded-lg px-3 py-2"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-gray-700 mb-1">City</label>
+                <input
+                  type="text"
+                  value={addForm.city}
+                  onChange={(e) => setAddForm({ ...addForm, city: e.target.value })}
+                  placeholder="e.g. Hyderabad"
+                  className="w-full border border-gray-300 rounded-lg px-3 py-2"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <label className="block font-semibold text-gray-700 mb-1">Business Address</label>
+                <input
+                  type="text"
+                  value={addForm.address}
+                  onChange={(e) => setAddForm({ ...addForm, address: e.target.value })}
+                  placeholder="Shop #, Mandi Yard, Road, Landmark"
+                  className="w-full border border-gray-300 rounded-lg px-3 py-2"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-gray-700 mb-1">GST Number (Optional)</label>
+                <input
+                  type="text"
+                  value={addForm.gstNumber}
+                  onChange={(e) => setAddForm({ ...addForm, gstNumber: e.target.value.toUpperCase() })}
+                  placeholder="e.g. 36AABCS1429M1Z5"
+                  className="w-full border border-gray-300 rounded-lg px-3 py-2 uppercase"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-gray-700 mb-1">Buyer Category</label>
+                <select
+                  value={addForm.category}
+                  onChange={(e) => setAddForm({ ...addForm, category: e.target.value })}
+                  className="w-full border border-gray-300 rounded-lg px-3 py-2"
+                >
+                  <option value="WHOLESALER">Wholesaler</option>
+                  <option value="RETAILER">Retailer</option>
+                  <option value="DISTRIBUTOR">Distributor</option>
+                  <option value="SUPERMARKET">Supermarket / Chain</option>
+                  <option value="EXPORTER">Exporter</option>
+                  <option value="OTHER">Other</option>
+                </select>
+              </div>
+              <div>
+                <label className="block font-semibold text-gray-700 mb-1">Account Status</label>
+                <select
+                  value={addForm.status}
+                  onChange={(e) => setAddForm({ ...addForm, status: e.target.value })}
+                  className="w-full border border-gray-300 rounded-lg px-3 py-2"
+                >
+                  <option value="ACTIVE">Active (Login Enabled)</option>
+                  <option value="INACTIVE">Inactive (Suspended)</option>
+                </select>
+              </div>
+              <div>
+                <label className="block font-semibold text-gray-700 mb-1">Registration Date</label>
+                <input
+                  type="date"
+                  value={addForm.registrationDate}
+                  onChange={(e) => setAddForm({ ...addForm, registrationDate: e.target.value })}
+                  className="w-full border border-gray-300 rounded-lg px-3 py-2"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-gray-700 mb-1">Assigned Staff (Optional)</label>
+                <select
+                  value={addForm.assignedEmployeeId}
+                  onChange={(e) => setAddForm({ ...addForm, assignedEmployeeId: e.target.value })}
+                  className="w-full border border-gray-300 rounded-lg px-3 py-2"
+                >
+                  <option value="">-- Central / Unassigned --</option>
+                  {employees.map((emp: any) => (
+                    <option key={emp.id} value={emp.id}>
+                      {emp.fullName} ({emp.employeeId})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block font-semibold text-gray-700 mb-1">Initial Portal Password (default: buyer1234)</label>
+                <input
+                  type="text"
+                  minLength={6}
+                  value={addForm.password}
+                  onChange={(e) => setAddForm({ ...addForm, password: e.target.value })}
+                  placeholder="Min 6 chars or leave blank for buyer1234"
+                  className="w-full border border-gray-300 rounded-lg px-3 py-2"
+                />
+              </div>
+            </div>
+
+            <div className="pt-2 flex justify-end gap-2">
+              <button
+                type="submit"
+                disabled={submitting}
+                className="px-4 py-2 rounded-lg bg-[#064D2B] hover:bg-[#087A3E] text-white font-semibold cursor-pointer disabled:opacity-60"
+              >
+                {submitting ? 'Creating Buyer...' : 'Register Buyer Account'}
+              </button>
+            </div>
+          </form>
+
+          <div className="space-y-4">
+            {createdCredentials ? (
+              <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-4 text-xs space-y-2">
+                <div className="font-bold text-[#064D2B] flex items-center gap-1.5 text-sm">
+                  <CheckCircle2 size={16} /> Buyer Credentials Ready
+                </div>
+                <p className="text-gray-700">Share these read-only portal login details with the buyer:</p>
+                <div className="bg-white border border-emerald-200 rounded-lg p-3 space-y-1 font-mono text-[11px]">
+                  <div>Buyer Code: <strong>{createdCredentials.buyerCode}</strong></div>
+                  <div>Login Email: <strong>{createdCredentials.loginEmail}</strong></div>
+                  <div>Mobile Login: <strong>{createdCredentials.mobile}</strong></div>
+                  <div>Password: <strong>{createdCredentials.temporaryPassword}</strong></div>
+                </div>
+              </div>
+            ) : (
+              <div className="bg-white border border-gray-200 rounded-xl p-4 text-xs text-gray-600 space-y-2">
+                <h3 className="font-bold text-gray-900">Duplicate Protection &amp; Access Rules</h3>
+                <ul className="list-disc pl-4 space-y-1">
+                  <li>Mobile numbers and login emails are checked for duplicates before account creation.</li>
+                  <li>Buyers can log in using their Buyer Code (e.g. BUYER-450), mobile number, or email.</li>
+                  <li>Buyers get read-only access strictly to their own bills, payments, dues, and fruit purchases.</li>
+                </ul>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* 3. BUYER ACCOUNTS */}
+      {section === 'Buyer Accounts' && (
+        <div className="bg-white border border-gray-200 rounded-xl overflow-hidden">
+          <div className="px-4 py-3 border-b border-gray-200 flex items-center justify-between">
+            <h2 className="text-sm font-bold text-gray-900">Buyer Portal Credentials &amp; Account Status</h2>
+            <button onClick={loadBuyersList} className="text-xs font-semibold text-[#064D2B] cursor-pointer flex items-center gap-1">
+              <RefreshCw size={12} /> Refresh
+            </button>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs text-left">
+              <thead className="bg-[#064D2B] text-white font-semibold">
+                <tr>
+                  <th className="px-3 py-3">Buyer Code</th>
+                  <th className="px-3 py-3">Business &amp; Owner</th>
+                  <th className="px-3 py-3">Login Email / Mobile</th>
+                  <th className="px-3 py-3">Assigned Staff</th>
+                  <th className="px-3 py-3">Last Login</th>
+                  <th className="px-3 py-3">Status</th>
+                  <th className="px-3 py-3 text-center">Account Controls</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-gray-100">
+                {allBuyersList.map((b: any) => (
+                  <tr key={b.id} className="hover:bg-gray-50">
+                    <td className="px-3 py-2.5 font-bold text-[#064D2B]">{b.buyerCode}</td>
+                    <td className="px-3 py-2.5">
+                      <div className="font-bold text-gray-900">{b.businessName}</div>
+                      <div className="text-[10px] text-gray-500">{b.contactPerson} · {b.category}</div>
+                    </td>
+                    <td className="px-3 py-2.5">
+                      <div className="font-medium text-gray-800">{b.user?.email || b.email || '—'}</div>
+                      <div className="text-[10px] text-gray-500">{b.mobile}</div>
+                    </td>
+                    <td className="px-3 py-2.5 text-gray-700">{b.assignedEmployee?.fullName || 'Central Desk'}</td>
+                    <td className="px-3 py-2.5 text-gray-600">{fmtDate(b.user?.lastLoginAt)}</td>
+                    <td className="px-3 py-2.5">
+                      <span className={`px-2 py-0.5 rounded text-[10px] font-bold border ${badgeClass(b.status)}`}>
+                        {b.status}
+                      </span>
+                    </td>
+                    <td className="px-3 py-2.5 text-center whitespace-nowrap">
+                      <div className="inline-flex items-center gap-1.5">
+                        <button
+                          onClick={() => setEditingBuyer({ ...b, assignedEmployeeId: b.assignedEmployeeId || '' })}
+                          className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold rounded border border-gray-300 hover:bg-gray-100 cursor-pointer"
+                        >
+                          <Edit3 size={11} /> Edit
+                        </button>
+                        <button
+                          onClick={() => { setResetPwdBuyer(b); setNewPwdValue(''); }}
+                          className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold rounded border border-gray-300 hover:bg-gray-100 cursor-pointer"
+                        >
+                          <KeyRound size={11} /> Reset Password
+                        </button>
+                        <button
+                          onClick={() => handleToggleStatus(b)}
+                          className={`inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold rounded border cursor-pointer ${
+                            b.status === 'ACTIVE'
+                              ? 'border-red-300 text-red-700 hover:bg-red-50'
+                              : 'border-emerald-300 text-emerald-700 hover:bg-emerald-50'
+                          }`}
+                        >
+                          <Power size={11} /> {b.status === 'ACTIVE' ? 'Deactivate' : 'Activate'}
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* 4. BUYER TRANSACTIONS */}
+      {section === 'Buyer Transactions' && (
+        <div className="space-y-4">
+          <div className="bg-white border border-gray-200 rounded-xl p-4 grid grid-cols-1 sm:grid-cols-5 gap-3 text-xs">
+            <select
+              value={txFilters.buyerId}
+              onChange={(e) => setTxFilters({ ...txFilters, buyerId: e.target.value })}
+              className="border border-gray-300 rounded-lg px-2.5 py-1.5"
+            >
+              <option value="ALL">All Buyers</option>
+              {allBuyersList.map((b: any) => (
+                <option key={b.id} value={b.id}>{b.businessName} ({b.buyerCode})</option>
+              ))}
+            </select>
+            <input type="date" value={txFilters.fromDate} onChange={(e) => setTxFilters({ ...txFilters, fromDate: e.target.value })} className="border border-gray-300 rounded-lg px-2.5 py-1.5" />
+            <input type="date" value={txFilters.toDate} onChange={(e) => setTxFilters({ ...txFilters, toDate: e.target.value })} className="border border-gray-300 rounded-lg px-2.5 py-1.5" />
+            <select
+              value={txFilters.paymentStatus}
+              onChange={(e) => setTxFilters({ ...txFilters, paymentStatus: e.target.value })}
+              className="border border-gray-300 rounded-lg px-2.5 py-1.5"
+            >
+              <option value="ALL">All Payment Statuses</option>
+              <option value="PAID">Paid</option>
+              <option value="PARTIAL">Partial</option>
+              <option value="PENDING">Pending</option>
+              <option value="OVERDUE">Overdue</option>
+            </select>
+            <input
+              type="text"
+              placeholder="Search bill # or fruit..."
+              value={txFilters.search}
+              onChange={(e) => setTxFilters({ ...txFilters, search: e.target.value })}
+              className="border border-gray-300 rounded-lg px-2.5 py-1.5"
+            />
+          </div>
+
+          <div className="bg-white border border-gray-200 rounded-xl overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs text-left">
+                <thead className="bg-[#064D2B] text-white font-semibold">
+                  <tr>
+                    <th className="px-3 py-3">Bill / Txn #</th>
+                    <th className="px-3 py-3">Buyer</th>
+                    <th className="px-3 py-3">Date</th>
+                    <th className="px-3 py-3">Fruits</th>
+                    <th className="px-3 py-3 text-right">Boxes</th>
+                    <th className="px-3 py-3 text-right">Total</th>
+                    <th className="px-3 py-3 text-right">Paid</th>
+                    <th className="px-3 py-3 text-right">Due</th>
+                    <th className="px-3 py-3">Status</th>
+                    <th className="px-3 py-3 text-center">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-gray-100">
+                  {(transactionsResp?.transactions || []).map((t: any) => (
+                    <tr key={`${t.buyerId}-${t.id}`} className="hover:bg-gray-50">
+                      <td className="px-3 py-2.5 font-bold text-[#064D2B] whitespace-nowrap">{t.billNumber}</td>
+                      <td className="px-3 py-2.5">
+                        <button onClick={() => openBuyerDetail(t.buyerId)} className="font-semibold text-gray-900 hover:underline cursor-pointer">
+                          {t.buyerName}
+                        </button>
+                        <div className="text-[10px] text-gray-500">{t.buyerCode}</div>
+                      </td>
+                      <td className="px-3 py-2.5 text-gray-600 whitespace-nowrap">{fmtDate(t.date)}</td>
+                      <td className="px-3 py-2.5 max-w-[180px] truncate">{t.fruitsSummary}</td>
+                      <td className="px-3 py-2.5 text-right">{t.totalBoxes}</td>
+                      <td className="px-3 py-2.5 text-right font-bold">{fmtCurrency(t.totalAmount)}</td>
+                      <td className="px-3 py-2.5 text-right text-emerald-700 font-semibold">{fmtCurrency(t.amountPaid)}</td>
+                      <td className="px-3 py-2.5 text-right text-red-700 font-bold">{fmtCurrency(t.outstandingBalance)}</td>
+                      <td className="px-3 py-2.5">
+                        <span className={`px-2 py-0.5 rounded text-[10px] font-bold border ${badgeClass(t.paymentStatus)}`}>{t.paymentStatus}</span>
+                      </td>
+                      <td className="px-3 py-2.5 text-center whitespace-nowrap">
+                        <div className="inline-flex items-center gap-1.5">
+                          {(t.billProofUrl || (t.payments || []).some((p: any) => p.proofUrl)) && (
+                            <button
+                              onClick={() => {
+                                const list: any[] = [];
+                                if (t.billProofUrl) {
+                                  list.push({
+                                    id: `bill-${t.id}`,
+                                    url: t.billProofUrl,
+                                    amount: t.totalAmount,
+                                    paymentMode: 'BILL_COPY',
+                                    notes: `Bill Proof for ${t.billNumber}`,
+                                    submittedBy: t.recordedBy || 'SAFAL Billing',
+                                    submittedAt: t.date,
+                                  });
+                                }
+                                for (const p of t.payments || []) {
+                                  if (p.proofUrl) {
+                                    list.push({
+                                      id: p.id,
+                                      url: p.proofUrl,
+                                      amount: p.amountPaid,
+                                      paymentMode: p.paymentMode,
+                                      reference: p.referenceNumber || p.paymentRef,
+                                      notes: p.remarks || `Payment ${p.paymentRef}`,
+                                      submittedBy: p.recordedByName,
+                                      submittedAt: p.paymentDate,
+                                    });
+                                  }
+                                }
+                                setProofViewer({
+                                  proofUrl: list[0]?.url || null,
+                                  orderNumber: t.billNumber,
+                                  supplierName: t.buyerName,
+                                  amount: t.amountPaid,
+                                  pendingAmount: t.outstandingBalance,
+                                  proofs: list,
+                                });
+                              }}
+                              className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold rounded border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 cursor-pointer"
+                            >
+                              <ImageIcon size={11} /> Proof
+                            </button>
+                          )}
+                          {t.outstandingBalance > 0.01 && t.invoiceId && (
+                            <button
+                              onClick={() => openRecordPayment(t.buyerId, t.invoiceId, String(t.outstandingBalance))}
+                              className="px-2 py-1 text-[11px] font-semibold rounded bg-[#064D2B] text-white hover:bg-[#087A3E] cursor-pointer"
+                            >
+                              Collect Pay
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 5. BUYER BILLS & INVOICES */}
+      {section === 'Buyer Bills & Invoices' && (
+        <div className="space-y-4">
+          <div className="bg-white border border-gray-200 rounded-xl p-4 grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+            <select
+              value={billFilters.buyerId}
+              onChange={(e) => setBillFilters({ ...billFilters, buyerId: e.target.value })}
+              className="border border-gray-300 rounded-lg px-2.5 py-1.5"
+            >
+              <option value="ALL">All Buyers</option>
+              {allBuyersList.map((b: any) => (
+                <option key={b.id} value={b.id}>{b.businessName} ({b.buyerCode})</option>
+              ))}
+            </select>
+            <select
+              value={billFilters.status}
+              onChange={(e) => setBillFilters({ ...billFilters, status: e.target.value })}
+              className="border border-gray-300 rounded-lg px-2.5 py-1.5"
+            >
+              <option value="ALL">All Invoice Statuses</option>
+              <option value="PENDING">Pending</option>
+              <option value="PARTIALLY_PAID">Partially Paid</option>
+              <option value="PAID">Paid</option>
+              <option value="OVERDUE">Overdue</option>
+            </select>
+            <input
+              type="text"
+              placeholder="Search Invoice # or Party..."
+              value={billFilters.search}
+              onChange={(e) => setBillFilters({ ...billFilters, search: e.target.value })}
+              className="border border-gray-300 rounded-lg px-2.5 py-1.5"
+            />
+          </div>
+
+          <div className="bg-white border border-gray-200 rounded-xl overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs text-left">
+                <thead className="bg-[#064D2B] text-white font-semibold">
+                  <tr>
+                    <th className="px-3 py-3">Invoice #</th>
+                    <th className="px-3 py-3">Buyer</th>
+                    <th className="px-3 py-3">Bill Date</th>
+                    <th className="px-3 py-3">Due Date</th>
+                    <th className="px-3 py-3 text-right">Grand Total</th>
+                    <th className="px-3 py-3 text-right">Paid</th>
+                    <th className="px-3 py-3 text-right">Balance Due</th>
+                    <th className="px-3 py-3">Status</th>
+                    <th className="px-3 py-3 text-center">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-gray-100">
+                  {(billsResp?.bills || []).map((inv: any) => (
+                    <tr key={inv.id} className="hover:bg-gray-50">
+                      <td className="px-3 py-2.5 font-bold text-[#064D2B]">{inv.invoiceNumber}</td>
+                      <td className="px-3 py-2.5 font-semibold text-gray-800">{inv.buyer?.businessName || inv.partyName}</td>
+                      <td className="px-3 py-2.5 text-gray-600">{fmtDate(inv.invoiceDate)}</td>
+                      <td className="px-3 py-2.5 text-gray-600">{fmtDate(inv.dueDate)}</td>
+                      <td className="px-3 py-2.5 text-right font-bold">{fmtCurrency(inv.grandTotal)}</td>
+                      <td className="px-3 py-2.5 text-right text-emerald-700 font-semibold">{fmtCurrency(inv.amountPaid)}</td>
+                      <td className="px-3 py-2.5 text-right text-red-700 font-bold">{fmtCurrency(inv.balanceDue)}</td>
+                      <td className="px-3 py-2.5">
+                        <span className={`px-2 py-0.5 rounded text-[10px] font-bold border ${badgeClass(inv.status)}`}>{inv.status}</span>
+                      </td>
+                      <td className="px-3 py-2.5 text-center whitespace-nowrap">
+                        <div className="inline-flex items-center gap-1.5">
+                          {(inv.billProofUrl || (inv.payments || []).some((p: any) => p.proofUrl)) && (
+                            <button
+                              onClick={() => {
+                                const list: any[] = [];
+                                if (inv.billProofUrl) {
+                                  list.push({
+                                    id: `bill-${inv.id}`,
+                                    url: inv.billProofUrl,
+                                    amount: inv.grandTotal,
+                                    paymentMode: 'BILL_COPY',
+                                    notes: `Bill Proof for ${inv.invoiceNumber}`,
+                                    submittedBy: inv.createdByName || 'SAFAL Billing',
+                                    submittedAt: inv.invoiceDate,
+                                  });
+                                }
+                                for (const p of inv.payments || []) {
+                                  if (p.proofUrl) {
+                                    list.push({
+                                      id: p.id,
+                                      url: p.proofUrl,
+                                      amount: p.amountPaid,
+                                      paymentMode: p.paymentMode,
+                                      reference: p.referenceNumber || p.paymentRef,
+                                      notes: p.remarks || `Payment ${p.paymentRef}`,
+                                      submittedBy: p.recordedByName,
+                                      submittedAt: p.paymentDate,
+                                    });
+                                  }
+                                }
+                                setProofViewer({
+                                  proofUrl: list[0]?.url || null,
+                                  orderNumber: inv.invoiceNumber,
+                                  supplierName: inv.buyer?.businessName || inv.partyName,
+                                  amount: inv.amountPaid,
+                                  pendingAmount: inv.balanceDue,
+                                  proofs: list,
+                                });
+                              }}
+                              className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold rounded border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 cursor-pointer"
+                            >
+                              <ImageIcon size={11} /> Proof
+                            </button>
+                          )}
+                          <button
+                            onClick={() => window.open(api.downloadBuyerBillPdfUrl(inv.id, true), '_blank', 'noopener,noreferrer')}
+                            className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold rounded border border-gray-300 hover:bg-gray-100 cursor-pointer"
+                          >
+                            <Download size={11} /> PDF
+                          </button>
+                          {Number(inv.balanceDue || 0) > 0.01 && (
+                            <button
+                              onClick={() => openRecordPayment(inv.buyerId, inv.id, String(inv.balanceDue))}
+                              className="px-2 py-1 text-[11px] font-semibold rounded bg-[#064D2B] text-white cursor-pointer"
+                            >
+                              Record Pay
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 6. BUYER PAYMENTS */}
+      {section === 'Buyer Payments' && (
+        <div className="space-y-4">
+          <div className="bg-white border border-gray-200 rounded-xl p-4 grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+            <select
+              value={payFilters.buyerId}
+              onChange={(e) => setPayFilters({ ...payFilters, buyerId: e.target.value })}
+              className="border border-gray-300 rounded-lg px-2.5 py-1.5"
+            >
+              <option value="ALL">All Buyers</option>
+              {allBuyersList.map((b: any) => (
+                <option key={b.id} value={b.id}>{b.businessName} ({b.buyerCode})</option>
+              ))}
+            </select>
+            <select
+              value={payFilters.paymentMode}
+              onChange={(e) => setPayFilters({ ...payFilters, paymentMode: e.target.value })}
+              className="border border-gray-300 rounded-lg px-2.5 py-1.5"
+            >
+              <option value="ALL">All Payment Modes</option>
+              <option value="BANK_TRANSFER">Bank Transfer</option>
+              <option value="UPI">UPI</option>
+              <option value="CASH">Cash</option>
+              <option value="CHEQUE">Cheque</option>
+              <option value="RTGS">RTGS</option>
+              <option value="NEFT">NEFT</option>
+            </select>
+            <input
+              type="text"
+              placeholder="Search ref, bill #, or buyer..."
+              value={payFilters.search}
+              onChange={(e) => setPayFilters({ ...payFilters, search: e.target.value })}
+              className="border border-gray-300 rounded-lg px-2.5 py-1.5"
+            />
+          </div>
+
+          <div className="bg-white border border-gray-200 rounded-xl overflow-hidden">
+            <div className="px-4 py-3 border-b border-gray-200 flex justify-between items-center">
+              <h2 className="text-sm font-bold text-gray-900">Buyer Payments Ledger</h2>
+              <span className="text-xs font-bold text-emerald-700">Total Collected: {fmtCurrency(paymentsResp?.totalCollected)}</span>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs text-left">
+                <thead className="bg-[#064D2B] text-white font-semibold">
+                  <tr>
+                    <th className="px-3 py-3">Date</th>
+                    <th className="px-3 py-3">Payment Ref</th>
+                    <th className="px-3 py-3">Buyer</th>
+                    <th className="px-3 py-3">Related Bill</th>
+                    <th className="px-3 py-3 text-right">Amount Paid</th>
+                    <th className="px-3 py-3">Mode</th>
+                    <th className="px-3 py-3">Recorded By</th>
+                    <th className="px-3 py-3">Remarks</th>
+                    <th className="px-3 py-3 text-center">Proof</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-gray-100">
+                  {(paymentsResp?.payments || []).map((p: any) => (
+                    <tr key={p.id} className="hover:bg-gray-50">
+                      <td className="px-3 py-2.5 text-gray-600 whitespace-nowrap">{fmtDate(p.paymentDate)}</td>
+                      <td className="px-3 py-2.5">
+                        <span className="font-bold text-gray-900">{p.paymentRef}</span>
+                        {p.referenceNumber && <div className="text-[10px] text-gray-500">UTR: {p.referenceNumber}</div>}
+                      </td>
+                      <td className="px-3 py-2.5 font-semibold text-gray-800">{p.buyerName} ({p.buyerCode})</td>
+                      <td className="px-3 py-2.5 font-semibold text-[#064D2B]">{p.relatedBill}</td>
+                      <td className="px-3 py-2.5 text-right font-bold text-emerald-700">{fmtCurrency(p.amountPaid)}</td>
+                      <td className="px-3 py-2.5">{p.paymentMode}</td>
+                      <td className="px-3 py-2.5">{p.recordedByName}</td>
+                      <td className="px-3 py-2.5 text-gray-600">{p.remarks || '—'}</td>
+                      <td className="px-3 py-2.5 text-center whitespace-nowrap">
+                        {p.proofUrl ? (
+                          <button
+                            onClick={() =>
+                              setProofViewer({
+                                proofUrl: p.proofUrl,
+                                orderNumber: `${p.paymentRef} (${p.relatedBill})`,
+                                supplierName: `${p.buyerName} (${p.buyerCode})`,
+                                amount: p.amountPaid,
+                                paymentMode: p.paymentMode,
+                                notes: p.remarks || `UTR / Ref: ${p.referenceNumber || p.paymentRef}`,
+                              })
+                            }
+                            className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold rounded border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 cursor-pointer"
+                          >
+                            <ImageIcon size={11} /> View Proof
+                          </button>
+                        ) : (
+                          <span className="text-[11px] text-gray-400">—</span>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 7. OUTSTANDING DUES */}
+      {section === 'Outstanding Dues' && (
+        <div className="space-y-4">
+          <div className="bg-white border border-gray-200 rounded-xl p-5 flex items-center justify-between">
+            <div>
+              <span className="text-xs font-bold uppercase text-gray-500">Consolidated Buyer Outstanding Dues</span>
+              <p className="text-3xl font-extrabold text-red-700 mt-1">{fmtCurrency(duesResp?.totalOutstanding)}</p>
+              <p className="text-xs text-gray-500 mt-1">Across {duesResp?.buyersWithDuesCount || 0} buyers with unpaid balances</p>
+            </div>
+            <button
+              onClick={() => openRecordPayment()}
+              className="px-4 py-2 text-xs font-semibold rounded-lg bg-[#064D2B] text-white hover:bg-[#087A3E] cursor-pointer"
+            >
+              + Record Payment
+            </button>
+          </div>
+
+          <div className="bg-white border border-gray-200 rounded-xl overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs text-left">
+                <thead className="bg-[#064D2B] text-white font-semibold">
+                  <tr>
+                    <th className="px-3 py-3">Bill #</th>
+                    <th className="px-3 py-3">Buyer</th>
+                    <th className="px-3 py-3">Bill Date</th>
+                    <th className="px-3 py-3">Due Date</th>
+                    <th className="px-3 py-3 text-right">Original Amount</th>
+                    <th className="px-3 py-3 text-right">Paid</th>
+                    <th className="px-3 py-3 text-right">Outstanding</th>
+                    <th className="px-3 py-3">Status</th>
+                    <th className="px-3 py-3 text-center">Action</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-gray-100">
+                  {(duesResp?.dueBills || []).map((d: any) => (
+                    <tr key={`${d.buyerId}-${d.id}`} className="hover:bg-gray-50">
+                      <td className="px-3 py-2.5 font-bold text-[#064D2B]">{d.billNumber}</td>
+                      <td className="px-3 py-2.5 font-semibold">{d.buyerName} ({d.buyerCode})</td>
+                      <td className="px-3 py-2.5 text-gray-600">{fmtDate(d.date)}</td>
+                      <td className="px-3 py-2.5 text-gray-600">{fmtDate(d.dueDate)}</td>
+                      <td className="px-3 py-2.5 text-right">{fmtCurrency(d.totalAmount)}</td>
+                      <td className="px-3 py-2.5 text-right text-emerald-700">{fmtCurrency(d.amountPaid)}</td>
+                      <td className="px-3 py-2.5 text-right font-bold text-red-700">{fmtCurrency(d.outstandingBalance)}</td>
+                      <td className="px-3 py-2.5">
+                        <span className={`px-2 py-0.5 rounded text-[10px] font-bold border ${badgeClass(d.paymentStatus)}`}>{d.paymentStatus}</span>
+                      </td>
+                      <td className="px-3 py-2.5 text-center">
+                        <button
+                          onClick={() => openRecordPayment(d.buyerId, d.invoiceId || '', String(d.outstandingBalance))}
+                          className="px-2.5 py-1 text-[11px] font-semibold rounded bg-[#064D2B] text-white cursor-pointer"
+                        >
+                          Collect Payment
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 8. BUYER BUSINESS REPORTS & 9. BUYER ANALYTICS */}
+      {(section === 'Buyer Business Reports' || section === 'Buyer Analytics') && (
+        <div className="space-y-5">
+          {/* Date & Area Filters */}
+          <div className="bg-white border border-gray-200 rounded-xl p-4 flex flex-wrap items-end justify-between gap-3 text-xs">
+            <div className="flex flex-wrap items-center gap-2">
+              <div>
+                <label className="block font-semibold text-gray-600 mb-1">From Date</label>
+                <input
+                  type="date"
+                  value={analyticsFilter.fromDate}
+                  onChange={(e) => setAnalyticsFilter({ ...analyticsFilter, fromDate: e.target.value })}
+                  className="border border-gray-300 rounded-lg px-2.5 py-1.5"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-gray-600 mb-1">To Date</label>
+                <input
+                  type="date"
+                  value={analyticsFilter.toDate}
+                  onChange={(e) => setAnalyticsFilter({ ...analyticsFilter, toDate: e.target.value })}
+                  className="border border-gray-300 rounded-lg px-2.5 py-1.5"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-gray-600 mb-1">Area</label>
+                <select
+                  value={analyticsFilter.area}
+                  onChange={(e) => setAnalyticsFilter({ ...analyticsFilter, area: e.target.value })}
+                  className="border border-gray-300 rounded-lg px-2.5 py-1.5"
+                >
+                  <option value="ALL">All Areas</option>
+                  {(buyersResp?.areas || []).map((a: string) => (
+                    <option key={a} value={a}>{a}</option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap gap-2">
+              <button
+                onClick={() =>
+                  exportCsv(
+                    'SAFAL_Buyer_Ledger_Report.csv',
+                    ['Code', 'Business Name', 'Owner', 'Mobile', 'Area', 'Status', 'Total Sales', 'Total Paid', 'Outstanding', 'Boxes', 'Orders', 'Last Purchase'],
+                    (analyticsResp?.buyerMetrics || []).map((b: any) => [
+                      b.buyerCode, b.businessName, b.contactPerson, b.mobile, b.area, b.status,
+                      b.totalPurchases, b.totalPaid, b.outstandingBalance, b.totalBoxes, b.transactionsCount, fmtDate(b.lastPurchaseDate),
+                    ])
+                  )
+                }
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#064D2B] text-white font-semibold cursor-pointer"
+              >
+                <Download size={13} /> Export Buyers CSV
+              </button>
+              <button
+                onClick={() =>
+                  exportCsv(
+                    'SAFAL_Fruit_Demand_Report.csv',
+                    ['Fruit', 'Variety', 'Boxes Sold', 'Weight (kg)', 'Total Value', 'Buyers Count'],
+                    (analyticsResp?.fruitWiseDemand || []).map((f: any) => [
+                      f.fruitName, f.variety, f.totalBoxes, f.totalWeightKg, f.totalValue, f.buyersCount,
+                    ])
+                  )
+                }
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-gray-300 bg-white text-gray-700 font-semibold cursor-pointer"
+              >
+                <Download size={13} /> Export Fruit Report CSV
+              </button>
+            </div>
+          </div>
+
+          {/* KPI Grid */}
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+            <div className="bg-white border border-gray-200 rounded-xl p-4">
+              <span className="text-xs font-semibold text-gray-500">Total Buyer Sales</span>
+              <p className="text-2xl font-bold text-gray-900 mt-1">{fmtCurrency(analyticsResp?.kpis?.totalBuyerSales)}</p>
+              <p className="text-[11px] text-gray-500 mt-1">{analyticsResp?.kpis?.totalBoxesSold || 0} boxes supplied</p>
+            </div>
+            <div className="bg-white border border-gray-200 rounded-xl p-4">
+              <span className="text-xs font-semibold text-gray-500">Total Collected</span>
+              <p className="text-2xl font-bold text-emerald-700 mt-1">{fmtCurrency(analyticsResp?.kpis?.totalCollected)}</p>
+            </div>
+            <div className="bg-white border border-gray-200 rounded-xl p-4">
+              <span className="text-xs font-semibold text-gray-500">Total Outstanding</span>
+              <p className="text-2xl font-bold text-red-700 mt-1">{fmtCurrency(analyticsResp?.kpis?.totalOutstanding)}</p>
+            </div>
+            <div className="bg-white border border-gray-200 rounded-xl p-4">
+              <span className="text-xs font-semibold text-gray-500">Buyers Status Mix</span>
+              <p className="text-xl font-bold text-gray-900 mt-1">
+                {analyticsResp?.kpis?.activeBuyers || 0} Active / {analyticsResp?.kpis?.inactiveBuyersCount || 0} Inactive
+              </p>
+              <p className="text-[11px] text-gray-500 mt-1">{analyticsResp?.kpis?.repeatBuyersCount || 0} repeat buyers</p>
+            </div>
+          </div>
+
+          {/* Charts / Tables Grid */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+            {/* Top Buyers */}
+            <div className="bg-white border border-gray-200 rounded-xl p-4">
+              <h3 className="text-sm font-bold text-gray-900 mb-3">Top Buyers by Purchase Value</h3>
+              <div className="overflow-x-auto">
+                <table className="w-full text-xs text-left">
+                  <thead className="bg-gray-50 text-gray-600 font-semibold border-b border-gray-200">
+                    <tr>
+                      <th className="px-2.5 py-2">Buyer</th>
+                      <th className="px-2.5 py-2">Area</th>
+                      <th className="px-2.5 py-2 text-right">Sales</th>
+                      <th className="px-2.5 py-2 text-right">Due</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-gray-100">
+                    {(analyticsResp?.topBuyers || []).map((b: any) => (
+                      <tr key={b.id} className="hover:bg-gray-50">
+                        <td className="px-2.5 py-2 font-semibold text-[#064D2B] cursor-pointer" onClick={() => openBuyerDetail(b.id)}>
+                          {b.businessName}
+                        </td>
+                        <td className="px-2.5 py-2 text-gray-600">{b.area}</td>
+                        <td className="px-2.5 py-2 text-right font-bold">{fmtCurrency(b.totalPurchases)}</td>
+                        <td className="px-2.5 py-2 text-right text-red-700">{fmtCurrency(b.outstandingBalance)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            {/* Area-Wise Buyers & Sales */}
+            <div className="bg-white border border-gray-200 rounded-xl p-4">
+              <h3 className="text-sm font-bold text-gray-900 mb-3">Area-Wise Buyers &amp; Sales</h3>
+              <div className="overflow-x-auto">
+                <table className="w-full text-xs text-left">
+                  <thead className="bg-gray-50 text-gray-600 font-semibold border-b border-gray-200">
+                    <tr>
+                      <th className="px-2.5 py-2">Area / Market</th>
+                      <th className="px-2.5 py-2 text-right">Buyers</th>
+                      <th className="px-2.5 py-2 text-right">Sales</th>
+                      <th className="px-2.5 py-2 text-right">Collected</th>
+                      <th className="px-2.5 py-2 text-right">Due</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-gray-100">
+                    {(analyticsResp?.areaWiseSales || []).map((a: any) => (
+                      <tr key={a.area}>
+                        <td className="px-2.5 py-2 font-semibold text-gray-900">{a.area}</td>
+                        <td className="px-2.5 py-2 text-right">{a.buyersCount}</td>
+                        <td className="px-2.5 py-2 text-right font-bold">{fmtCurrency(a.totalSales)}</td>
+                        <td className="px-2.5 py-2 text-right text-emerald-700">{fmtCurrency(a.totalCollected)}</td>
+                        <td className="px-2.5 py-2 text-right text-red-700">{fmtCurrency(a.outstanding)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            {/* Fruit-Wise Sales Breakdown */}
+            <div className="bg-white border border-gray-200 rounded-xl p-4">
+              <h3 className="text-sm font-bold text-gray-900 mb-3">Fruit-Wise Sales Breakdown</h3>
+              <div className="space-y-2.5">
+                {(() => {
+                  const list = analyticsResp?.fruitWiseDemand || [];
+                  const max = Math.max(...list.map((f: any) => f.totalValue), 1);
+                  return list.slice(0, 10).map((f: any, idx: number) => (
+                    <div key={idx} className="text-xs">
+                      <div className="flex justify-between font-medium mb-1">
+                        <span>{f.fruitName} ({f.variety}) · {f.totalBoxes} boxes · {f.buyersCount} buyers</span>
+                        <span className="font-bold text-[#064D2B]">{fmtCurrency(f.totalValue)}</span>
+                      </div>
+                      <div className="h-2.5 bg-gray-100 rounded-full overflow-hidden">
+                        <div className="h-full bg-[#087A3E] rounded-full" style={{ width: `${Math.max(3, (f.totalValue / max) * 100)}%` }} />
+                      </div>
+                    </div>
+                  ));
+                })()}
+              </div>
+            </div>
+
+            {/* Monthly Sales Trend */}
+            <div className="bg-white border border-gray-200 rounded-xl p-4">
+              <h3 className="text-sm font-bold text-gray-900 mb-3">Monthly Buyer Sales Trend</h3>
+              <div className="overflow-x-auto">
+                <table className="w-full text-xs text-left">
+                  <thead className="bg-gray-50 text-gray-600 font-semibold border-b border-gray-200">
+                    <tr>
+                      <th className="px-2.5 py-2">Month</th>
+                      <th className="px-2.5 py-2 text-right">Boxes</th>
+                      <th className="px-2.5 py-2 text-right">Sales Value</th>
+                      <th className="px-2.5 py-2 text-right">Collected</th>
+                      <th className="px-2.5 py-2 text-right">Outstanding</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-gray-100">
+                    {(analyticsResp?.monthlySalesTrend || []).map((m: any) => (
+                      <tr key={m.month}>
+                        <td className="px-2.5 py-2 font-semibold">{m.label}</td>
+                        <td className="px-2.5 py-2 text-right">{m.boxes}</td>
+                        <td className="px-2.5 py-2 text-right font-bold">{fmtCurrency(m.sales)}</td>
+                        <td className="px-2.5 py-2 text-right text-emerald-700">{fmtCurrency(m.collected)}</td>
+                        <td className="px-2.5 py-2 text-right text-red-700">{fmtCurrency(m.outstanding)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* BUYER FULL DETAIL VIEW MODAL / DRAWER */}
+      {detailBuyerId && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-3 sm:p-5 overflow-y-auto">
+          <div className="bg-white rounded-xl max-w-5xl w-full p-5 shadow-2xl border border-gray-200 my-6 max-h-[92vh] overflow-y-auto">
+            {detailLoading && !detailData ? (
+              <div className="p-10 text-center text-sm text-gray-500">Loading complete buyer dossier...</div>
+            ) : detailData ? (
+              <div className="space-y-4">
+                {/* Top Header */}
+                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-gray-200 pb-3">
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <h2 className="text-lg font-bold text-gray-900">{detailData.buyer.businessName}</h2>
+                      <span className="px-2 py-0.5 text-[11px] font-bold rounded bg-emerald-50 text-[#064D2B] border border-emerald-200">
+                        {detailData.buyer.buyerCode}
+                      </span>
+                      <span className={`px-2 py-0.5 text-[11px] font-bold rounded border ${badgeClass(detailData.buyer.status)}`}>
+                        {detailData.buyer.status}
+                      </span>
+                    </div>
+                    <p className="text-xs text-gray-500 mt-1">
+                      Owner: {detailData.buyer.contactPerson} · {detailData.buyer.mobile} ·{' '}
+                      {[detailData.buyer.area, detailData.buyer.city].filter(Boolean).join(', ')}
+                      {detailData.buyer.assignedEmployee
+                        ? ` · Assigned Staff: ${detailData.buyer.assignedEmployee.fullName}`
+                        : ''}
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      onClick={() => openRecordSale(detailData.buyer.id)}
+                      className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-[#064D2B] text-white cursor-pointer"
+                    >
+                      + Sale / Bill
+                    </button>
+                    <button
+                      onClick={() => openRecordPayment(detailData.buyer.id)}
+                      className="px-3 py-1.5 text-xs font-semibold rounded-lg border border-[#064D2B] text-[#064D2B] cursor-pointer"
+                    >
+                      + Payment
+                    </button>
+                    <button onClick={() => setDetailBuyerId(null)} className="p-1.5 text-gray-400 hover:text-gray-700 cursor-pointer">
+                      <X size={18} />
+                    </button>
+                  </div>
+                </div>
+
+                {/* Date Range Filter for this Buyer */}
+                <div className="flex flex-wrap items-center justify-between gap-2 bg-gray-50 border border-gray-200 rounded-lg px-3 py-2 text-xs">
+                  <div className="flex flex-wrap gap-1.5">
+                    {(
+                      [
+                        ['overview', 'Overview & Monthly/Yearly'],
+                        ['purchases', 'Purchase History'],
+                        ['fruits', 'Fruit-Wise Breakdown'],
+                        ['bills', 'Bills & Invoices'],
+                        ['payments', 'Payments'],
+                        ['dues', 'Outstanding Dues'],
+                        ['timeline', 'Timeline & Activity Logs'],
+                      ] as const
+                    ).map(([k, lbl]) => (
+                      <button
+                        key={k}
+                        onClick={() => setDetailTab(k)}
+                        className={`px-2.5 py-1 rounded font-semibold cursor-pointer ${
+                          detailTab === k ? 'bg-[#064D2B] text-white' : 'text-gray-600 hover:bg-gray-200'
+                        }`}
+                      >
+                        {lbl}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <Calendar size={12} className="text-gray-400" />
+                    <input
+                      type="date"
+                      value={detailDateFilter.fromDate}
+                      onChange={(e) => {
+                        const next = { ...detailDateFilter, fromDate: e.target.value };
+                        setDetailDateFilter(next);
+                        openBuyerDetail(detailData.buyer.id, next);
+                      }}
+                      className="border border-gray-300 rounded px-2 py-1 text-[11px]"
+                    />
+                    <span>-</span>
+                    <input
+                      type="date"
+                      value={detailDateFilter.toDate}
+                      onChange={(e) => {
+                        const next = { ...detailDateFilter, toDate: e.target.value };
+                        setDetailDateFilter(next);
+                        openBuyerDetail(detailData.buyer.id, next);
+                      }}
+                      className="border border-gray-300 rounded px-2 py-1 text-[11px]"
+                    />
+                  </div>
+                </div>
+
+                {/* Buyer KPI Strip */}
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 text-xs">
+                  <div className="border border-gray-200 rounded-lg p-3">
+                    <span className="text-gray-500">Purchase Value</span>
+                    <p className="text-base font-bold text-gray-900 mt-0.5">{fmtCurrency(detailData.summary.totalPurchaseValue)}</p>
+                  </div>
+                  <div className="border border-gray-200 rounded-lg p-3">
+                    <span className="text-gray-500">Total Paid</span>
+                    <p className="text-base font-bold text-emerald-700 mt-0.5">{fmtCurrency(detailData.summary.totalAmountPaid)}</p>
+                  </div>
+                  <div className="border border-gray-200 rounded-lg p-3">
+                    <span className="text-gray-500">Outstanding Due</span>
+                    <p className="text-base font-bold text-red-700 mt-0.5">{fmtCurrency(detailData.summary.outstandingBalance)}</p>
+                  </div>
+                  <div className="border border-gray-200 rounded-lg p-3">
+                    <span className="text-gray-500">Boxes / Txns</span>
+                    <p className="text-base font-bold text-gray-900 mt-0.5">
+                      {detailData.summary.totalBoxesPurchased} / {detailData.summary.totalTransactions}
+                    </p>
+                  </div>
+                  <div className="border border-gray-200 rounded-lg p-3">
+                    <span className="text-gray-500">Last Purchase</span>
+                    <p className="text-sm font-bold text-gray-900 mt-0.5">{fmtDate(detailData.summary.lastPurchaseDate)}</p>
+                  </div>
+                </div>
+
+                {detailTab === 'overview' && (
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+                    <div className="border border-gray-200 rounded-lg p-3">
+                      <h4 className="font-bold text-gray-900 mb-2">Monthly Business Summary</h4>
+                      <table className="w-full text-left">
+                        <thead className="bg-gray-50 border-b border-gray-200">
+                          <tr>
+                            <th className="py-1.5 px-2">Month</th>
+                            <th className="py-1.5 px-2 text-right">Billed</th>
+                            <th className="py-1.5 px-2 text-right">Paid</th>
+                            <th className="py-1.5 px-2 text-right">Due</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-gray-100">
+                          {detailData.monthlySummary.map((m: any) => (
+                            <tr key={m.month}>
+                              <td className="py-1.5 px-2 font-medium">{m.label}</td>
+                              <td className="py-1.5 px-2 text-right font-semibold">{fmtCurrency(m.purchases)}</td>
+                              <td className="py-1.5 px-2 text-right text-emerald-700">{fmtCurrency(m.paid)}</td>
+                              <td className="py-1.5 px-2 text-right text-red-700">{fmtCurrency(m.outstanding)}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                    <div className="border border-gray-200 rounded-lg p-3">
+                      <h4 className="font-bold text-gray-900 mb-2">Yearly Business &amp; Assigned Staff</h4>
+                      <table className="w-full text-left mb-3">
+                        <thead className="bg-gray-50 border-b border-gray-200">
+                          <tr>
+                            <th className="py-1.5 px-2">Year</th>
+                            <th className="py-1.5 px-2 text-right">Orders</th>
+                            <th className="py-1.5 px-2 text-right">Purchases</th>
+                            <th className="py-1.5 px-2 text-right">Due</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-gray-100">
+                          {detailData.yearlySummary.map((y: any) => (
+                            <tr key={y.year}>
+                              <td className="py-1.5 px-2 font-bold">{y.year}</td>
+                              <td className="py-1.5 px-2 text-right">{y.ordersCount}</td>
+                              <td className="py-1.5 px-2 text-right font-semibold">{fmtCurrency(y.purchases)}</td>
+                              <td className="py-1.5 px-2 text-right text-red-700">{fmtCurrency(y.outstanding)}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                      <div className="bg-gray-50 rounded p-2.5 space-y-1">
+                        <div><strong>Address:</strong> {detailData.buyer.address || '—'}</div>
+                        <div><strong>GSTIN:</strong> {detailData.buyer.gstNumber || 'Not Provided'}</div>
+                        <div><strong>Email:</strong> {detailData.buyer.email || detailData.buyer.user?.email}</div>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {detailTab === 'purchases' && (
+                  <div className="overflow-x-auto border border-gray-200 rounded-lg">
+                    <table className="w-full text-xs text-left">
+                      <thead className="bg-gray-50 font-semibold border-b border-gray-200">
+                        <tr>
+                          <th className="px-3 py-2">Bill #</th>
+                          <th className="px-3 py-2">Date</th>
+                          <th className="px-3 py-2">Fruits</th>
+                          <th className="px-3 py-2 text-right">Boxes</th>
+                          <th className="px-3 py-2 text-right">Total</th>
+                          <th className="px-3 py-2 text-right">Paid</th>
+                          <th className="px-3 py-2 text-right">Balance</th>
+                          <th className="px-3 py-2">Status</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-gray-100">
+                        {detailData.transactions.map((t: any) => (
+                          <tr key={t.id}>
+                            <td className="px-3 py-2 font-bold text-[#064D2B]">{t.billNumber}</td>
+                            <td className="px-3 py-2">{fmtDate(t.date)}</td>
+                            <td className="px-3 py-2">{t.fruitsSummary}</td>
+                            <td className="px-3 py-2 text-right">{t.totalBoxes}</td>
+                            <td className="px-3 py-2 text-right font-bold">{fmtCurrency(t.totalAmount)}</td>
+                            <td className="px-3 py-2 text-right text-emerald-700">{fmtCurrency(t.amountPaid)}</td>
+                            <td className="px-3 py-2 text-right text-red-700 font-bold">{fmtCurrency(t.outstandingBalance)}</td>
+                            <td className="px-3 py-2">{t.paymentStatus}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+
+                {detailTab === 'fruits' && (
+                  <div className="overflow-x-auto border border-gray-200 rounded-lg">
+                    <table className="w-full text-xs text-left">
+                      <thead className="bg-gray-50 font-semibold border-b border-gray-200">
+                        <tr>
+                          <th className="px-3 py-2">Fruit</th>
+                          <th className="px-3 py-2">Variety</th>
+                          <th className="px-3 py-2 text-right">Boxes</th>
+                          <th className="px-3 py-2 text-right">Weight (kg)</th>
+                          <th className="px-3 py-2 text-right">Purchase Value</th>
+                          <th className="px-3 py-2 text-right">Orders</th>
+                          <th className="px-3 py-2">Last Date</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-gray-100">
+                        {detailData.fruitBreakdown.map((f: any, idx: number) => (
+                          <tr key={idx}>
+                            <td className="px-3 py-2 font-bold">{f.fruitName}</td>
+                            <td className="px-3 py-2">{f.variety}</td>
+                            <td className="px-3 py-2 text-right">{f.totalBoxes}</td>
+                            <td className="px-3 py-2 text-right">{f.totalWeightKg}</td>
+                            <td className="px-3 py-2 text-right font-bold text-[#064D2B]">{fmtCurrency(f.totalPurchaseValue)}</td>
+                            <td className="px-3 py-2 text-right">{f.purchaseCount}</td>
+                            <td className="px-3 py-2">{fmtDate(f.lastPurchaseDate)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+
+                {detailTab === 'bills' && (
+                  <div className="overflow-x-auto border border-gray-200 rounded-lg">
+                    <table className="w-full text-xs text-left">
+                      <thead className="bg-gray-50 font-semibold border-b border-gray-200">
+                        <tr>
+                          <th className="px-3 py-2">Invoice #</th>
+                          <th className="px-3 py-2">Date</th>
+                          <th className="px-3 py-2 text-right">Total</th>
+                          <th className="px-3 py-2 text-right">Paid</th>
+                          <th className="px-3 py-2 text-right">Balance</th>
+                          <th className="px-3 py-2 text-center">PDF</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-gray-100">
+                        {detailData.bills.map((b: any) => (
+                          <tr key={b.id}>
+                            <td className="px-3 py-2 font-bold text-[#064D2B]">{b.billNumber}</td>
+                            <td className="px-3 py-2">{fmtDate(b.date)}</td>
+                            <td className="px-3 py-2 text-right font-bold">{fmtCurrency(b.totalAmount)}</td>
+                            <td className="px-3 py-2 text-right text-emerald-700">{fmtCurrency(b.amountPaid)}</td>
+                            <td className="px-3 py-2 text-right text-red-700 font-bold">{fmtCurrency(b.outstandingBalance)}</td>
+                            <td className="px-3 py-2 text-center">
+                              <button
+                                onClick={() => window.open(api.downloadBuyerBillPdfUrl(b.id, true), '_blank', 'noopener,noreferrer')}
+                                className="px-2 py-0.5 rounded bg-[#064D2B] text-white text-[11px] font-semibold cursor-pointer"
+                              >
+                                Download PDF
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+
+                {detailTab === 'payments' && (
+                  <div className="overflow-x-auto border border-gray-200 rounded-lg">
+                    <table className="w-full text-xs text-left">
+                      <thead className="bg-gray-50 font-semibold border-b border-gray-200">
+                        <tr>
+                          <th className="px-3 py-2">Date</th>
+                          <th className="px-3 py-2">Payment Ref</th>
+                          <th className="px-3 py-2">Bill</th>
+                          <th className="px-3 py-2 text-right">Amount</th>
+                          <th className="px-3 py-2">Mode</th>
+                          <th className="px-3 py-2">Recorded By</th>
+                          <th className="px-3 py-2 text-center">Proof</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-gray-100">
+                        {detailData.payments.map((p: any) => (
+                          <tr key={p.id}>
+                            <td className="px-3 py-2">{fmtDate(p.paymentDate)}</td>
+                            <td className="px-3 py-2 font-bold">{p.paymentRef}</td>
+                            <td className="px-3 py-2 text-[#064D2B]">{p.relatedBill}</td>
+                            <td className="px-3 py-2 text-right font-bold text-emerald-700">{fmtCurrency(p.amountPaid)}</td>
+                            <td className="px-3 py-2">{p.paymentMode}</td>
+                            <td className="px-3 py-2">{p.recordedByName}</td>
+                            <td className="px-3 py-2 text-center">
+                              {p.proofUrl ? (
+                                <button
+                                  onClick={() =>
+                                    setProofViewer({
+                                      proofUrl: p.proofUrl,
+                                      orderNumber: `${p.paymentRef} (${p.relatedBill})`,
+                                      supplierName: detailData.buyer.businessName,
+                                      amount: p.amountPaid,
+                                      paymentMode: p.paymentMode,
+                                      notes: p.remarks || p.referenceNumber || '',
+                                    })
+                                  }
+                                  className="px-2 py-0.5 rounded border border-emerald-300 bg-emerald-50 text-emerald-800 text-[11px] font-semibold cursor-pointer"
+                                >
+                                  Proof
+                                </button>
+                              ) : (
+                                '—'
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+
+                {detailTab === 'dues' && (
+                  <div className="overflow-x-auto border border-gray-200 rounded-lg">
+                    <table className="w-full text-xs text-left">
+                      <thead className="bg-gray-50 font-semibold border-b border-gray-200">
+                        <tr>
+                          <th className="px-3 py-2">Bill #</th>
+                          <th className="px-3 py-2">Date</th>
+                          <th className="px-3 py-2 text-right">Original</th>
+                          <th className="px-3 py-2 text-right">Paid</th>
+                          <th className="px-3 py-2 text-right">Due</th>
+                          <th className="px-3 py-2 text-center">Collect</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-gray-100">
+                        {detailData.outstandingBills.map((d: any) => (
+                          <tr key={d.id}>
+                            <td className="px-3 py-2 font-bold text-[#064D2B]">{d.billNumber}</td>
+                            <td className="px-3 py-2">{fmtDate(d.date)}</td>
+                            <td className="px-3 py-2 text-right">{fmtCurrency(d.totalAmount)}</td>
+                            <td className="px-3 py-2 text-right text-emerald-700">{fmtCurrency(d.amountPaid)}</td>
+                            <td className="px-3 py-2 text-right font-bold text-red-700">{fmtCurrency(d.outstandingBalance)}</td>
+                            <td className="px-3 py-2 text-center">
+                              <button
+                                onClick={() => openRecordPayment(detailData.buyer.id, d.invoiceId || '', String(d.outstandingBalance))}
+                                className="px-2 py-0.5 rounded bg-[#064D2B] text-white text-[11px] font-semibold cursor-pointer"
+                              >
+                                Record Pay
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+
+                {detailTab === 'timeline' && (
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+                    <div className="border border-gray-200 rounded-lg p-3 space-y-2 max-h-72 overflow-y-auto">
+                      <h4 className="font-bold text-gray-900">Business Timeline</h4>
+                      {detailData.timeline.map((ev: any) => (
+                        <div key={ev.id} className="border-l-2 border-[#064D2B] pl-2.5 py-0.5">
+                          <div className="font-semibold text-gray-900">{ev.title}</div>
+                          <div className="text-[11px] text-gray-600">{ev.detail}</div>
+                          <div className="text-[10px] text-gray-400">{fmtDate(ev.date)}</div>
+                        </div>
+                      ))}
+                    </div>
+                    <div className="border border-gray-200 rounded-lg p-3 space-y-2 max-h-72 overflow-y-auto">
+                      <h4 className="font-bold text-gray-900">Audit Activity History</h4>
+                      {(detailData.activityLogs || []).map((log: any) => (
+                        <div key={log.id} className="border-b border-gray-100 pb-1.5">
+                          <div className="font-semibold text-gray-800">{log.action} · {log.userName}</div>
+                          <div className="text-[11px] text-gray-600">{log.details}</div>
+                          <div className="text-[10px] text-gray-400">{fmtDate(log.createdAt)}</div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            ) : null}
+          </div>
+        </div>
+      )}
+
+      {/* EDIT BUYER MODAL */}
+      {editingBuyer && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <form onSubmit={handleSaveEditBuyer} className="bg-white rounded-xl max-w-xl w-full p-5 space-y-3 text-xs shadow-xl">
+            <div className="flex items-center justify-between border-b border-gray-200 pb-2">
+              <h3 className="text-sm font-bold text-gray-900">Edit Buyer ({editingBuyer.buyerCode})</h3>
+              <button type="button" onClick={() => setEditingBuyer(null)} className="text-gray-400 cursor-pointer"><X size={16} /></button>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block font-semibold mb-1">Business Name</label>
+                <input required value={editingBuyer.businessName} onChange={(e) => setEditingBuyer({ ...editingBuyer, businessName: e.target.value })} className="w-full border border-gray-300 rounded px-2.5 py-1.5" />
+              </div>
+              <div>
+                <label className="block font-semibold mb-1">Owner / Contact</label>
+                <input required value={editingBuyer.contactPerson} onChange={(e) => setEditingBuyer({ ...editingBuyer, contactPerson: e.target.value })} className="w-full border border-gray-300 rounded px-2.5 py-1.5" />
+              </div>
+              <div>
+                <label className="block font-semibold mb-1">Mobile</label>
+                <input required value={editingBuyer.mobile} onChange={(e) => setEditingBuyer({ ...editingBuyer, mobile: e.target.value })} className="w-full border border-gray-300 rounded px-2.5 py-1.5" />
+              </div>
+              <div>
+                <label className="block font-semibold mb-1">Email</label>
+                <input type="email" value={editingBuyer.email || ''} onChange={(e) => setEditingBuyer({ ...editingBuyer, email: e.target.value })} className="w-full border border-gray-300 rounded px-2.5 py-1.5" />
+              </div>
+              <div>
+                <label className="block font-semibold mb-1">Area</label>
+                <input value={editingBuyer.area || ''} onChange={(e) => setEditingBuyer({ ...editingBuyer, area: e.target.value })} className="w-full border border-gray-300 rounded px-2.5 py-1.5" />
+              </div>
+              <div>
+                <label className="block font-semibold mb-1">City</label>
+                <input value={editingBuyer.city || ''} onChange={(e) => setEditingBuyer({ ...editingBuyer, city: e.target.value })} className="w-full border border-gray-300 rounded px-2.5 py-1.5" />
+              </div>
+              <div>
+                <label className="block font-semibold mb-1">GSTIN</label>
+                <input value={editingBuyer.gstNumber || ''} onChange={(e) => setEditingBuyer({ ...editingBuyer, gstNumber: e.target.value })} className="w-full border border-gray-300 rounded px-2.5 py-1.5" />
+              </div>
+              <div>
+                <label className="block font-semibold mb-1">Assigned Staff</label>
+                <select value={editingBuyer.assignedEmployeeId || ''} onChange={(e) => setEditingBuyer({ ...editingBuyer, assignedEmployeeId: e.target.value })} className="w-full border border-gray-300 rounded px-2.5 py-1.5">
+                  <option value="">Central Desk</option>
+                  {employees.map((emp: any) => (
+                    <option key={emp.id} value={emp.id}>{emp.fullName} ({emp.employeeId})</option>
+                  ))}
+                </select>
+              </div>
+              <div className="col-span-2">
+                <label className="block font-semibold mb-1">Address</label>
+                <input value={editingBuyer.address || ''} onChange={(e) => setEditingBuyer({ ...editingBuyer, address: e.target.value })} className="w-full border border-gray-300 rounded px-2.5 py-1.5" />
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button type="button" onClick={() => setEditingBuyer(null)} className="px-3 py-1.5 rounded border border-gray-300 cursor-pointer">Cancel</button>
+              <button type="submit" disabled={submitting} className="px-4 py-1.5 rounded bg-[#064D2B] text-white font-semibold cursor-pointer">Save Changes</button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* RESET BUYER PASSWORD MODAL */}
+      {resetPwdBuyer && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <form onSubmit={handleAdminResetPassword} className="bg-white rounded-xl max-w-sm w-full p-5 space-y-3 text-xs shadow-xl">
+            <h3 className="text-sm font-bold text-gray-900">Reset Password: {resetPwdBuyer.businessName}</h3>
+            <input
+              type="text"
+              required
+              minLength={6}
+              placeholder="Enter new password (min 6 chars)"
+              value={newPwdValue}
+              onChange={(e) => setNewPwdValue(e.target.value)}
+              className="w-full border border-gray-300 rounded px-3 py-2"
+            />
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setResetPwdBuyer(null)} className="px-3 py-1.5 rounded border border-gray-300 cursor-pointer">Cancel</button>
+              <button type="submit" disabled={submitting} className="px-3 py-1.5 rounded bg-[#064D2B] text-white font-semibold cursor-pointer">Reset Password</button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* RECORD BUYER SALE & BILL MODAL */}
+      {showSaleModal && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4 overflow-y-auto">
+          <form onSubmit={handleRecordSale} className="bg-white rounded-xl max-w-2xl w-full p-5 space-y-3 text-xs shadow-xl my-6">
+            <div className="flex items-center justify-between border-b border-gray-200 pb-2">
+              <h3 className="text-base font-bold text-gray-900">Record Buyer Sale &amp; Auto-Generate Bill</h3>
+              <button type="button" onClick={() => setShowSaleModal(false)} className="text-gray-400 cursor-pointer"><X size={16} /></button>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="sm:col-span-3">
+                <label className="block font-semibold mb-1">Registered Buyer *</label>
+                <select required value={saleForm.buyerId} onChange={(e) => setSaleForm({ ...saleForm, buyerId: e.target.value })} className="w-full border border-gray-300 rounded-lg px-2.5 py-2">
+                  <option value="">-- Select Buyer --</option>
+                  {allBuyersList.map((b: any) => (
+                    <option key={b.id} value={b.id}>{b.businessName} ({b.buyerCode}) - {b.mobile}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block font-semibold mb-1">Bill Date</label>
+                <input type="date" required value={saleForm.invoiceDate} onChange={(e) => setSaleForm({ ...saleForm, invoiceDate: e.target.value })} className="w-full border border-gray-300 rounded-lg px-2.5 py-1.5" />
+              </div>
+              <div>
+                <label className="block font-semibold mb-1">Due Date</label>
+                <input type="date" required value={saleForm.dueDate} onChange={(e) => setSaleForm({ ...saleForm, dueDate: e.target.value })} className="w-full border border-gray-300 rounded-lg px-2.5 py-1.5" />
+              </div>
+              <div>
+                <label className="block font-semibold mb-1">GST %</label>
+                <input type="number" step="0.5" value={saleForm.taxRate} onChange={(e) => setSaleForm({ ...saleForm, taxRate: e.target.value })} className="w-full border border-gray-300 rounded-lg px-2.5 py-1.5" />
+              </div>
+            </div>
+
+            <div className="border border-gray-200 rounded-lg p-3 space-y-2 bg-gray-50">
+              <div className="flex justify-between items-center">
+                <span className="font-bold text-gray-800">Fruit-Wise Items</span>
+                <button
+                  type="button"
+                  onClick={() => setSaleForm({
+                    ...saleForm,
+                    items: [...saleForm.items, { fruitName: '', variety: 'Grade A', quantity: '10', unit: 'BOX', weightKg: '', rate: '1000' }],
+                  })}
+                  className="text-[#064D2B] font-bold hover:underline cursor-pointer"
+                >
+                  + Add Fruit Row
+                </button>
+              </div>
+              {saleForm.items.map((it, idx) => (
+                <div key={idx} className="grid grid-cols-12 gap-1.5 items-center">
+                  <input required placeholder="Fruit Name" value={it.fruitName} onChange={(e) => {
+                    const arr = [...saleForm.items]; arr[idx].fruitName = e.target.value; setSaleForm({ ...saleForm, items: arr });
+                  }} className="col-span-3 border border-gray-300 rounded px-2 py-1 bg-white" />
+                  <input placeholder="Variety" value={it.variety} onChange={(e) => {
+                    const arr = [...saleForm.items]; arr[idx].variety = e.target.value; setSaleForm({ ...saleForm, items: arr });
+                  }} className="col-span-2 border border-gray-300 rounded px-2 py-1 bg-white" />
+                  <input required type="number" step="0.01" placeholder="Qty" value={it.quantity} onChange={(e) => {
+                    const arr = [...saleForm.items]; arr[idx].quantity = e.target.value; setSaleForm({ ...saleForm, items: arr });
+                  }} className="col-span-2 border border-gray-300 rounded px-2 py-1 bg-white" />
+                  <select value={it.unit} onChange={(e) => {
+                    const arr = [...saleForm.items]; arr[idx].unit = e.target.value; setSaleForm({ ...saleForm, items: arr });
+                  }} className="col-span-2 border border-gray-300 rounded px-1.5 py-1 bg-white">
+                    <option value="BOX">BOX</option>
+                    <option value="KG">KG</option>
+                    <option value="CRATE">CRATE</option>
+                    <option value="TON">TON</option>
+                  </select>
+                  <input required type="number" step="0.01" placeholder="Rate ₹" value={it.rate} onChange={(e) => {
+                    const arr = [...saleForm.items]; arr[idx].rate = e.target.value; setSaleForm({ ...saleForm, items: arr });
+                  }} className="col-span-2 border border-gray-300 rounded px-2 py-1 bg-white" />
+                  {saleForm.items.length > 1 && (
+                    <button type="button" onClick={() => setSaleForm({ ...saleForm, items: saleForm.items.filter((_, i) => i !== idx) })} className="col-span-1 text-red-600 cursor-pointer flex justify-center">
+                      <Trash2 size={13} />
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div>
+                <label className="block font-semibold mb-1">Upfront Amount Paid (₹)</label>
+                <input type="number" step="0.01" value={saleForm.initialPaidAmount} onChange={(e) => setSaleForm({ ...saleForm, initialPaidAmount: e.target.value })} className="w-full border border-gray-300 rounded-lg px-2.5 py-1.5" />
+              </div>
+              <div>
+                <label className="block font-semibold mb-1">Payment Mode</label>
+                <select value={saleForm.paymentMode} onChange={(e) => setSaleForm({ ...saleForm, paymentMode: e.target.value })} className="w-full border border-gray-300 rounded-lg px-2.5 py-1.5">
+                  <option value="BANK_TRANSFER">Bank Transfer</option>
+                  <option value="UPI">UPI</option>
+                  <option value="CASH">Cash</option>
+                  <option value="CHEQUE">Cheque</option>
+                </select>
+              </div>
+              <div>
+                <label className="block font-semibold mb-1">Ref / UTR (Optional)</label>
+                <input value={saleForm.paymentReference} onChange={(e) => setSaleForm({ ...saleForm, paymentReference: e.target.value })} className="w-full border border-gray-300 rounded-lg px-2.5 py-1.5" />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-emerald-50/50 border border-emerald-200 rounded-lg p-3">
+              <div>
+                <label className="block font-semibold text-[#064D2B] mb-1">
+                  <Upload size={12} className="inline mr-1" /> Bill / Slip Proof (Image or PDF)
+                </label>
+                <input
+                  type="file"
+                  accept="image/*,.pdf"
+                  onChange={(e) => setSaleBillProof(e.target.files?.[0] || null)}
+                  className="w-full border border-gray-300 bg-white rounded px-2 py-1.5 text-[11px]"
+                />
+                {saleBillProof && <p className="text-[11px] text-emerald-700 font-semibold mt-1">Attached: {saleBillProof.name}</p>}
+              </div>
+              <div>
+                <label className="block font-semibold text-[#064D2B] mb-1">
+                  <ImageIcon size={12} className="inline mr-1" /> Payment / Transaction Screenshot
+                </label>
+                <input
+                  type="file"
+                  accept="image/*,.pdf"
+                  onChange={(e) => setSalePaymentProof(e.target.files?.[0] || null)}
+                  className="w-full border border-gray-300 bg-white rounded px-2 py-1.5 text-[11px]"
+                />
+                {salePaymentProof && <p className="text-[11px] text-emerald-700 font-semibold mt-1">Attached: {salePaymentProof.name}</p>}
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button type="button" onClick={() => setShowSaleModal(false)} className="px-3 py-1.5 rounded-lg border border-gray-300 cursor-pointer">Cancel</button>
+              <button type="submit" disabled={submitting} className="px-4 py-1.5 rounded-lg bg-[#064D2B] text-white font-semibold cursor-pointer">
+                {submitting ? 'Saving...' : 'Create Bill & Sync Buyer Ledger'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* RECORD BUYER PAYMENT MODAL */}
+      {showPayModal && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <form onSubmit={handleRecordPayment} className="bg-white rounded-xl max-w-md w-full p-5 space-y-3 text-xs shadow-xl">
+            <div className="flex items-center justify-between border-b border-gray-200 pb-2">
+              <h3 className="text-base font-bold text-gray-900">Record Buyer Payment</h3>
+              <button type="button" onClick={() => setShowPayModal(false)} className="text-gray-400 cursor-pointer"><X size={16} /></button>
+            </div>
+            <div>
+              <label className="block font-semibold mb-1">Buyer *</label>
+              <select required value={payForm.buyerId} onChange={(e) => setPayForm({ ...payForm, buyerId: e.target.value, invoiceId: '' })} className="w-full border border-gray-300 rounded-lg px-2.5 py-2">
+                <option value="">-- Select Buyer --</option>
+                {allBuyersList.map((b: any) => (
+                  <option key={b.id} value={b.id}>{b.businessName} ({b.buyerCode})</option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block font-semibold mb-1">Related Bill (Optional / Recommended)</label>
+              <select value={payForm.invoiceId} onChange={(e) => {
+                const inv = payBuyerBills.find((b) => b.id === e.target.value);
+                setPayForm({ ...payForm, invoiceId: e.target.value, amountPaid: inv ? String(inv.balanceDue) : payForm.amountPaid });
+              }} className="w-full border border-gray-300 rounded-lg px-2.5 py-2">
+                <option value="">-- General Account Credit --</option>
+                {payBuyerBills.map((inv: any) => (
+                  <option key={inv.id} value={inv.id}>
+                    {inv.invoiceNumber} (Due: {fmtCurrency(inv.balanceDue)})
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block font-semibold mb-1">Amount Paid (₹) *</label>
+                <input type="number" step="0.01" required min="1" value={payForm.amountPaid} onChange={(e) => setPayForm({ ...payForm, amountPaid: e.target.value })} className="w-full border border-gray-300 rounded-lg px-2.5 py-1.5" />
+              </div>
+              <div>
+                <label className="block font-semibold mb-1">Payment Date *</label>
+                <input type="date" required value={payForm.paymentDate} onChange={(e) => setPayForm({ ...payForm, paymentDate: e.target.value })} className="w-full border border-gray-300 rounded-lg px-2.5 py-1.5" />
+              </div>
+              <div>
+                <label className="block font-semibold mb-1">Payment Mode</label>
+                <select value={payForm.paymentMode} onChange={(e) => setPayForm({ ...payForm, paymentMode: e.target.value })} className="w-full border border-gray-300 rounded-lg px-2.5 py-1.5">
+                  <option value="BANK_TRANSFER">Bank Transfer</option>
+                  <option value="UPI">UPI</option>
+                  <option value="CASH">Cash</option>
+                  <option value="CHEQUE">Cheque</option>
+                  <option value="RTGS">RTGS</option>
+                  <option value="NEFT">NEFT</option>
+                </select>
+              </div>
+              <div>
+                <label className="block font-semibold mb-1">UTR / Ref #</label>
+                <input value={payForm.referenceNumber} onChange={(e) => setPayForm({ ...payForm, referenceNumber: e.target.value })} className="w-full border border-gray-300 rounded-lg px-2.5 py-1.5" />
+              </div>
+            </div>
+            <div>
+              <label className="block font-semibold mb-1">Remarks</label>
+              <input value={payForm.remarks} onChange={(e) => setPayForm({ ...payForm, remarks: e.target.value })} className="w-full border border-gray-300 rounded-lg px-2.5 py-1.5" />
+            </div>
+            <div className="bg-emerald-50/60 border border-emerald-200 rounded-lg p-3 space-y-2">
+              <label className="block font-semibold text-[#064D2B]">
+                <ImageIcon size={12} className="inline mr-1" /> Attach Payment / PR / Transaction Proof (Bill, PhonePe, UPI, Bank Slip)
+              </label>
+              <input
+                type="file"
+                accept="image/*,.pdf"
+                onChange={(e) => {
+                  const file = e.target.files?.[0] || null;
+                  setPayProofFile(file);
+                  if (file && file.type.startsWith('image/')) {
+                    setPayProofPreview(URL.createObjectURL(file));
+                  } else {
+                    setPayProofPreview('');
+                  }
+                }}
+                className="w-full border border-gray-300 bg-white rounded px-2 py-1.5 text-[11px]"
+              />
+              {payProofPreview && (
+                <img src={payProofPreview} alt="Payment proof preview" className="h-28 rounded border border-emerald-300 object-contain bg-white p-1" />
+              )}
+              {payProofFile && !payProofPreview && (
+                <p className="text-[11px] font-semibold text-emerald-700">Attached: {payProofFile.name}</p>
+              )}
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button type="button" onClick={() => setShowPayModal(false)} className="px-3 py-1.5 rounded-lg border border-gray-300 cursor-pointer">Cancel</button>
+              <button type="submit" disabled={submitting} className="px-4 py-1.5 rounded-lg bg-[#064D2B] text-white font-semibold cursor-pointer">
+                {submitting ? 'Recording...' : 'Record Payment'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {proofViewer && (
+        <ProofViewerModal
+          proofUrl={proofViewer.proofUrl}
+          orderNumber={proofViewer.orderNumber}
+          supplierName={proofViewer.supplierName}
+          amount={proofViewer.amount}
+          pendingAmount={proofViewer.pendingAmount}
+          paymentMode={proofViewer.paymentMode}
+          notes={proofViewer.notes}
+          proofs={proofViewer.proofs}
+          canApprove={false}
+          onClose={() => setProofViewer(null)}
+        />
+      )}
+    </div>
+  );
+};

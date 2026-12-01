@@ -24,10 +24,10 @@ const router = Router();
 
 router.use(authenticateToken);
 
-router.get('/', getPurchaseOrders);
-router.get('/:id/pdf', downloadPurchaseOrderPDF);
-router.get('/:id(*)/pdf', downloadPurchaseOrderPDF);
-router.get('/:id(*)', getPurchaseOrderById);
+router.get('/', requireRole('ADMIN', 'ACCOUNTANT', 'EMPLOYEE', 'VENDOR'), getPurchaseOrders);
+router.get('/:id/pdf', requireRole('ADMIN', 'ACCOUNTANT', 'EMPLOYEE', 'VENDOR'), downloadPurchaseOrderPDF);
+router.get('/:id(*)/pdf', requireRole('ADMIN', 'ACCOUNTANT', 'EMPLOYEE', 'VENDOR'), downloadPurchaseOrderPDF);
+router.get('/:id(*)', requireRole('ADMIN', 'ACCOUNTANT', 'EMPLOYEE', 'VENDOR'), getPurchaseOrderById);
 router.put('/:id/closed-edit', requireRole('ADMIN'), editClosedPurchaseOrder);
 router.post('/:id/closed-edit', requireRole('ADMIN'), editClosedPurchaseOrder);
 router.put('/:id(*)', requireRole('ADMIN', 'ACCOUNTANT', 'EMPLOYEE'), updatePurchaseOrder);

@@ -9,11 +9,15 @@ import {
   calculateHaversineKm,
   calculateBearing,
 } from '../services/mapboxService.js';
+import {
+  SAFAL_HUB_COORDINATES,
+  resolveSafalHubCoordinates,
+} from '../constants/vendorConstants.js';
 
 /**
  * Generates the next sequential Trip Number, e.g. TRIP-2026-001
  */
-async function generateNextTripNumber(): Promise<string> {
+export async function generateNextTripNumber(): Promise<string> {
   const year = new Date().getFullYear();
   const prefix = `TRIP-${year}-`;
   const lastTrip = await prisma.truckTrip.findFirst({
@@ -36,9 +40,30 @@ async function generateNextTripNumber(): Promise<string> {
  */
 export async function searchLocations(req: Request, res: Response) {
   try {
-    const q = String(req.query.q || '');
-    const results = await geocodeLocation(q);
-    return res.json(results);
+    const q = String(req.query.q || '').trim();
+    const lowerQ = q.toLowerCase();
+
+    // Prioritize official SAFAL Hubs with exact market coordinates when query matches
+    const hubMatches = Object.values(SAFAL_HUB_COORDINATES)
+      .filter(
+        (h) =>
+          !lowerQ ||
+          h.key.toLowerCase().includes(lowerQ) ||
+          h.label.toLowerCase().includes(lowerQ) ||
+          h.marketName.toLowerCase().includes(lowerQ) ||
+          h.address.toLowerCase().includes(lowerQ)
+      )
+      .map((h) => ({
+        id: `safal-hub-${h.key.toLowerCase()}`,
+        name: h.label,
+        placeName: `${h.marketName} • ${h.address}`,
+        lat: h.lat,
+        lng: h.lng,
+        context: 'Official SAFAL Hub',
+      }));
+
+    const mapboxResults = q.length >= 2 ? await geocodeLocation(q) : [];
+    return res.json([...hubMatches, ...mapboxResults]);
   } catch (error: any) {
     console.error('searchLocations error:', error);
     return res.status(500).json({ error: error.message });
@@ -92,33 +117,57 @@ export async function createTruckTrip(req: AuthRequest, res: Response) {
       targetMaxTemp,
     } = req.body;
 
-    if (!vehicleNumber || !driverName || !driverPhone || !originName || !destName) {
+    if (!vehicleNumber || !driverName || !driverPhone || !destName) {
       return res.status(400).json({
-        error: 'Vehicle number, driver name, driver phone, origin, and destination are required',
+        error: 'Vehicle number, driver name, driver phone, and destination are required',
       });
     }
 
-    // Validate that origin and destination coordinates are explicitly provided and valid
-    const oLat = Number(originLat);
-    const oLng = Number(originLng);
-    const dLat = Number(destLat);
-    const dLng = Number(destLng);
+    // Destination coordinates are required; origin coordinates are optional until driver starts trip
+    const hasValidOrigin =
+      originLat !== undefined &&
+      originLat !== null &&
+      originLat !== '' &&
+      originLng !== undefined &&
+      originLng !== null &&
+      originLng !== '' &&
+      !isNaN(Number(originLat)) &&
+      !isNaN(Number(originLng)) &&
+      !(Number(originLat) === 0 && Number(originLng) === 0);
 
-    if (!originLat || !originLng || isNaN(oLat) || isNaN(oLng) || oLat < -90 || oLat > 90 || oLng < -180 || oLng > 180) {
-      return res.status(400).json({ error: 'Valid origin coordinates (originLat, originLng) are required. Do not leave blank.' });
+    const exactHub = resolveSafalHubCoordinates(destName);
+    const oLat = hasValidOrigin ? Number(originLat) : 0;
+    const oLng = hasValidOrigin ? Number(originLng) : 0;
+    const dLat = destLat !== undefined && destLat !== null && destLat !== '' && !isNaN(Number(destLat)) && Number(destLat) !== 0
+      ? Number(destLat)
+      : exactHub
+      ? exactHub.lat
+      : NaN;
+    const dLng = destLng !== undefined && destLng !== null && destLng !== '' && !isNaN(Number(destLng)) && Number(destLng) !== 0
+      ? Number(destLng)
+      : exactHub
+      ? exactHub.lng
+      : NaN;
+
+    if (hasValidOrigin && (oLat < -90 || oLat > 90 || oLng < -180 || oLng > 180)) {
+      return res.status(400).json({ error: 'Valid origin coordinates (originLat, originLng) are required.' });
     }
-    if (!destLat || !destLng || isNaN(dLat) || isNaN(dLng) || dLat < -90 || dLat > 90 || dLng < -180 || dLng > 180) {
-      return res.status(400).json({ error: 'Valid destination coordinates (destLat, destLng) are required. Do not leave blank.' });
+    if (isNaN(dLat) || isNaN(dLng) || dLat < -90 || dLat > 90 || dLng < -180 || dLng > 180 || (dLat === 0 && dLng === 0)) {
+      return res.status(400).json({ error: 'Valid destination coordinates (destLat, destLng) are required. Select a SAFAL Hub or search destination.' });
     }
 
-    // Ensure origin and destination are meaningfully different (at least 100m apart)
-    const separationKm = calculateHaversineKm(oLat, oLng, dLat, dLng);
-    if (separationKm < 0.1) {
-      return res.status(400).json({ error: 'Origin and destination are the same location. Please select different coordinates.' });
+    // Ensure origin and destination are meaningfully different when origin is specified
+    if (hasValidOrigin) {
+      const separationKm = calculateHaversineKm(oLat, oLng, dLat, dLng);
+      if (separationKm < 0.1) {
+        return res.status(400).json({ error: 'Origin and destination are the same location. Please select different coordinates.' });
+      }
     }
 
-    // Calculate actual highway road route via Mapbox Directions API
-    const route = await getRoadRoute({ lat: oLat, lng: oLng }, { lat: dLat, lng: dLng });
+    // Do NOT fabricate route geometry when waiting for driver start GPS
+    const route = hasValidOrigin
+      ? await getRoadRoute({ lat: oLat, lng: oLng }, { lat: dLat, lng: dLng })
+      : null;
 
     const tripNumber = await generateNextTripNumber();
 
@@ -131,7 +180,7 @@ export async function createTruckTrip(req: AuthRequest, res: Response) {
         vehicleNumber: vehicleNumber.trim().toUpperCase(),
         driverName: driverName.trim(),
         driverPhone: driverPhone.trim(),
-        originName: originName.trim(),
+        originName: originName ? originName.trim() : 'Driver Start Point',
         originAddress: originAddress || '',
         originLat: oLat,
         originLng: oLng,
@@ -139,9 +188,9 @@ export async function createTruckTrip(req: AuthRequest, res: Response) {
         destAddress: destAddress || '',
         destLat: dLat,
         destLng: dLng,
-        plannedDistanceKm: route.distanceKm,
-        plannedDurationMin: route.durationMin,
-        routeGeometry: JSON.stringify(route.geometry),
+        plannedDistanceKm: route ? route.distanceKm : null,
+        plannedDurationMin: route ? route.durationMin : null,
+        routeGeometry: route ? JSON.stringify(route.geometry) : null,
         // currentLat/currentLng intentionally NOT set here — no GPS until driver activates
         // The truck marker will only appear after driver sends first valid GPS ping
         currentBearing: 0,
@@ -199,11 +248,12 @@ export async function createTruckTrip(req: AuthRequest, res: Response) {
       metadata: { tripNumber: trip.tripNumber, vehicleNumber: trip.vehicleNumber },
     });
 
+    const publicBaseUrl = (process.env.PUBLIC_APP_URL || 'https://safalexports.com').replace(/\/+$/, '');
     return res.status(201).json({
       success: true,
       trip,
       trackingToken: rawToken,
-      driverTrackingUrl: `/track/${rawToken}`,
+      driverTrackingUrl: `${publicBaseUrl}/track/${rawToken}`,
     });
   } catch (error: any) {
     console.error('createTruckTrip error:', error);
@@ -227,9 +277,15 @@ export async function getActiveTrips(req: AuthRequest, res: Response) {
       if (!vendorProfile) {
         return res.json([]);
       }
-      whereClause.OR = [
-        { vendorProfileId: vendorProfile.id },
-        { purchaseOrder: { vendorProfileId: vendorProfile.id } },
+      whereClause.AND = [
+        { purchaseOrderId: { not: null } },
+        {
+          OR: [
+            { vendorProfileId: vendorProfile.id },
+            { purchaseOrder: { vendorProfileId: vendorProfile.id } },
+            { purchaseOrder: { createdById: user.id } },
+          ],
+        },
       ];
     }
 
@@ -254,6 +310,11 @@ export async function getActiveTrips(req: AuthRequest, res: Response) {
           orderBy: { recordedAt: 'desc' },
           take: 3,
         },
+        gpsHistory: {
+          orderBy: { recordedAt: 'asc' },
+          take: 300,
+          select: { lat: true, lng: true, speed: true, bearing: true, recordedAt: true },
+        },
       },
       orderBy: { createdAt: 'desc' },
     });
@@ -268,14 +329,17 @@ export async function getActiveTrips(req: AuthRequest, res: Response) {
         }
       }
 
-      // Calculate remaining distance and ETA
-      let remainingKm = t.plannedDistanceKm || 0;
-      let remainingMin = t.plannedDurationMin || 0;
-      if (t.currentLat && t.currentLng && t.destLat && t.destLng) {
+      // Only compute live remaining distance/ETA when real GPS ping exists
+      let remainingKm: number | null = t.plannedDistanceKm ?? null;
+      let remainingMin: number | null = t.plannedDurationMin ?? null;
+      if (t.currentLat && t.currentLng && t.lastPingAt && t.destLat && t.destLng) {
         const straightLineKm = calculateHaversineKm(t.currentLat, t.currentLng, t.destLat, t.destLng);
         remainingKm = Math.round(straightLineKm * 1.25 * 10) / 10;
         const currentSpeed = t.currentSpeed && t.currentSpeed > 10 ? t.currentSpeed : 45;
         remainingMin = Math.round((remainingKm / currentSpeed) * 60);
+      } else if (t.status === 'ARRIVED' || t.status === 'COMPLETED') {
+        remainingKm = 0;
+        remainingMin = 0;
       }
 
       return {
@@ -409,10 +473,11 @@ export async function regenerateDriverToken(req: AuthRequest, res: Response) {
       },
     });
 
+    const publicBaseUrl = (process.env.PUBLIC_APP_URL || 'https://safalexports.com').replace(/\/+$/, '');
     return res.json({
       success: true,
       token: rawToken,
-      driverTrackingUrl: `/track/${rawToken}`,
+      driverTrackingUrl: `${publicBaseUrl}/track/${rawToken}`,
     });
   } catch (error: any) {
     console.error('regenerateDriverToken error:', error);
@@ -437,6 +502,11 @@ export async function driverGetTrip(req: Request, res: Response) {
           include: {
             milestones: { orderBy: { recordedAt: 'asc' } },
             deliveryProofs: { orderBy: { createdAt: 'desc' } },
+            gpsHistory: {
+              orderBy: { recordedAt: 'asc' },
+              take: 300,
+              select: { lat: true, lng: true, speed: true, bearing: true, recordedAt: true },
+            },
           },
         },
       },
@@ -473,6 +543,12 @@ export async function driverGetTrip(req: Request, res: Response) {
         destAddress: trip.destAddress,
         destLat: trip.destLat,
         destLng: trip.destLng,
+        currentLat: trip.currentLat,
+        currentLng: trip.currentLng,
+        currentBearing: trip.currentBearing,
+        currentSpeed: trip.currentSpeed,
+        currentAccuracy: trip.currentAccuracy,
+        lastPingAt: trip.lastPingAt,
         plannedDistanceKm: trip.plannedDistanceKm,
         plannedDurationMin: trip.plannedDurationMin,
         status: trip.status,
@@ -483,6 +559,7 @@ export async function driverGetTrip(req: Request, res: Response) {
         routeGeometry: trip.routeGeometry ? JSON.parse(trip.routeGeometry) : null,
         milestones: trip.milestones,
         deliveryProofs: trip.deliveryProofs,
+        gpsHistory: trip.gpsHistory,
       },
     });
   } catch (error: any) {
@@ -559,12 +636,28 @@ export async function driverPostAction(req: Request, res: Response) {
         milestoneTitle = 'Loading Started at Farm/Warehouse';
         break;
 
-      case 'START_TRIP':
+      case 'START_TRIP': {
+        const startLat = lat !== undefined && lat !== null && !isNaN(Number(lat)) ? Number(lat) : trip.currentLat;
+        const startLng = lng !== undefined && lng !== null && !isNaN(Number(lng)) ? Number(lng) : trip.currentLng;
+        if (
+          startLat === null ||
+          startLat === undefined ||
+          startLng === null ||
+          startLng === undefined ||
+          isNaN(startLat) ||
+          isNaN(startLng) ||
+          (startLat === 0 && startLng === 0)
+        ) {
+          return res.status(400).json({
+            error: 'Live GPS coordinates are required to start the trip. Please allow device location access first.',
+          });
+        }
         nextStatus = 'IN_TRANSIT';
         nextCondition = 'NORMAL';
         milestoneTitle = 'Highway Transit Started';
-        milestoneDesc = `Vehicle departed origin for ${trip.destName}.`;
+        milestoneDesc = `Vehicle departed from driver GPS (${startLat.toFixed(4)}, ${startLng.toFixed(4)}) towards ${trip.destName}.`;
         break;
+      }
 
       case 'PAUSE_TRIP':
         nextCondition = 'PAUSED';
@@ -606,6 +699,42 @@ export async function driverPostAction(req: Request, res: Response) {
         return res.status(400).json({ error: `Unknown driver action: ${action}` });
     }
 
+    let startRouteUpdates: any = {};
+    if (action === 'START_TRIP') {
+      const startLat = lat !== undefined && lat !== null && !isNaN(Number(lat)) ? Number(lat) : trip.currentLat!;
+      const startLng = lng !== undefined && lng !== null && !isNaN(Number(lng)) ? Number(lng) : trip.currentLng!;
+
+      // Compute exact highway road route FROM driver's START GPS location TO destination
+      const liveRoute = await getRoadRoute(
+        { lat: startLat, lng: startLng },
+        { lat: trip.destLat, lng: trip.destLng }
+      );
+
+      startRouteUpdates = {
+        originLat: startLat,
+        originLng: startLng,
+        originName: trip.originName && trip.originName !== 'Driver Start Point' ? trip.originName : 'Driver Start Point',
+        currentLat: startLat,
+        currentLng: startLng,
+        lastPingAt: new Date(),
+        plannedDistanceKm: liveRoute.distanceKm,
+        plannedDurationMin: liveRoute.durationMin,
+        routeGeometry: JSON.stringify(liveRoute.geometry),
+      };
+
+      await prisma.tripGPSHistory.create({
+        data: {
+          tripId: trip.id,
+          lat: startLat,
+          lng: startLng,
+          speed: 0,
+          bearing: 0,
+          accuracy: trip.currentAccuracy || 15,
+          isMoving: false,
+        },
+      });
+    }
+
     const updatedTrip = await prisma.truckTrip.update({
       where: { id: trip.id },
       data: {
@@ -616,6 +745,16 @@ export async function driverPostAction(req: Request, res: Response) {
         breakdownNotes: action === 'REPORT_BREAKDOWN' ? notes || reason : trip.breakdownNotes,
         startedAt: action === 'START_TRIP' && !trip.startedAt ? new Date() : trip.startedAt,
         completedAt: action === 'COMPLETE_TRIP' ? new Date() : trip.completedAt,
+        ...startRouteUpdates,
+      },
+      include: {
+        milestones: { orderBy: { recordedAt: 'asc' } },
+        deliveryProofs: { orderBy: { createdAt: 'desc' } },
+        gpsHistory: {
+          orderBy: { recordedAt: 'asc' },
+          take: 300,
+          select: { lat: true, lng: true, speed: true, bearing: true, recordedAt: true },
+        },
       },
     });
 
@@ -626,14 +765,19 @@ export async function driverPostAction(req: Request, res: Response) {
         type: action,
         title: milestoneTitle,
         description: milestoneDesc,
-        lat: lat ? Number(lat) : trip.currentLat,
-        lng: lng ? Number(lng) : trip.currentLng,
+        lat: lat ? Number(lat) : updatedTrip.currentLat,
+        lng: lng ? Number(lng) : updatedTrip.currentLng,
         photoUrl: photoUrl || null,
       },
     });
 
-    // If trip completed and linked to PO, sync PO status
-    if (action === 'ARRIVED' && trip.purchaseOrderId) {
+    // Sync linked PO status cleanly on START_TRIP or ARRIVED
+    if (action === 'START_TRIP' && trip.purchaseOrderId) {
+      await prisma.purchaseOrder.update({
+        where: { id: trip.purchaseOrderId },
+        data: { dispatchStatus: 'IN_TRANSIT', dispatchDate: new Date() },
+      });
+    } else if (action === 'ARRIVED' && trip.purchaseOrderId) {
       await prisma.purchaseOrder.update({
         where: { id: trip.purchaseOrderId },
         data: { dispatchStatus: 'DELIVERED_AT_HUB' },
@@ -646,7 +790,14 @@ export async function driverPostAction(req: Request, res: Response) {
       metadata: { status: nextStatus, condition: nextCondition, milestone: milestone.title },
     });
 
-    return res.json({ success: true, trip: updatedTrip, milestone });
+    return res.json({
+      success: true,
+      trip: {
+        ...updatedTrip,
+        routeGeometry: updatedTrip.routeGeometry ? JSON.parse(updatedTrip.routeGeometry) : null,
+      },
+      milestone,
+    });
   } catch (error: any) {
     console.error('driverPostAction error:', error);
     return res.status(500).json({ error: error.message });

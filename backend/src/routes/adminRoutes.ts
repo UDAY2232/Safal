@@ -17,7 +17,7 @@ const router = Router();
 router.use(authenticateToken);
 
 // Dashboard metrics accessible to authenticated operations staff (Admin, Accountant, Employee)
-router.get('/dashboard', getAdminDashboard);
+router.get('/dashboard', requireRole('ADMIN', 'ACCOUNTANT', 'EMPLOYEE'), getAdminDashboard);
 
 // Master Admin restricted management routes
 router.use(requireRole('ADMIN'));

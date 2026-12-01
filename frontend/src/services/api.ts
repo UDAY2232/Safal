@@ -62,7 +62,9 @@ async function request<T>(endpoint: string, options: RequestInit = {}): Promise<
     const error: any = new Error(errorMsg);
     error.status = response.status;
     error.data = data;
-    if (response.status === 401) {
+    if (response.status === 401 && !endpoint.startsWith('/auth/login')) {
+      localStorage.removeItem('safal_token');
+      localStorage.removeItem('safal_user');
       window.dispatchEvent(new CustomEvent('safal_auth_expired', { detail: { message: errorMsg } }));
     }
     if (
@@ -279,9 +281,16 @@ export const api = {
   // Invoices
   getInvoices: (params: string = '') => request<{ invoices: any[]; stats: any }>(`/invoices${params}`),
   getInvoiceById: (id: string) => request<any>(`/invoices/${id}`),
-  createInvoice: (data: any) => request<any>('/invoices', { method: 'POST', body: JSON.stringify(data) }),
+  createInvoice: (data: any) =>
+    request<any>('/invoices', {
+      method: 'POST',
+      body: data instanceof FormData ? data : JSON.stringify(data),
+    }),
   recordInvoicePayment: (id: string, data: any) =>
-    request<any>(`/invoices/${id}/payment`, { method: 'PUT', body: JSON.stringify(data) }),
+    request<any>(`/invoices/${id}/payment`, {
+      method: 'PUT',
+      body: data instanceof FormData ? data : JSON.stringify(data),
+    }),
   deleteInvoice: (id: string) => request<{ message: string }>(`/invoices/${id}`, { method: 'DELETE' }),
 
   // Attendance
@@ -473,6 +482,82 @@ export const api = {
       throw new Error(err.error || 'Upload failed');
     }
     return res.json();
+  },
+
+  // ==========================================
+  // BUYER PORTAL & ADMIN BUYER MANAGEMENT APIS
+  // ==========================================
+  // Buyer Self Portal (Strict Read-Only)
+  getMyBuyerProfile: () => request<any>('/buyers/me/profile'),
+  getMyBuyerDashboard: () => request<any>('/buyers/me/dashboard'),
+  getMyBuyerPurchases: (params?: Record<string, string>) => {
+    const qs = params ? '?' + new URLSearchParams(params).toString() : '';
+    return request<any>(`/buyers/me/purchases${qs}`);
+  },
+  getMyBuyerPurchaseDetail: (id: string) => request<any>(`/buyers/me/purchases/${id}`),
+  getMyBuyerFruitBreakdown: (params?: Record<string, string>) => {
+    const qs = params ? '?' + new URLSearchParams(params).toString() : '';
+    return request<any>(`/buyers/me/fruit-breakdown${qs}`);
+  },
+  getMyBuyerBills: () => request<any>('/buyers/me/bills'),
+  getMyBuyerBillById: (id: string) => request<any>(`/buyers/me/bills/${id}`),
+  getMyBuyerPayments: (params?: Record<string, string>) => {
+    const qs = params ? '?' + new URLSearchParams(params).toString() : '';
+    return request<any>(`/buyers/me/payments${qs}`);
+  },
+  getMyBuyerDues: () => request<any>('/buyers/me/dues'),
+  downloadBuyerBillPdfUrl: (id: string, isAdmin = false) => {
+    const token = localStorage.getItem('safal_token') || '';
+    const basePath = isAdmin ? `/buyers/admin/bills/${id}/pdf` : `/buyers/me/bills/${id}/pdf`;
+    return `${API_BASE}${basePath}?token=${encodeURIComponent(token)}`;
+  },
+
+  // Admin / Staff Buyer Management
+  getBuyersDirectory: () => request<any>('/buyers/admin/directory'),
+  getAllBuyersAdmin: (params?: Record<string, string>) => {
+    const qs = params ? '?' + new URLSearchParams(params).toString() : '';
+    return request<any>(`/buyers/admin/buyers${qs}`);
+  },
+  getBuyerDetailAdmin: (id: string, params?: Record<string, string>) => {
+    const qs = params ? '?' + new URLSearchParams(params).toString() : '';
+    return request<any>(`/buyers/admin/buyers/${id}${qs}`);
+  },
+  createBuyerAdmin: (data: any) => request<any>('/buyers/admin/buyers', { method: 'POST', body: JSON.stringify(data) }),
+  updateBuyerAdmin: (id: string, data: any) =>
+    request<any>(`/buyers/admin/buyers/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
+  toggleBuyerStatusAdmin: (id: string, status?: string) =>
+    request<any>(`/buyers/admin/buyers/${id}/status`, { method: 'PATCH', body: JSON.stringify({ status }) }),
+  resetBuyerPasswordAdmin: (id: string, newPassword: string) =>
+    request<any>(`/buyers/admin/buyers/${id}/reset-password`, {
+      method: 'POST',
+      body: JSON.stringify({ newPassword }),
+    }),
+  recordBuyerSaleAdmin: (data: any) =>
+    request<any>('/buyers/admin/sales', {
+      method: 'POST',
+      body: data instanceof FormData ? data : JSON.stringify(data),
+    }),
+  recordBuyerPaymentAdmin: (data: any) =>
+    request<any>('/buyers/admin/payments', {
+      method: 'POST',
+      body: data instanceof FormData ? data : JSON.stringify(data),
+    }),
+  getAllBuyerTransactionsAdmin: (params?: Record<string, string>) => {
+    const qs = params ? '?' + new URLSearchParams(params).toString() : '';
+    return request<any>(`/buyers/admin/transactions${qs}`);
+  },
+  getAllBuyerBillsAdmin: (params?: Record<string, string>) => {
+    const qs = params ? '?' + new URLSearchParams(params).toString() : '';
+    return request<any>(`/buyers/admin/bills${qs}`);
+  },
+  getAllBuyerPaymentsAdmin: (params?: Record<string, string>) => {
+    const qs = params ? '?' + new URLSearchParams(params).toString() : '';
+    return request<any>(`/buyers/admin/payments${qs}`);
+  },
+  getAllOutstandingDuesAdmin: () => request<any>('/buyers/admin/dues'),
+  getBuyerAnalyticsAdmin: (params?: Record<string, string>) => {
+    const qs = params ? '?' + new URLSearchParams(params).toString() : '';
+    return request<any>(`/buyers/admin/analytics${qs}`);
   },
 };
 

@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { authenticateToken } from '../middleware/auth.js';
+import { requireRole } from '../middleware/rbac.js';
 import { upload } from '../middleware/upload.js';
 import {
   searchLocations,
@@ -31,15 +32,15 @@ router.post('/driver/:token/delivery-proof', upload.any(), driverUploadDeliveryP
 // ==========================================
 // PROTECTED ERP ROUTES (ADMIN / VENDOR / STAFF)
 // ==========================================
-router.get('/active-trips', authenticateToken, getActiveTrips);
-router.get('/trips/:id', authenticateToken, getTripById);
-router.post('/trips', authenticateToken, createTruckTrip);
-router.post('/trips/:id/revoke-token', authenticateToken, revokeDriverToken);
-router.post('/trips/:id/regenerate-token', authenticateToken, regenerateDriverToken);
-router.post('/trips/:id/verify-delivery', authenticateToken, verifyDeliveryProof);
+router.get('/active-trips', authenticateToken, requireRole('ADMIN', 'ACCOUNTANT', 'EMPLOYEE', 'VENDOR'), getActiveTrips);
+router.get('/trips/:id', authenticateToken, requireRole('ADMIN', 'ACCOUNTANT', 'EMPLOYEE', 'VENDOR'), getTripById);
+router.post('/trips', authenticateToken, requireRole('ADMIN', 'ACCOUNTANT', 'EMPLOYEE'), createTruckTrip);
+router.post('/trips/:id/revoke-token', authenticateToken, requireRole('ADMIN', 'ACCOUNTANT', 'EMPLOYEE'), revokeDriverToken);
+router.post('/trips/:id/regenerate-token', authenticateToken, requireRole('ADMIN', 'ACCOUNTANT', 'EMPLOYEE'), regenerateDriverToken);
+router.post('/trips/:id/verify-delivery', authenticateToken, requireRole('ADMIN', 'ACCOUNTANT', 'EMPLOYEE'), verifyDeliveryProof);
 
 // Mapbox utilities
-router.get('/search-locations', authenticateToken, searchLocations);
-router.post('/calculate-route', authenticateToken, calculateRoutePreview);
+router.get('/search-locations', authenticateToken, requireRole('ADMIN', 'ACCOUNTANT', 'EMPLOYEE', 'VENDOR'), searchLocations);
+router.post('/calculate-route', authenticateToken, requireRole('ADMIN', 'ACCOUNTANT', 'EMPLOYEE', 'VENDOR'), calculateRoutePreview);
 
 export default router;

@@ -295,11 +295,32 @@ export const DriverMobileTrackingPage: React.FC<DriverMobileTrackingPageProps> =
   const handleDriverAction = async (action: string, reason?: string) => {
     try {
       setSubmittingAction(true);
+      let actionLat = lastCoords?.lat;
+      let actionLng = lastCoords?.lng;
+
+      // For START_TRIP, ensure we always capture exact current phone GPS coordinates
+      if (action === 'START_TRIP' && (!actionLat || !actionLng)) {
+        if (navigator.geolocation) {
+          const pos = await new Promise<GeolocationPosition>((resolve, reject) =>
+            navigator.geolocation.getCurrentPosition(resolve, reject, {
+              enableHighAccuracy: true,
+              timeout: 15000,
+              maximumAge: 0,
+            })
+          );
+          actionLat = pos.coords.latitude;
+          actionLng = pos.coords.longitude;
+          setLastCoords({ lat: actionLat, lng: actionLng });
+          setAccuracy(pos.coords.accuracy);
+          setLastPingTime(new Date());
+        }
+      }
+
       const res = await api.driverPostAction(token, {
         action,
         reason,
-        lat: lastCoords?.lat,
-        lng: lastCoords?.lng,
+        lat: actionLat,
+        lng: actionLng,
       });
       if (res && res.trip) {
         setTrip(res.trip);
@@ -414,7 +435,7 @@ export const DriverMobileTrackingPage: React.FC<DriverMobileTrackingPageProps> =
       ? `~${etaHours}h ${etaMins}m`
       : `~${etaMins}m`;
 
-  // Build map item
+  // Build map item — strictly real GPS only, never fake originLat as live truck position
   const mapItem: TripMapItem = {
     id: trip.id,
     tripNumber: trip.tripNumber,
@@ -427,17 +448,19 @@ export const DriverMobileTrackingPage: React.FC<DriverMobileTrackingPageProps> =
     destName: trip.destName,
     destLat: trip.destLat,
     destLng: trip.destLng,
-    currentLat: lastCoords?.lat || trip.currentLat || trip.originLat,
-    currentLng: lastCoords?.lng || trip.currentLng || trip.originLng,
-    currentBearing: bearing || trip.currentBearing || 0,
+    currentLat: lastCoords?.lat ?? trip.currentLat ?? null,
+    currentLng: lastCoords?.lng ?? trip.currentLng ?? null,
+    currentBearing: bearing ?? trip.currentBearing ?? 0,
     currentSpeed: speed !== null && speed !== undefined ? speed : trip.currentSpeed || 0,
-    currentAccuracy: accuracy || trip.currentAccuracy || 10,
+    currentAccuracy: accuracy ?? trip.currentAccuracy ?? 10,
+    lastPingAt: lastPingTime || trip.lastPingAt || null,
     status: trip.status,
     condition: trip.condition,
     plannedDistanceKm: trip.plannedDistanceKm,
     remainingKm: remainingDistanceKm,
     cargoSummary: trip.cargoSummary,
     routeGeometry: trip.routeGeometry,
+    gpsHistory: trip.gpsHistory || [],
   };
 
   // Status badge config
@@ -483,24 +506,24 @@ export const DriverMobileTrackingPage: React.FC<DriverMobileTrackingPageProps> =
       )}
 
       {/* =========================================================================
-          1. SAFAL HEADER AND GPS STATUS
+          1. BRIGHT SWIGGY/INSTAMART STYLE HEADER AND GPS STATUS
          ========================================================================= */}
-      <header className="bg-[#075B3B] text-white px-4 py-3 shadow-sm sticky top-0 z-30">
+      <header className="bg-white text-gray-900 px-4 py-3 shadow-xs border-b border-gray-200 sticky top-0 z-30">
         <div className="max-w-4xl mx-auto flex items-center justify-between gap-3">
           {/* Company Branding & Trip Ref */}
           <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-md bg-white/10 flex items-center justify-center text-white shrink-0">
+            <div className="w-9 h-9 rounded-xl bg-orange-50 border border-orange-200 flex items-center justify-center text-[#FC8019] shrink-0">
               <Truck size={18} />
             </div>
             <div>
-              <div className="text-[10px] font-bold tracking-wider text-emerald-200 uppercase leading-none">
-                SAFAL EXPORT AND IMPORT PVT LTD
+              <div className="text-[10px] font-black tracking-wider text-[#0C831F] uppercase leading-none">
+                SAFAL LIVE TRIP TRACKER
               </div>
               <div className="flex items-center gap-2 mt-0.5">
-                <span className="text-xs font-bold text-white font-mono tracking-tight">
+                <span className="text-xs font-black text-gray-900 font-mono tracking-tight">
                   {trip.vehicleNumber}
                 </span>
-                <span className="text-[9px] px-1.5 py-0.5 rounded bg-white/15 text-emerald-100 font-mono font-medium">
+                <span className="text-[9px] px-2 py-0.5 rounded-full bg-gray-100 text-gray-700 font-mono font-bold">
                   {trip.tripNumber}
                 </span>
               </div>
@@ -510,13 +533,13 @@ export const DriverMobileTrackingPage: React.FC<DriverMobileTrackingPageProps> =
           {/* GPS Connection Status */}
           <div className="flex items-center gap-2">
             {isTracking ? (
-              <div className="flex items-center gap-1.5 px-2 py-1 rounded bg-[#13845B] text-white text-[10px] font-semibold border border-white/20">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-300" />
-                <span>GPS ACTIVE</span>
+              <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-50 text-[#0C831F] text-[10px] font-black border border-emerald-200">
+                <span className="w-2 h-2 rounded-full bg-[#0C831F] animate-pulse" />
+                <span>GPS LIVE</span>
               </div>
             ) : (
-              <div className="flex items-center gap-1.5 px-2 py-1 rounded bg-black/20 text-emerald-200 text-[10px] font-semibold border border-white/10">
-                <span className="w-1.5 h-1.5 rounded-full bg-amber-300" />
+              <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-orange-50 text-[#FC8019] text-[10px] font-black border border-orange-200">
+                <span className="w-2 h-2 rounded-full bg-[#FC8019]" />
                 <span>GPS STANDBY</span>
               </div>
             )}

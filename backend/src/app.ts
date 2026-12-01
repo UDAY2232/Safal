@@ -19,6 +19,7 @@ import vendorRoutes from './routes/vendorRoutes.js';
 import liveRoutes from './routes/liveRoutes.js';
 import fieldWorkRoutes from './routes/fieldWorkRoutes.js';
 import trackingRoutes from './routes/trackingRoutes.js';
+import buyerRoutes from './routes/buyerRoutes.js';
 
 export const app = express();
 
@@ -119,4 +120,5 @@ app.use('/api/vendor', vendorRoutes);
 app.use('/api/live', liveRoutes);
 app.use('/api/field', fieldWorkRoutes);
 app.use('/api/tracking', trackingRoutes);
+app.use('/api/buyers', buyerRoutes);
 

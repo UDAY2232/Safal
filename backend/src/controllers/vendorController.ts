@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import { notifyLiveSync } from '../services/liveSyncService.js';
 import { Response } from 'express';
 import bcrypt from 'bcryptjs';
@@ -7,8 +8,11 @@ import { createAuditLog } from '../services/auditService.js';
 import {
   VENDOR_WHITELISTED_LOCATIONS,
   isValidVendorLocation,
+  resolveSafalHubCoordinates,
 } from '../constants/vendorConstants.js';
 import { generateNextPONumber, extractPaymentProofs } from './purchaseOrderController.js';
+import { generateNextTripNumber } from './trackingController.js';
+import { geocodeLocation } from '../services/mapboxService.js';
 import { enrichPOWithSettlementDetails } from '../utils/settlementHelper.js';
 export { enrichPOWithSettlementDetails } from '../utils/settlementHelper.js';
 
@@ -2153,7 +2157,7 @@ export async function allotVendorPOVehicle(req: AuthRequest, res: Response) {
     }
 
     const { id } = req.params;
-    const { dispatchVehicleNumber, transporterName, driverPhone, allotmentNotes } = req.body;
+    const { dispatchVehicleNumber, transporterName, driverPhone, driverName, allotmentNotes, destLat, destLng, destName } = req.body;
 
     if (!id) {
       return res.status(400).json({ error: 'Purchase Order ID is required' });
@@ -2182,6 +2186,7 @@ export async function allotVendorPOVehicle(req: AuthRequest, res: Response) {
     const vehiclePlate = dispatchVehicleNumber.trim().toUpperCase();
     const carrier = transporterName && transporterName.trim() ? transporterName.trim() : 'SAFAL Cold-Chain Express';
     const driver = driverPhone && driverPhone.trim() ? driverPhone.trim() : null;
+    const resolvedDriverName = driverName && driverName.trim() ? driverName.trim() : carrier;
 
     // Handle Transporter Bilty (LR) upload from Admin
     const files = req.files as { [fieldname: string]: Express.Multer.File[] } | undefined;
@@ -2221,6 +2226,111 @@ export async function allotVendorPOVehicle(req: AuthRequest, res: Response) {
       },
     });
 
+    // Automatically create a linked TruckTrip (status: ASSIGNED, NO fake GPS/route until driver starts!)
+    const publicBaseUrl = (process.env.PUBLIC_APP_URL || 'https://safalexports.com').replace(/\/+$/, '');
+    let createdTrip: any = null;
+    let driverTrackingUrl: string | null = null;
+    try {
+      const existingTrip = await prisma.truckTrip.findFirst({
+        where: { purchaseOrderId: po.id },
+        include: { trackingTokens: { where: { revoked: false }, orderBy: { createdAt: 'desc' }, take: 1 } },
+      });
+
+      if (existingTrip) {
+        createdTrip = existingTrip;
+        if (existingTrip.trackingTokens[0]?.token) {
+          driverTrackingUrl = `${publicBaseUrl}/track/${existingTrip.trackingTokens[0].token}`;
+        }
+      } else {
+        // Parse clean destination name from PO's deliveryAddress (e.g. "Shopian ➔ Warangal Regional Hub Receiving Desk")
+        const rawDelivery = String(po.deliveryAddress || '');
+        const arrowSplit = rawDelivery.includes('➔') ? rawDelivery.split('➔').pop() || rawDelivery : rawDelivery;
+        const parsedDestName = (destName && String(destName).trim()) || arrowSplit.replace(/Receiving Desk/gi, '').trim() || 'Destination Hub';
+        const exactHub = resolveSafalHubCoordinates(parsedDestName) || resolveSafalHubCoordinates(rawDelivery);
+        const cleanDestName = exactHub ? exactHub.label : parsedDestName;
+
+        let dLat = destLat ? Number(destLat) : exactHub ? exactHub.lat : NaN;
+        let dLng = destLng ? Number(destLng) : exactHub ? exactHub.lng : NaN;
+        if (isNaN(dLat) || isNaN(dLng) || dLat === 0 || dLng === 0) {
+          const searchDestQuery = cleanDestName.replace(/Regional Hub|Central Hub|Cold Storage|Hub/gi, '').trim() || cleanDestName;
+          const geoMatches = await geocodeLocation(searchDestQuery);
+          if (geoMatches.length > 0) {
+            dLat = geoMatches[0].lat;
+            dLng = geoMatches[0].lng;
+          }
+        }
+
+        if (!isNaN(dLat) && !isNaN(dLng) && !(dLat === 0 && dLng === 0)) {
+          const tripNumber = await generateNextTripNumber();
+          const totalBoxes = po.items?.reduce((s, it) => s + Number(it.quantity || 0), 0) || null;
+          const cargoSummary =
+            po.items?.map((it) => `${it.fruitName}${it.varietyGrade ? ` (${it.varietyGrade})` : ''}`).slice(0, 2).join(', ') ||
+            'Cold-Chain Fruits';
+
+          createdTrip = await prisma.truckTrip.create({
+            data: {
+              tripNumber,
+              purchaseOrderId: po.id,
+              vendorProfileId: po.vendorProfileId || null,
+              vehicleNumber: vehiclePlate,
+              driverName: resolvedDriverName,
+              driverPhone: driver || 'Pending',
+              originName: po.orderPersonPlace || 'Driver Start Point',
+              originAddress: po.orderPersonPlace || '',
+              originLat: 0,
+              originLng: 0,
+              destName: cleanDestName,
+              destAddress: rawDelivery,
+              destLat: dLat,
+              destLng: dLng,
+              plannedDistanceKm: null,
+              plannedDurationMin: null,
+              routeGeometry: null,
+              currentBearing: 0,
+              currentSpeed: 0,
+              currentAccuracy: null,
+              status: 'ASSIGNED',
+              condition: 'NORMAL',
+              cargoSummary,
+              totalBoxes,
+              createdById: req.user.id,
+            },
+          });
+
+          const rawToken = crypto.randomBytes(20).toString('hex');
+          const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+          await prisma.driverTrackingToken.create({
+            data: {
+              tripId: createdTrip.id,
+              token: rawToken,
+              driverPhone: driver || 'Pending',
+              expiresAt,
+            },
+          });
+
+          await prisma.tripMilestone.create({
+            data: {
+              tripId: createdTrip.id,
+              type: 'TRIP_ASSIGNED',
+              title: 'Vehicle Allotted & Trip Assigned',
+              description: `Vehicle ${vehiclePlate} allotted to PO ${po.poNumber}. Awaiting driver GPS activation to start journey to ${cleanDestName}.`,
+              lat: null,
+              lng: null,
+            },
+          });
+
+          driverTrackingUrl = `${publicBaseUrl}/track/${rawToken}`;
+          notifyLiveSync({
+            type: 'TRUCK_TRIP_CREATED',
+            entityId: createdTrip.id,
+            metadata: { tripNumber: createdTrip.tripNumber, vehicleNumber: vehiclePlate },
+          });
+        }
+      }
+    } catch (tripErr) {
+      console.warn('[allotVendorPOVehicle] Auto-create TruckTrip notice:', tripErr);
+    }
+
     // Notify Vendor User
     const targetUserId = po.vendorProfile?.userId || po.createdById || po.vendorProfile?.user?.id;
     if (targetUserId) {
@@ -2252,6 +2362,8 @@ export async function allotVendorPOVehicle(req: AuthRequest, res: Response) {
     return res.json({
       message: `Refrigerated Truck ${vehiclePlate} successfully allotted to PO ${po.poNumber}! Vendor has been notified to proceed with farm loading and dispatch signature.`,
       purchaseOrder: enrichPOWithSettlementDetails(updatedPO),
+      truckTrip: createdTrip,
+      driverTrackingUrl,
     });
   } catch (error: any) {
     console.error('allotVendorPOVehicle error:', error);

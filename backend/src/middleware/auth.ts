@@ -7,7 +7,7 @@ export interface AuthenticatedUser {
   id: string;
   email: string;
   name: string;
-  role: 'ADMIN' | 'ACCOUNTANT' | 'EMPLOYEE' | 'VENDOR';
+  role: 'ADMIN' | 'ACCOUNTANT' | 'EMPLOYEE' | 'VENDOR' | 'BUYER';
   department?: string | null;
   designation?: string | null;
   accountantProfile?: {
@@ -36,6 +36,16 @@ export interface AuthenticatedUser {
     primaryLocation: string;
     isKycLocked: boolean;
     status?: string;
+  } | null;
+  buyerProfile?: {
+    id: string;
+    buyerCode: string;
+    businessName: string;
+    contactPerson: string;
+    mobile: string;
+    area?: string | null;
+    city?: string | null;
+    status: string;
   } | null;
 }
 
@@ -67,6 +77,7 @@ export async function authenticateToken(req: AuthRequest, res: Response, next: N
         accountantProfile: true,
         employee: true,
         vendorProfile: true,
+        buyerProfile: true,
       },
     });
 
@@ -97,11 +108,15 @@ export async function authenticateToken(req: AuthRequest, res: Response, next: N
       return res.status(401).json({ error: 'User is inactive' });
     }
 
+    if (user.role === 'BUYER' && (!user.buyerProfile || user.buyerProfile.status !== 'ACTIVE')) {
+      return res.status(403).json({ error: 'Buyer account is inactive or suspended. Please contact SAFAL Administration.' });
+    }
+
     req.user = {
       id: user.id,
       email: user.email,
       name: user.name,
-      role: user.role as 'ADMIN' | 'ACCOUNTANT' | 'EMPLOYEE' | 'VENDOR',
+      role: user.role as 'ADMIN' | 'ACCOUNTANT' | 'EMPLOYEE' | 'VENDOR' | 'BUYER',
       department: user.department,
       designation: user.designation,
       accountantProfile: user.accountantProfile,
@@ -125,6 +140,18 @@ export async function authenticateToken(req: AuthRequest, res: Response, next: N
             primaryLocation: user.vendorProfile.primaryLocation,
             isKycLocked: user.vendorProfile.isKycLocked,
             status: user.vendorProfile.status,
+          }
+        : null,
+      buyerProfile: user.buyerProfile
+        ? {
+            id: user.buyerProfile.id,
+            buyerCode: user.buyerProfile.buyerCode,
+            businessName: user.buyerProfile.businessName,
+            contactPerson: user.buyerProfile.contactPerson,
+            mobile: user.buyerProfile.mobile,
+            area: user.buyerProfile.area,
+            city: user.buyerProfile.city,
+            status: user.buyerProfile.status,
           }
         : null,
     };

@@ -63,7 +63,7 @@ interface VendorDashboardPageProps {
   onNotify: (msg: string) => void;
   onCreatePO?: () => void;
   activePage?: string;
-  onNavigate?: (page: string) => void;
+  onNavigate?: (page: string, params?: any) => void;
   navParams?: any;
 }
 
@@ -91,7 +91,6 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
   const [viewSlipModalUrl, setViewSlipModalUrl] = useState<string | null>(null);
   const [selectedPODetail, setSelectedPODetail] = useState<any | null>(null);
   const [vendorTrips, setVendorTrips] = useState<any[]>([]);
-  const [corridorViewMode, setCorridorViewMode] = useState<'mapbox' | 'corridor'>('mapbox');
 
   // Weighbridge is strictly for bulk-weighment commodities (Watermelon & Muskmelon)
   const isBulkWeighmentFruit = (fruitName?: string) => {
@@ -2086,370 +2085,74 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
             </div>
           </section>
 
-          {/* LIVE COLD-CHAIN HIGHWAY TRANSIT TRACKER (Motion Tracking Truck En-Route) */}
+          {/* LIVE TRUCK TRACKING REDIRECT BANNER (Dashboard stays clean; maps live in Dedicated Live Truck Tracking tab) */}
           {(() => {
-            // Strictly display when vehicle transit has started, is en-route, or has arrived at destination hub
-            const activeOrder =
-              inTransitOrders.find(
-                (o) =>
-                  (o.dispatchStatus === 'IN_TRANSIT' || o.dispatchStatus === 'LOADED_AND_DISPATCHED') &&
-                  Boolean(o.dispatchVehicleNumber && o.dispatchVehicleNumber !== '-') &&
-                  Boolean(o.vehiclePhotoUrl) &&
-                  Boolean(o.dispatchDate)
-              ) ||
-              deliveredHubOrders.find(
-                (o) =>
-                  o.dispatchStatus === 'DELIVERED_AT_HUB' &&
-                  Boolean(o.dispatchVehicleNumber && o.dispatchVehicleNumber !== '-')
-              );
+            const allottedPOs = activeOrders.filter(
+              (o) =>
+                Boolean(o.dispatchVehicleNumber && o.dispatchVehicleNumber !== '-') &&
+                ['PENDING_DISPATCH', 'LOADED_AND_DISPATCHED', 'IN_TRANSIT', 'DELIVERED_AT_HUB'].includes(
+                  o.dispatchStatus || ''
+                )
+            );
 
-            if (!activeOrder) return null;
-
-            const matchedTrip = vendorTrips.find(
-              (t) => t.purchaseOrderId === activeOrder.id || t.vehicleNumber === activeOrder.dispatchVehicleNumber
-            ) || vendorTrips[0];
-
-            const isDeliveredAtHub = activeOrder.dispatchStatus === 'DELIVERED_AT_HUB';
-            const activeOrigin = matchedTrip?.originName || (activeOrder?.orderPersonPlace && activeOrder.orderPersonPlace !== 'ko' ? activeOrder.orderPersonPlace : 'Kashmir Apple Farm (Shopian)');
-            const activeDest = matchedTrip?.destName ? matchedTrip.destName.replace(/\b(Hub)(\s+Hub)+\b/gi, '$1').trim() : getDestinationHub(activeOrder, 'Warangal Regional Hub');
-            const activeTruck = matchedTrip?.vehicleNumber || activeOrder.dispatchVehicleNumber || '99099890899';
-
-            const realSpeed = matchedTrip?.currentSpeed !== undefined && matchedTrip?.currentSpeed !== null ? matchedTrip.currentSpeed : (isDeliveredAtHub ? 0 : 52);
-            const realRemainingKm = matchedTrip?.remainingKm || 446;
-            const realRemainingMin = matchedTrip?.remainingMin || 490;
-            const realETA = `${Math.floor(realRemainingMin / 60)}h ${realRemainingMin % 60}m`;
+            if (allottedPOs.length === 0 && vendorTrips.length === 0) return null;
 
             return (
-              <div className="bg-gradient-to-br from-slate-950 via-[#052b1b] to-slate-950 rounded-3xl p-4 sm:p-6 border border-emerald-500/30 shadow-xl overflow-hidden text-white relative">
-                {/* Telemetry Header */}
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3.5 border-b border-emerald-500/20">
-                  <div>
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full border text-[10px] font-black tracking-wider uppercase ${
-                        isDeliveredAtHub
-                          ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-300'
-                          : 'bg-emerald-500/20 border-emerald-400/50 text-emerald-300 animate-pulse'
-                      }`}>
-                        {isDeliveredAtHub ? (
-                          <>
-                            <CheckCircle2 size={11} className="text-emerald-400" />
-                            ● VEHICLE REACHED HUB · READY FOR SELL
-                          </>
-                        ) : (
-                          <>
-                            <span className="w-2 h-2 rounded-full bg-emerald-400 inline-block animate-ping" />
-                            ● LIVE EN-ROUTE
-                          </>
-                        )}
-                      </span>
-                      <span className="text-[10px] font-black uppercase tracking-widest text-emerald-400/90">
-                        SAFAL REFRIGERATED HIGHWAY LOGISTICS
-                      </span>
-
-                      {/* Mapbox vs Highway View Toggle */}
-                      <div className="flex items-center gap-1 bg-black/60 p-0.5 rounded-lg border border-emerald-500/40 text-[10px] font-black">
-                        <button
-                          type="button"
-                          onClick={() => setCorridorViewMode('mapbox')}
-                          className={`px-2.5 py-0.5 rounded-md transition cursor-pointer ${
-                            corridorViewMode === 'mapbox'
-                              ? 'bg-emerald-500 text-gray-950 font-black shadow-xs'
-                              : 'text-gray-300 hover:text-white'
-                          }`}
-                        >
-                          Mapbox Radar (Coming Soon)
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setCorridorViewMode('corridor')}
-                          className={`px-2.5 py-0.5 rounded-md transition cursor-pointer ${
-                            corridorViewMode === 'corridor'
-                              ? 'bg-emerald-500 text-gray-950 font-black shadow-xs'
-                              : 'text-gray-300 hover:text-white'
-                          }`}
-                        >
-                          Highway View
-                        </button>
-                      </div>
-
-                      {onNavigate && (
-                        <button
-                          type="button"
-                          onClick={() => onNavigate('Live Truck Tracking')}
-                          className="px-2.5 py-0.5 rounded-full bg-emerald-400 hover:bg-emerald-300 text-gray-950 font-black text-[10px] uppercase tracking-wider shadow-sm inline-flex items-center gap-1 cursor-pointer transition active:scale-95"
-                        >
-                          <Compass size={11} /> Full Radar Map
-                        </button>
-                      )}
-                    </div>
-                    <h3 className="text-base sm:text-lg font-black text-white font-['Manrope'] mt-1 flex items-center gap-2">
-                      <Truck className="text-emerald-400" size={20} />
-                      Active Consignment Corridor: {activeOrigin} ➔ {activeDest}
-                      <span className="px-2 py-0.5 rounded bg-emerald-400/20 border border-emerald-400/50 text-emerald-300 font-extrabold text-[10px] uppercase tracking-wider ml-1">
-                        RADAR: COMING SOON
-                      </span>
-                    </h3>
+              <section className="bg-white rounded-3xl p-4 sm:p-5 border border-gray-200 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div className="space-y-1.5">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-[#0C831F] text-[10px] font-black uppercase tracking-wider">
+                      <span className="w-2 h-2 rounded-full bg-[#0C831F] animate-pulse" />
+                      {allottedPOs.length} {allottedPOs.length === 1 ? 'Active Vehicle' : 'Active Vehicles'}
+                    </span>
+                    <span className="text-[11px] font-bold text-orange-700 bg-orange-50 border border-orange-200 px-2.5 py-0.5 rounded-full">
+                      Live Maps moved to Live Truck Tracking
+                    </span>
                   </div>
 
-                  {/* Live Telemetry Badges */}
-                  <div className="flex items-center gap-2 flex-wrap text-xs font-mono">
-                    <div className="px-3 py-1.5 rounded-xl bg-black/50 border border-emerald-500/40 text-emerald-300 font-bold flex items-center gap-1.5 shadow-2xs">
-                      <Activity size={13} className="text-emerald-400" />
-                      <span>Speed: <strong>{isDeliveredAtHub ? '0 KM/H (Docked)' : `${realSpeed} KM/H`}</strong></span>
+                  <h3 className="text-base font-black text-gray-900 font-['Manrope'] flex items-center gap-2">
+                    <Truck className="text-[#FC8019]" size={20} />
+                    Live Vehicle GPS Tracking
+                  </h3>
+                  <p className="text-xs text-gray-500">
+                    Open the <strong>Live Truck Tracking</strong> section (under Ready for Dispatch) to inspect live routes, speed, and ETA.
+                  </p>
+
+                  {allottedPOs.length > 0 && (
+                    <div className="flex items-center gap-2 flex-wrap pt-1">
+                      {allottedPOs.map((po) => (
+                        <button
+                          key={po.id}
+                          type="button"
+                          onClick={() =>
+                            onNavigate?.('Live Truck Tracking', {
+                              orderId: po.id,
+                              orderNumber: po.dispatchVehicleNumber || po.poNumber,
+                            })
+                          }
+                          className="px-2.5 py-1 rounded-xl bg-gray-50 hover:bg-orange-50 border border-gray-200 hover:border-orange-300 text-xs font-bold text-gray-800 inline-flex items-center gap-1.5 cursor-pointer transition"
+                        >
+                          <Truck size={12} className="text-[#FC8019]" />
+                          <span className="font-mono text-[#0C831F]">{po.dispatchVehicleNumber}</span>
+                          <span className="text-[10px] text-gray-500 font-mono">({po.poNumber})</span>
+                        </button>
+                      ))}
                     </div>
-                    <div className="px-3 py-1.5 rounded-xl bg-black/50 border border-teal-500/40 text-teal-300 font-bold flex items-center gap-1.5 shadow-2xs">
-                      <MapPin size={13} className="text-teal-400" />
-                      <span>Distance: <strong>{realRemainingKm} km</strong></span>
-                    </div>
-                    <div className="px-3 py-1.5 rounded-xl bg-black/50 border border-amber-500/40 text-amber-300 font-bold flex items-center gap-1.5 shadow-2xs">
-                      <Clock size={13} className="text-amber-400" />
-                      <span>{isDeliveredAtHub ? 'Arrived at Hub' : `ETA: ~${realETA}`}</span>
-                    </div>
-                  </div>
+                  )}
                 </div>
 
-                {/* Highway Motion Corridor / Mapbox Map */}
-                <div className="mt-4 relative">
-                  {/* Origin & Destination Labels */}
-                  <div className="flex items-center justify-between text-xs font-bold text-emerald-200/90 mb-2.5">
-                    <div className="flex items-center gap-1.5">
-                      <MapPin size={14} className="text-emerald-400" />
-                      <span>Loading Origin: <strong className="text-white">{activeOrigin}</strong></span>
-                    </div>
-                    <div className="hidden sm:flex items-center gap-1 text-[11px] text-emerald-400 font-mono">
-                      <Clock size={12} />
-                      <span>ETA to Hub: ~{realETA}</span>
-                    </div>
-                    <div className="flex items-center gap-1.5 text-right">
-                      <span>Destination: <strong className="text-amber-300">{activeDest}</strong></span>
-                      <Building2 size={14} className="text-amber-400" />
-                    </div>
-                  </div>
-
-                  {corridorViewMode === 'mapbox' ? (
-                    <div className="rounded-2xl overflow-hidden border border-emerald-500/40 bg-gradient-to-br from-slate-950 via-[#032014] to-slate-950 shadow-2xl p-6 sm:p-10 flex flex-col items-center justify-center text-center relative min-h-[340px]">
-                      {/* Background radar grid pattern */}
-                      <div className="absolute inset-0 bg-[radial-gradient(#10b981_1px,transparent_1px)] [background-size:24px_24px] opacity-15 pointer-events-none" />
-
-                      {/* Glowing Radar Beacon */}
-                      <div className="relative mb-4">
-                        <div className="w-16 h-16 rounded-full bg-emerald-500/10 border-2 border-emerald-400/50 flex items-center justify-center shadow-[0_0_35px_rgba(16,185,129,0.35)]">
-                          <Compass className="text-emerald-400 animate-spin" style={{ animationDuration: '14s' }} size={32} />
-                        </div>
-                        <span className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-emerald-400 border-2 border-slate-950 flex items-center justify-center animate-ping" />
-                        <span className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-emerald-400 border-2 border-slate-950 flex items-center justify-center text-[8px] font-black text-gray-950">●</span>
-                      </div>
-
-                      {/* Coming Soon Badge */}
-                      <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-500/20 border border-emerald-400/60 text-emerald-300 text-[11px] font-black uppercase tracking-widest mb-2 shadow-sm">
-                        <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-                        Mapbox Highway Radar • Coming Soon
-                      </div>
-
-                      <h4 className="text-lg sm:text-xl font-black text-white tracking-tight">
-                        Satellite Live Corridor Radar Under Active Integration
-                      </h4>
-
-                      <p className="text-xs sm:text-[13px] text-emerald-200/80 max-w-lg mt-1.5 leading-relaxed">
-                        Real-time Mapbox satellite fleet tracking for vendor consignments is currently undergoing live GPS integration. Direct driver GPS telemetry will stream live to this map once allotted vehicle departs origin farm.
-                      </p>
-
-                      {/* Feature Preview Badges */}
-                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 mt-5 w-full max-w-xl text-left">
-                        <div className="p-2.5 rounded-xl bg-white/5 border border-emerald-500/20">
-                          <div className="text-[10px] font-black uppercase tracking-wider text-emerald-400">🛰️ Live Telemetry</div>
-                          <div className="text-xs font-bold text-gray-200 mt-0.5">Satellite GPS Radar</div>
-                        </div>
-                        <div className="p-2.5 rounded-xl bg-white/5 border border-emerald-500/20">
-                          <div className="text-[10px] font-black uppercase tracking-wider text-teal-400">🛣️ Highway Corridor</div>
-                          <div className="text-xs font-bold text-gray-200 mt-0.5">Turn-by-turn Route</div>
-                        </div>
-                        <div className="p-2.5 rounded-xl bg-white/5 border border-emerald-500/20">
-                          <div className="text-[10px] font-black uppercase tracking-wider text-amber-400">⏱️ Dynamic ETA</div>
-                          <div className="text-xs font-bold text-gray-200 mt-0.5">Mandi Arrival Sync</div>
-                        </div>
-                        <div className="p-2.5 rounded-xl bg-white/5 border border-emerald-500/20">
-                          <div className="text-[10px] font-black uppercase tracking-wider text-blue-400">📱 Driver Sync</div>
-                          <div className="text-xs font-bold text-gray-200 mt-0.5">Direct Mobile Link</div>
-                        </div>
-                      </div>
-
-                      {/* Switch to Highway animation button */}
-                      <button
-                        type="button"
-                        onClick={() => setCorridorViewMode('corridor')}
-                        className="mt-5 px-4 py-2 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 hover:brightness-110 text-gray-950 font-black text-xs inline-flex items-center gap-2 shadow-lg transition cursor-pointer active:scale-95"
-                      >
-                        <Truck size={14} /> View Animated Highway Simulation
-                      </button>
-                    </div>
-                  ) : (
-                    <div className="relative h-24 sm:h-28 bg-gradient-to-b from-gray-950 via-slate-900 to-gray-950 rounded-2xl border-2 border-emerald-500/40 overflow-hidden shadow-inner flex items-center">
-                    {/* Highway Lane Borders */}
-                    <div className="absolute inset-x-0 top-2 h-[1px] bg-white/20" />
-                    <div className="absolute inset-x-0 bottom-2 h-[1px] bg-white/20" />
-
-                    {/* Animated moving road center dashed line */}
-                    <div 
-                      className="absolute left-0 right-0 top-1/2 -translate-y-1/2 h-2 opacity-90 pointer-events-none"
-                      style={{
-                        backgroundImage: 'repeating-linear-gradient(90deg, #FBBF24 0, #FBBF24 24px, transparent 24px, transparent 48px)',
-                        backgroundSize: '48px 100%',
-                        animation: 'highwayDash 0.6s linear infinite',
-                      }}
-                    />
-
-                    {/* Animated Small Transparent SAFAL Reefer Truck */}
-                    <div 
-                      className="absolute top-1/2 -translate-y-1/2 pointer-events-none select-none z-10"
-                      style={{
-                        animation: 'truckHighwayCruise 15s cubic-bezier(0.25, 0.1, 0.25, 1) infinite',
-                      }}
-                    >
-                      <div className="relative flex items-center" style={{ animation: 'truckSuspension 0.8s ease-in-out infinite alternate' }}>
-                        {/* Floating Truck Badge */}
-                        <div className="absolute -top-3.5 left-1/2 -translate-x-1/2 bg-emerald-900/95 text-white text-[9px] font-black px-2 py-0.5 rounded shadow-lg border border-emerald-400 font-mono whitespace-nowrap z-20 flex items-center gap-1">
-                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 inline-block animate-ping" />
-                          <span>{activeTruck}</span>
-                        </div>
-
-                        {/* Crisp Transparent Vector SAFAL Reefer Truck */}
-                        <svg width="124" height="54" viewBox="0 0 134 58" fill="none" xmlns="http://www.w3.org/2000/svg" className="drop-shadow-[0_8px_18px_rgba(16,185,129,0.35)]">
-                          <defs>
-                            <linearGradient id="headlightBeam" x1="0%" y1="0%" x2="100%" y2="0%">
-                              <stop offset="0%" stopColor="#FDE047" stopOpacity="0.8" />
-                              <stop offset="60%" stopColor="#FDE047" stopOpacity="0.25" />
-                              <stop offset="100%" stopColor="#FDE047" stopOpacity="0" />
-                            </linearGradient>
-                            <linearGradient id="reeferGrad" x1="0%" y1="0%" x2="0%" y2="100%">
-                              <stop offset="0%" stopColor="#FFFFFF" />
-                              <stop offset="100%" stopColor="#E2E8F0" />
-                            </linearGradient>
-                            <linearGradient id="cabinGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-                              <stop offset="0%" stopColor="#0A9448" />
-                              <stop offset="100%" stopColor="#044D25" />
-                            </linearGradient>
-                          </defs>
-
-                          {/* Forward Headlight Light Beam */}
-                          <polygon points="124,38 178,24 178,50" fill="url(#headlightBeam)" opacity="0.45" />
-
-                          {/* Chassis & Underside */}
-                          <rect x="8" y="42" width="118" height="4" rx="2" fill="#0F172A" />
-
-                          {/* Reefer Box Trailer (White/Silver with SAFAL Logo) */}
-                          <rect x="8" y="10" width="80" height="34" rx="3" fill="url(#reeferGrad)" stroke="#CBD5E1" strokeWidth="1.2" />
-                          {/* Reefer Top Cooling Unit (ThermoKing/Carrier) */}
-                          <rect x="10" y="5" width="16" height="7" rx="1.5" fill="#64748B" stroke="#475569" strokeWidth="0.8" />
-                          {/* Active Cooling LED */}
-                          <circle cx="23" cy="8.5" r="1.2" fill="#06B6D4" className="animate-pulse" />
-
-                          {/* SAFAL Green Leaf Logo & Text on Trailer Body */}
-                          <g transform="translate(18, 17)">
-                            {/* Green Leaf Icon */}
-                            <path d="M 0 10 C 0 3, 7 0, 11 0 C 11 7, 8 13, 0 13 Z" fill="#10B981" />
-                            <path d="M 1 11 C 4 8, 8 5, 11 0" stroke="#047857" strokeWidth="0.8" fill="none" />
-                            {/* Text SAFAL */}
-                            <text x="14" y="10" fill="#064D2B" fontSize="11" fontWeight="900" fontFamily="sans-serif" letterSpacing="0.5">SAFAL</text>
-                            {/* Cold Chain subtext */}
-                            <text x="1" y="19" fill="#047857" fontSize="5" fontWeight="800" fontFamily="sans-serif" letterSpacing="0.8">COLD-CHAIN EXPRESS</text>
-                          </g>
-
-                          {/* Reefer Vertical Ribs */}
-                          <line x1="86" y1="11" x2="86" y2="43" stroke="#CBD5E1" strokeWidth="1" />
-                          <line x1="8" y1="11" x2="8" y2="43" stroke="#CBD5E1" strokeWidth="1" />
-
-                          {/* Truck Cabin (Emerald Green Aerodynamic Cab) */}
-                          <path d="M 88 44 L 88 18 Q 98 17 106 20 L 119 28 Q 124 32 124 37 L 124 44 Z" fill="url(#cabinGrad)" stroke="#064D2B" strokeWidth="1" />
-                          {/* Windshield Glass */}
-                          <path d="M 103 21 L 115 28 L 103 28 Z" fill="#0F172A" />
-                          <path d="M 104 22 L 113 27.5 L 104 27.5 Z" fill="#38BDF8" opacity="0.6" />
-                          {/* Driver Silhouette */}
-                          <circle cx="106" cy="25" r="2" fill="#0F172A" />
-                          {/* Chrome Front Grille */}
-                          <rect x="122" y="36" width="3" height="7" rx="1" fill="#E2E8F0" />
-                          {/* Xenon Headlight Bulb */}
-                          <circle cx="123" cy="38" r="2.2" fill="#FDE047" stroke="#FEF08A" strokeWidth="0.8" />
-
-                          {/* Wheels (3 Axles: 1 Steer at x=112, 2 Tandem at x=26 and x=48) */}
-                          {/* Wheel 1 (Rear 1) */}
-                          <g transform="translate(26, 44)">
-                            <circle cx="0" cy="0" r="7.5" fill="#0F172A" stroke="#1E293B" strokeWidth="1.5" />
-                            <circle cx="0" cy="0" r="4.2" fill="#94A3B8" />
-                            <circle cx="0" cy="0" r="1.8" fill="#F1F5F9" />
-                            <line x1="-3.5" y1="0" x2="3.5" y2="0" stroke="#475569" strokeWidth="1" style={{ animation: 'wheelSpin 0.5s linear infinite', transformOrigin: '0px 0px' }} />
-                            <line x1="0" y1="-3.5" x2="0" y2="3.5" stroke="#475569" strokeWidth="1" style={{ animation: 'wheelSpin 0.5s linear infinite', transformOrigin: '0px 0px' }} />
-                          </g>
-
-                          {/* Wheel 2 (Rear 2) */}
-                          <g transform="translate(48, 44)">
-                            <circle cx="0" cy="0" r="7.5" fill="#0F172A" stroke="#1E293B" strokeWidth="1.5" />
-                            <circle cx="0" cy="0" r="4.2" fill="#94A3B8" />
-                            <circle cx="0" cy="0" r="1.8" fill="#F1F5F9" />
-                            <line x1="-3.5" y1="0" x2="3.5" y2="0" stroke="#475569" strokeWidth="1" style={{ animation: 'wheelSpin 0.5s linear infinite', transformOrigin: '0px 0px' }} />
-                            <line x1="0" y1="-3.5" x2="0" y2="3.5" stroke="#475569" strokeWidth="1" style={{ animation: 'wheelSpin 0.5s linear infinite', transformOrigin: '0px 0px' }} />
-                          </g>
-
-                          {/* Wheel 3 (Front Steer) */}
-                          <g transform="translate(112, 44)">
-                            <circle cx="0" cy="0" r="7.5" fill="#0F172A" stroke="#1E293B" strokeWidth="1.5" />
-                            <circle cx="0" cy="0" r="4.2" fill="#94A3B8" />
-                            <circle cx="0" cy="0" r="1.8" fill="#F1F5F9" />
-                            <line x1="-3.5" y1="0" x2="3.5" y2="0" stroke="#475569" strokeWidth="1" style={{ animation: 'wheelSpin 0.5s linear infinite', transformOrigin: '0px 0px' }} />
-                            <line x1="0" y1="-3.5" x2="0" y2="3.5" stroke="#475569" strokeWidth="1" style={{ animation: 'wheelSpin 0.5s linear infinite', transformOrigin: '0px 0px' }} />
-                          </g>
-                        </svg>
-                      </div>
-                    </div>
-                  </div>
+                {onNavigate && (
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('Live Truck Tracking')}
+                    className="px-5 py-3 rounded-2xl bg-[#FC8019] hover:bg-[#ea700c] text-white font-black text-xs inline-flex items-center justify-center gap-2 shadow-sm cursor-pointer transition active:scale-95 shrink-0"
+                  >
+                    <Compass size={16} />
+                    <span>Open Live Truck Tracking</span>
+                    <ArrowRight size={15} />
+                  </button>
                 )}
-
-                  {/* Checkpoint Milestones Progress */}
-                  <div className="mt-3 flex items-center justify-between text-[10px] sm:text-[11px] text-gray-400 font-medium flex-wrap gap-2">
-                    <span className="flex items-center gap-1 text-emerald-400 font-bold">
-                      <CheckCircle2 size={12} /> 1. Farm Loading Confirmed
-                    </span>
-                    <span className={`flex items-center gap-1 ${isDeliveredAtHub ? 'text-emerald-400 font-bold' : 'text-amber-300 font-black animate-pulse'}`}>
-                      {isDeliveredAtHub ? <CheckCircle2 size={12} /> : <Activity size={12} />} 2. Cold Reefer Transit {isDeliveredAtHub ? 'Completed' : 'Active (68% Complete)'}
-                    </span>
-                    <span className={`flex items-center gap-1 ${isDeliveredAtHub ? 'text-emerald-300 font-black' : 'text-gray-300 font-bold'}`}>
-                      {isDeliveredAtHub ? (
-                        <>
-                          <CheckCircle2 size={12} className="text-emerald-400" /> 3. Vehicle Reached Hub · Ready for Sell ✓
-                        </>
-                      ) : (
-                        <>
-                          <Scale size={12} /> 3. Regional Hub Mandi Weighment Pending
-                        </>
-                      )}
-                    </span>
-                  </div>
-                </div>
-
-                {/* Inline CSS Keyframes */}
-                <style>{`
-                  @keyframes highwayDash {
-                    0% { background-position: 0 0; }
-                    100% { background-position: -48px 0; }
-                  }
-                  @keyframes wheelSpin {
-                    from { transform: rotate(0deg); }
-                    to { transform: rotate(360deg); }
-                  }
-                  @keyframes truckSuspension {
-                    0% { transform: translateY(0); }
-                    100% { transform: translateY(-2px); }
-                  }
-                  @keyframes truckHighwayCruise {
-                    0% { left: 2%; opacity: 1; }
-                    86% { left: calc(98% - 134px); opacity: 1; }
-                    90% { left: calc(98% - 134px); opacity: 1; }
-                    94% { left: calc(98% - 134px); opacity: 0; }
-                    96% { left: 2%; opacity: 0; }
-                    100% { left: 2%; opacity: 1; }
-                  }
-                `}</style>
-              </div>
+              </section>
             );
           })()}
 
@@ -3771,7 +3474,10 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
                                   type="button"
                                   onClick={(e) => {
                                     e.stopPropagation();
-                                    onNavigate('Live Truck Tracking');
+                                    onNavigate('Live Truck Tracking', {
+                                      orderId: po.id,
+                                      orderNumber: po.dispatchVehicleNumber || po.poNumber,
+                                    });
                                   }}
                                   className="h-7 px-2.5 bg-emerald-800 hover:bg-emerald-700 text-white rounded-lg font-bold text-[11px] inline-flex items-center gap-1 shadow-xs cursor-pointer active:scale-95 whitespace-nowrap transition"
                                   title="Track live Mapbox GPS telemetry of this truck"

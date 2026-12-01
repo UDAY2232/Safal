@@ -1,4 +1,31 @@
-export type Role = 'ADMIN' | 'ACCOUNTANT' | 'EMPLOYEE' | 'VENDOR';
+export type Role = 'ADMIN' | 'ACCOUNTANT' | 'EMPLOYEE' | 'VENDOR' | 'BUYER';
+
+export interface BuyerProfile {
+  id: string;
+  buyerCode: string;
+  userId?: string;
+  businessName: string;
+  contactPerson: string;
+  mobile: string;
+  email?: string | null;
+  address?: string | null;
+  area?: string | null;
+  city?: string | null;
+  gstNumber?: string | null;
+  category: string;
+  status: string;
+  registrationDate: string;
+  assignedEmployeeId?: string | null;
+  assignedEmployee?: {
+    id: string;
+    employeeId: string;
+    fullName: string;
+    phone?: string | null;
+    email?: string | null;
+    designation?: string | null;
+  } | null;
+  notes?: string | null;
+}
 
 export interface VendorProfile {
   id: string;
@@ -30,6 +57,94 @@ export const VENDOR_WHITELISTED_LOCATIONS = [
   'Warangal',
   'Vijayawada',
 ] as const;
+
+export interface SafalHubLocation {
+  key: typeof VENDOR_WHITELISTED_LOCATIONS[number];
+  label: string;
+  marketName: string;
+  address: string;
+  lat: number;
+  lng: number;
+}
+
+export const SAFAL_HUB_LOCATIONS: SafalHubLocation[] = [
+  {
+    key: 'Warangal',
+    label: 'Warangal Regional Hub',
+    marketName: 'Warangal Regional Hub',
+    address: 'SAFAL Regional Hub, Warangal, Telangana',
+    lat: 18.0094722,
+    lng: 79.5793333,
+  },
+  {
+    key: 'Hyderabad',
+    label: 'Hyderabad Regional Hub',
+    marketName: 'Fruit Market Batasingaram (Hyderabad)',
+    address: 'Fruit Market Batasingaram H, Hyderabad, Telangana',
+    lat: 17.3046662,
+    lng: 78.7393717,
+  },
+  {
+    key: 'Bengaluru',
+    label: 'Bengaluru Regional Hub',
+    marketName: 'Bengaluru Fruit Market (Electronic City)',
+    address: 'Bengaluru Fruit Market, Near M5 Ecity Mall, Bengaluru, Karnataka',
+    lat: 12.8426267,
+    lng: 77.6889642,
+  },
+  {
+    key: 'Vijayawada',
+    label: 'Vijayawada Regional Hub',
+    marketName: 'Fruit Market, Mamidikaya Paakalu (Vijayawada)',
+    address: 'Fruit Market, Mamidikaya paakalu, Vijayawada, Andhra Pradesh',
+    lat: 16.5229361,
+    lng: 80.6283697,
+  },
+  {
+    key: 'Chennai',
+    label: 'Chennai Regional Hub',
+    marketName: 'Fruit Market Koyambedu (Chennai)',
+    address: 'Fruit market Koyambedu, Chennai, Tamil Nadu',
+    lat: 13.0684916,
+    lng: 80.1960642,
+  },
+  {
+    key: 'Madurai',
+    label: 'Madurai Regional Hub',
+    marketName: 'Madurai New Market Fruit',
+    address: 'Madurai New Market Fruit, Madurai, Tamil Nadu',
+    lat: 9.9412359,
+    lng: 78.1495364,
+  },
+  {
+    key: 'Varanasi',
+    label: 'Varanasi Regional Hub',
+    marketName: 'Panchkoshi Fal Mandi (Varanasi)',
+    address: 'Panchkoshi Fal Mandi, Varanasi, Uttar Pradesh',
+    lat: 25.3507308,
+    lng: 83.0259632,
+  },
+  {
+    key: 'Siliguri',
+    label: 'Siliguri Regional Hub',
+    marketName: 'Regulated Market (Siliguri)',
+    address: 'Regulated Market, Champasari, Mallaguri, Siliguri, West Bengal 734003',
+    lat: 26.7373467,
+    lng: 88.4143595,
+  },
+];
+
+export function resolveSafalHubLocation(text?: string | null): SafalHubLocation | null {
+  if (!text) return null;
+  const lower = String(text).toLowerCase();
+  for (const hub of SAFAL_HUB_LOCATIONS) {
+    if (lower.includes(hub.key.toLowerCase())) return hub;
+  }
+  if (lower.includes('bangalore')) return SAFAL_HUB_LOCATIONS.find((h) => h.key === 'Bengaluru') || null;
+  if (lower.includes('koyambedu')) return SAFAL_HUB_LOCATIONS.find((h) => h.key === 'Chennai') || null;
+  if (lower.includes('batasingaram')) return SAFAL_HUB_LOCATIONS.find((h) => h.key === 'Hyderabad') || null;
+  return null;
+}
 
 export const VENDOR_WHITELISTED_FRUITS = [
   'Kashmir Apples',
@@ -79,6 +194,7 @@ export interface User {
     status?: string;
   } | null;
   vendorProfile?: VendorProfile | null;
+  buyerProfile?: BuyerProfile | null;
 }
 
 export type POStatus = 'DRAFT' | 'PENDING_APPROVAL' | 'APPROVED' | 'OPEN' | 'CLOSED' | 'REJECTED' | 'CANCELLED';

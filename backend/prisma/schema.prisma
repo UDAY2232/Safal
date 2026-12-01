@@ -12,6 +12,7 @@ enum Role {
   ACCOUNTANT
   EMPLOYEE
   VENDOR
+  BUYER
 }
 
 enum WageType {
@@ -89,6 +90,7 @@ model User {
   accountantProfile AccountantProfile?
   employee         Employee?
   vendorProfile    VendorProfile?
+  buyerProfile     BuyerProfile?
   createdPOs       PurchaseOrder[]    @relation("POCreator")
   approvedPOs      PurchaseOrder[]    @relation("POApprover")
   closedPOs        PurchaseOrder[]    @relation("POCloser")
@@ -150,6 +152,7 @@ model Employee {
   monthlyTargets        EmployeeMonthlyTarget[]
   salaryDeductions      AttendanceSalaryDeduction[]
   attendanceCorrections AttendanceCorrectionRequest[]
+  assignedBuyers        BuyerProfile[]                 @relation("AssignedBuyers")
   createdAt    DateTime            @default(now())
   updatedAt    DateTime            @updatedAt
 
@@ -272,12 +275,16 @@ model PurchaseOrder {
   statusHistory        PurchaseOrderStatusHistory[]
   financialRecord      PurchaseOrderFinancialRecord?
   truckTrips           TruckTrip[]
+  buyerId              String?
+  buyer                BuyerProfile?                 @relation(fields: [buyerId], references: [id], onDelete: SetNull)
+  buyerPayments        BuyerPayment[]
   createdAt            DateTime                      @default(now())
   updatedAt            DateTime                      @updatedAt
 
   @@index([status])
   @@index([supplierId])
   @@index([vendorProfileId])
+  @@index([buyerId])
   @@index([createdById])
   @@map("purchase_orders")
 }
@@ -508,6 +515,8 @@ model Invoice {
   id              String        @id @default(cuid())
   invoiceNumber   String        @unique // e.g. INV/SF/2026/001
   invoiceType     InvoiceType   @default(SALES)
+  buyerId         String?
+  buyer           BuyerProfile? @relation(fields: [buyerId], references: [id], onDelete: SetNull)
   partyName       String        // Customer, Consignee, or Supplier
   partyGst        String?
   partyAddress    String?
@@ -526,13 +535,18 @@ model Invoice {
   status          InvoiceStatus @default(PENDING)
   paymentTerms    String?       @default("Net 15 Days")
   paymentMethod   String?
+  billProofUrl    String?
   notes           String?
+  createdById     String?
+  createdByName   String?
   items           InvoiceItem[]
+  payments        BuyerPayment[]
   createdAt       DateTime      @default(now())
   updatedAt       DateTime      @updatedAt
 
   @@index([status])
   @@index([invoiceDate])
+  @@index([buyerId])
   @@map("invoices")
 }
 
@@ -541,9 +555,12 @@ model InvoiceItem {
   invoiceId   String
   invoice     Invoice  @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
   description String   // e.g. "Shimla Royal Delicious Apples (Grade A)"
+  fruitName   String?
+  variety     String?
   hsnCode     String?  @default("08081000") // HSN code for fresh apples
   quantity    Decimal  @db.Decimal(12, 2)
   unit        String   @default("BOX") // BOX, KG, TON, CRATE
+  weightKg    Decimal? @db.Decimal(12, 2)
   rate        Decimal  @db.Decimal(12, 2)
   amount      Decimal  @db.Decimal(14, 2)
 
@@ -753,6 +770,7 @@ model FieldSeller {
   feedbacks            FieldSellerFeedback[]
   orders               FieldSellerOrder[]
   assignmentHistory    FieldSellerAssignmentHistory[]
+  buyerProfile         BuyerProfile?
   createdAt            DateTime                       @default(now())
   updatedAt            DateTime                       @updatedAt
 
@@ -783,16 +801,20 @@ model FieldSellerOrder {
   orderStatus      String                 @default("COMPLETED") // COMPLETED, DELIVERED, CANCELLED
   linkedPoId       String?                // Reference to PurchaseOrder if linked
   linkedInvoiceId  String?                // Reference to Invoice if linked
+  buyerId          String?
+  buyer            BuyerProfile?          @relation(fields: [buyerId], references: [id], onDelete: SetNull)
   isVerified       Boolean                @default(true)
   verifiedById     String?
   notes            String?
   items            FieldSellerOrderItem[]
+  payments         BuyerPayment[]
   createdAt        DateTime               @default(now())
   updatedAt        DateTime               @updatedAt
 
   @@index([sellerId])
   @@index([employeeId])
   @@index([areaId])
+  @@index([buyerId])
   @@index([orderDate])
   @@index([orderStatus])
   @@map("field_seller_orders")
@@ -803,8 +825,10 @@ model FieldSellerOrderItem {
   orderId          String
   order            FieldSellerOrder @relation(fields: [orderId], references: [id], onDelete: Cascade)
   fruitName        String
+  variety          String?
   quantity         Decimal          @db.Decimal(12, 2)
   unit             String           @default("BOX")
+  weightKg         Decimal?         @db.Decimal(12, 2)
   rate             Decimal          @db.Decimal(12, 2)
   amount           Decimal          @db.Decimal(14, 2)
 
@@ -1088,4 +1112,73 @@ model TripDeliveryProof {
 
   @@index([tripId])
   @@map("trip_delivery_proofs")
+}
+
+// ==========================================
+// BUYER PORTAL & BUYER BUSINESS MANAGEMENT
+// ==========================================
+
+model BuyerProfile {
+  id                 String             @id @default(cuid())
+  buyerCode          String             @unique // e.g. BUY-001
+  userId             String             @unique
+  user               User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  businessName       String
+  contactPerson      String
+  mobile             String             @unique
+  email              String?
+  address            String?
+  area               String?
+  city               String?
+  gstNumber          String?
+  category           String             @default("WHOLESALER") // WHOLESALER, RETAILER, DISTRIBUTOR, SUPERMARKET, EXPORTER, OTHER
+  status             String             @default("ACTIVE") // ACTIVE, INACTIVE
+  registrationDate   DateTime           @default(now())
+  assignedEmployeeId String?
+  assignedEmployee   Employee?          @relation("AssignedBuyers", fields: [assignedEmployeeId], references: [id], onDelete: SetNull)
+  fieldSellerId      String?            @unique
+  fieldSeller        FieldSeller?       @relation(fields: [fieldSellerId], references: [id], onDelete: SetNull)
+  notes              String?
+  invoices           Invoice[]
+  payments           BuyerPayment[]
+  orders             FieldSellerOrder[]
+  purchaseOrders     PurchaseOrder[]
+  createdAt          DateTime           @default(now())
+  updatedAt          DateTime           @updatedAt
+
+  @@index([mobile])
+  @@index([area])
+  @@index([city])
+  @@index([status])
+  @@index([assignedEmployeeId])
+  @@map("buyer_profiles")
+}
+
+model BuyerPayment {
+  id                 String            @id @default(cuid())
+  paymentRef         String            @unique // e.g. PAY/SF/2026/0001
+  buyerId            String
+  buyer              BuyerProfile      @relation(fields: [buyerId], references: [id], onDelete: Cascade)
+  invoiceId          String?
+  invoice            Invoice?          @relation(fields: [invoiceId], references: [id], onDelete: SetNull)
+  fieldSellerOrderId String?
+  fieldSellerOrder   FieldSellerOrder? @relation(fields: [fieldSellerOrderId], references: [id], onDelete: SetNull)
+  purchaseOrderId    String?
+  purchaseOrder      PurchaseOrder?    @relation(fields: [purchaseOrderId], references: [id], onDelete: SetNull)
+  paymentDate        DateTime          @default(now())
+  referenceNumber    String?
+  amountPaid         Decimal           @db.Decimal(14, 2)
+  paymentMode        String            @default("BANK_TRANSFER") // CASH, UPI, BANK_TRANSFER, CHEQUE, RTGS, NEFT
+  proofUrl           String?
+  recordedById       String?
+  recordedByName     String
+  remarks            String?
+  createdAt          DateTime          @default(now())
+  updatedAt          DateTime          @updatedAt
+
+  @@index([buyerId])
+  @@index([invoiceId])
+  @@index([fieldSellerOrderId])
+  @@index([paymentDate])
+  @@map("buyer_payments")
 }

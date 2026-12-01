@@ -25,6 +25,7 @@ import { upload } from '../middleware/upload.js';
 const router = Router();
 
 router.use(authenticateToken);
+router.use(requireRole('ADMIN', 'ACCOUNTANT', 'EMPLOYEE'));
 
 // Individual attendance actions with photo upload and GPS
 router.post('/clock-in', upload.single('photo'), clockIn);

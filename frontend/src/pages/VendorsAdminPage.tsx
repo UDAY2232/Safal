@@ -55,6 +55,7 @@ import { StatusBadge } from '../components/StatusBadge';
 import { VendorPhotoCaptureModal } from '../components/VendorPhotoCaptureModal';
 import { ProofViewerModal } from '../components/ProofViewerModal';
 import { resolvePhotoUrl, compressImageFile } from '../utils/imageUtils';
+import { buildDriverTrackingUrl } from '../utils/trackingLinks';
 
 export interface SlipAttachment {
   id: string;
@@ -592,8 +593,16 @@ export const VendorsAdminPage: React.FC<VendorsAdminPageProps> = ({
         formData.append('biltyFile', allotBiltyFile);
       }
 
-      await api.allotVendorPOVehicle(selectedPOForAllot.id, formData);
-      onNotify(`Vehicle ${allotVehicleNumber.trim().toUpperCase()} allotted with Transporter Bilty to ${selectedPOForAllot.poNumber || 'PO'}! Consignment approved.`);
+      const res = await api.allotVendorPOVehicle(selectedPOForAllot.id, formData);
+      if (res?.driverTrackingUrl) {
+        const fullLink = buildDriverTrackingUrl(res.driverTrackingUrl);
+        try {
+          await navigator.clipboard.writeText(fullLink);
+        } catch (_) {}
+        onNotify(`Vehicle ${allotVehicleNumber.trim().toUpperCase()} allotted! Hosted Driver Live Tracking Link copied: ${fullLink}`);
+      } else {
+        onNotify(`Vehicle ${allotVehicleNumber.trim().toUpperCase()} allotted with Transporter Bilty to ${selectedPOForAllot.poNumber || 'PO'}! Consignment approved.`);
+      }
       setSelectedPOForAllot(null);
       setActiveSection('all'); // Keep the allotted consignment in view so data doesn't disappear!
       await loadVendorsAndOperations();
@@ -5424,7 +5433,7 @@ export const VendorsAdminPage: React.FC<VendorsAdminPageProps> = ({
                 {/* Notice */}
                 <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-emerald-950 text-[11px] leading-relaxed">
                   <span className="font-bold block mb-0.5">Workflow Progression Notice:</span>
-                  Confirming this allotment will mark PO <strong>{poCode}</strong> as approved and assign vehicle <strong>{allotVehicleNumber || 'TS09UB4521'}</strong>. The vendor partner will be immediately notified and the loading proof submission and digital signature will be unlocked.
+                  Confirming this allotment will mark PO <strong>{poCode}</strong> as approved{allotVehicleNumber.trim() ? <> and assign vehicle <strong>{allotVehicleNumber.trim()}</strong></> : ''}. A live driver GPS tracking link will also be generated automatically (route begins once the driver starts the trip).
                 </div>
 
                 {/* Modal Actions */}

@@ -2,6 +2,12 @@ import { Response } from 'express';
 import { prisma } from '../config/db.js';
 import { AuthRequest } from '../middleware/auth.js';
 import { createAuditLog } from '../services/auditService.js';
+import { notifyLiveSync } from '../services/liveSyncService.js';
+import {
+  extractFruitAndVariety,
+  generateNextInvoiceNumber,
+  generateNextPaymentRef,
+} from './buyerController.js';
 
 export async function getInvoices(req: AuthRequest, res: Response) {
   try {
@@ -103,6 +109,7 @@ export async function createInvoice(req: AuthRequest, res: Response) {
   try {
     const {
       invoiceType = 'SALES',
+      buyerId,
       partyName,
       partyGst,
       partyAddress,
@@ -115,18 +122,33 @@ export async function createInvoice(req: AuthRequest, res: Response) {
       freightShipping = 0,
       paymentTerms = 'Net 15 Days',
       notes,
-      items = [],
+      items: rawItems = [],
     } = req.body;
 
-    if (!partyName) {
+    let items = rawItems;
+    if (typeof rawItems === 'string') {
+      try {
+        items = JSON.parse(rawItems);
+      } catch {
+        items = [];
+      }
+    }
+    const billProofUrl = req.file ? `/api/uploads/${req.file.filename}` : null;
+
+    // Resolve registered BuyerProfile automatically if buyerId provided or mobile matches
+    let resolvedBuyer = buyerId
+      ? await prisma.buyerProfile.findUnique({ where: { id: String(buyerId) } })
+      : partyPhone && invoiceType === 'SALES'
+      ? await prisma.buyerProfile.findFirst({ where: { mobile: String(partyPhone).replace(/\s+/g, '').trim() } })
+      : null;
+
+    const finalPartyName = partyName || resolvedBuyer?.businessName;
+    if (!finalPartyName) {
       return res.status(400).json({ error: 'Party/Client name is required' });
     }
 
-    // Auto-generate invoice number (e.g. INV/SF/2026/001)
-    const currentYear = new Date().getFullYear();
-    const count = await prisma.invoice.count();
-    const nextSeq = String(count + 1).padStart(3, '0');
-    const invoiceNumber = `INV/SF/${currentYear}/${nextSeq}`;
+    // Auto-generate collision-safe invoice number (e.g. INV/SF/2026/001)
+    const invoiceNumber = await generateNextInvoiceNumber(prisma);
 
     // Calculate line item totals
     let subtotal = 0;
@@ -135,17 +157,25 @@ export async function createInvoice(req: AuthRequest, res: Response) {
       const rate = Number(item.rate || 0);
       const lineAmount = qty * rate;
       subtotal += lineAmount;
+      const { fruitName, variety } = extractFruitAndVariety(
+        item.description || item.fruitName || 'Fruit Consignment Item',
+        item.fruitName,
+        item.variety
+      );
       return {
-        description: item.description || 'Fruit Consignment Item',
+        description: item.description || `${fruitName}${variety ? ` (${variety})` : ''}`,
+        fruitName,
+        variety,
         hsnCode: item.hsnCode || '08081000',
         quantity: qty,
         unit: item.unit || 'BOX',
+        weightKg: item.weightKg ? Number(item.weightKg) : null,
         rate: rate,
         amount: lineAmount,
       };
     });
 
-    const parsedTaxRate = Number(taxRate || 5);
+    const parsedTaxRate = Number(taxRate || 0);
     const taxAmount = (subtotal * parsedTaxRate) / 100;
     const parsedFreight = Number(freightShipping || 0);
     const grandTotal = subtotal + taxAmount + parsedFreight;
@@ -157,11 +187,14 @@ export async function createInvoice(req: AuthRequest, res: Response) {
       data: {
         invoiceNumber,
         invoiceType: invoiceType as any,
-        partyName,
-        partyGst,
-        partyAddress,
-        partyEmail,
-        partyPhone,
+        buyerId: resolvedBuyer?.id || null,
+        partyName: finalPartyName,
+        partyGst: partyGst || resolvedBuyer?.gstNumber || null,
+        partyAddress:
+          partyAddress ||
+          (resolvedBuyer ? [resolvedBuyer.address, resolvedBuyer.area, resolvedBuyer.city].filter(Boolean).join(', ') : null),
+        partyEmail: partyEmail || resolvedBuyer?.email || null,
+        partyPhone: partyPhone || resolvedBuyer?.mobile || null,
         invoiceDate: invDate,
         dueDate: dDate,
         linkedPoNumber,
@@ -174,15 +207,32 @@ export async function createInvoice(req: AuthRequest, res: Response) {
         balanceDue: grandTotal,
         status: 'PENDING',
         paymentTerms,
+        billProofUrl,
         notes,
+        createdById: req.user?.id || null,
+        createdByName: req.user?.name || 'Admin',
         items: {
           create: parsedItems,
         },
       },
       include: {
         items: true,
+        buyer: { select: { id: true, buyerCode: true, businessName: true, userId: true } },
       },
     });
+
+    if (resolvedBuyer) {
+      await prisma.notification.create({
+        data: {
+          userId: resolvedBuyer.userId,
+          title: `New SAFAL Bill ${invoiceNumber}`,
+          message: `Invoice ${invoiceNumber} for ₹${grandTotal.toLocaleString('en-IN')} has been issued to your account.`,
+          type: 'INFO',
+          linkUrl: '/buyer/bills',
+        },
+      });
+      notifyLiveSync({ type: 'BUYER_UPDATED', entityId: resolvedBuyer.id });
+    }
 
     if (req.user) {
       await createAuditLog({
@@ -192,7 +242,7 @@ export async function createInvoice(req: AuthRequest, res: Response) {
         action: 'INVOICE_CREATED',
         entityType: 'INVOICE',
         entityId: invoice.id,
-        details: `Created invoice ${invoiceNumber} for ${partyName} worth ₹${grandTotal.toLocaleString('en-IN')}`,
+        details: `Created invoice ${invoiceNumber} for ${finalPartyName} worth ₹${grandTotal.toLocaleString('en-IN')}`,
       });
     }
 
@@ -205,37 +255,95 @@ export async function createInvoice(req: AuthRequest, res: Response) {
 export async function recordInvoicePayment(req: AuthRequest, res: Response) {
   try {
     const { id } = req.params;
-    const { amountPaid, paymentMethod = 'Bank Transfer', notes } = req.body;
+    const { amountPaid, paymentMethod = 'BANK_TRANSFER', referenceNumber, paymentDate, notes } = req.body;
+    const proofUrl = req.file ? `/api/uploads/${req.file.filename}` : null;
 
-    const invoice = await prisma.invoice.findUnique({ where: { id } });
+    const invoice = await prisma.invoice.findUnique({
+      where: { id },
+      include: { buyer: true },
+    });
     if (!invoice) {
       return res.status(404).json({ error: 'Invoice not found' });
     }
 
     const currentPaid = Number(invoice.amountPaid || 0);
     const addition = Number(amountPaid || 0);
-    const newPaid = currentPaid + addition;
+    if (addition <= 0) {
+      return res.status(400).json({ error: 'Payment amount must be greater than zero' });
+    }
+    const newPaid = Math.round((currentPaid + addition + Number.EPSILON) * 100) / 100;
     const grandTotal = Number(invoice.grandTotal || 0);
-    const newBalance = Math.max(0, grandTotal - newPaid);
+    if (newPaid > grandTotal + 0.01) {
+      return res.status(400).json({ error: `Payment exceeds balance due (₹${Math.max(0, grandTotal - currentPaid).toLocaleString('en-IN')})` });
+    }
+    const newBalance = Math.max(0, Math.round((grandTotal - newPaid + Number.EPSILON) * 100) / 100);
 
     let newStatus = invoice.status;
-    if (newBalance <= 0) {
+    if (newBalance <= 0.01) {
       newStatus = 'PAID';
     } else if (newPaid > 0) {
       newStatus = 'PARTIALLY_PAID';
     }
 
-    const updated = await prisma.invoice.update({
-      where: { id },
-      data: {
-        amountPaid: newPaid,
-        balanceDue: newBalance,
-        status: newStatus,
-        paymentMethod,
-        notes: notes ? `${invoice.notes ? invoice.notes + ' | ' : ''}${notes}` : invoice.notes,
-      },
-      include: { items: true },
+    const updated = await prisma.$transaction(async (tx) => {
+      const inv = await tx.invoice.update({
+        where: { id },
+        data: {
+          amountPaid: newPaid,
+          balanceDue: newBalance,
+          status: newStatus,
+          paymentMethod: String(paymentMethod || 'BANK_TRANSFER').toUpperCase(),
+          notes: notes ? `${invoice.notes ? invoice.notes + ' | ' : ''}${notes}` : invoice.notes,
+        },
+        include: { items: true },
+      });
+
+      if (invoice.buyerId) {
+        const paymentRef = await generateNextPaymentRef(tx);
+        await tx.buyerPayment.create({
+          data: {
+            paymentRef,
+            buyerId: invoice.buyerId,
+            invoiceId: invoice.id,
+            paymentDate: paymentDate ? new Date(paymentDate) : new Date(),
+            referenceNumber: referenceNumber?.trim() || null,
+            amountPaid: addition,
+            paymentMode: String(paymentMethod || 'BANK_TRANSFER').toUpperCase().replace(/\s+/g, '_'),
+            proofUrl,
+            recordedById: req.user?.id || null,
+            recordedByName: req.user?.name || 'Admin',
+            remarks: notes?.trim() || `Payment recorded against ${invoice.invoiceNumber}`,
+          },
+        });
+
+        await tx.fieldSellerOrder.updateMany({
+          where: { linkedInvoiceId: invoice.id },
+          data: {
+            paidAmount: newPaid,
+            dueAmount: newBalance,
+            paymentStatus: newBalance <= 0.01 ? 'PAID' : 'PARTIAL',
+          },
+        });
+
+        if (invoice.buyer) {
+          await tx.notification.create({
+            data: {
+              userId: invoice.buyer.userId,
+              title: `Payment Credited (${paymentRef})`,
+              message: `₹${addition.toLocaleString('en-IN')} credited to ${invoice.invoiceNumber}. Remaining balance: ₹${newBalance.toLocaleString('en-IN')}.`,
+              type: 'SUCCESS',
+              linkUrl: '/buyer/payments',
+            },
+          });
+        }
+      }
+
+      return inv;
     });
+
+    if (invoice.buyerId) {
+      notifyLiveSync({ type: 'BUYER_UPDATED', entityId: invoice.buyerId });
+    }
 
     if (req.user) {
       await createAuditLog({

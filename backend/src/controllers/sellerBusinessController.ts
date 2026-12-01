@@ -3,6 +3,11 @@ import { prisma } from '../config/db.js';
 import { AuthRequest } from '../middleware/auth.js';
 import { createAuditLog } from '../services/auditService.js';
 import { notifyLiveSync } from '../services/liveSyncService.js';
+import {
+  extractFruitAndVariety,
+  generateNextInvoiceNumber,
+  generateNextPaymentRef,
+} from './buyerController.js';
 
 // Helper to resolve current employee for logged-in user
 async function getEmployeeForUser(userId: string) {
@@ -724,11 +729,83 @@ export async function createSellerOrder(req: AuthRequest, res: Response) {
     const numPaid = Number(paidAmount) || 0;
     const numDue = Math.max(0, numOrderValue - numPaid);
 
+    // Resolve matching BuyerProfile if linked to this seller or passed explicitly
+    const matchedBuyer = req.body.buyerId
+      ? await prisma.buyerProfile.findUnique({ where: { id: String(req.body.buyerId) } })
+      : await prisma.buyerProfile.findFirst({
+          where: {
+            OR: [{ fieldSellerId: seller.id }, ...(seller.mobile ? [{ mobile: seller.mobile.replace(/\s+/g, '').trim() }] : [])],
+          },
+        });
+
+    let resolvedInvoiceId = linkedInvoiceId || null;
+    if (matchedBuyer && !resolvedInvoiceId) {
+      const invNumber = await generateNextInvoiceNumber(prisma);
+      const invItems =
+        items && Array.isArray(items) && items.length > 0
+          ? items.map((item: any) => {
+              const { fruitName, variety } = extractFruitAndVariety(item.fruitName, item.fruitName, item.variety);
+              return {
+                description: item.fruitName,
+                fruitName,
+                variety,
+                quantity: Number(item.quantity) || 1,
+                unit: item.unit || 'BOX',
+                weightKg: item.weightKg ? Number(item.weightKg) : null,
+                rate: Number(item.rate) || 0,
+                amount: Number(item.amount) || Number(item.quantity || 1) * Number(item.rate || 0),
+              };
+            })
+          : [
+              {
+                description: fruitNames || 'Assorted Fresh Fruits',
+                ...extractFruitAndVariety(fruitNames || 'Assorted Fresh Fruits'),
+                quantity: Number(totalQuantityKg) || 1,
+                unit: 'KG',
+                weightKg: Number(totalQuantityKg) || 1,
+                rate: numOrderValue / Math.max(1, Number(totalQuantityKg) || 1),
+                amount: numOrderValue,
+              },
+            ];
+
+      const invDate = orderDate ? new Date(orderDate) : new Date();
+      const createdInv = await prisma.invoice.create({
+        data: {
+          invoiceNumber: invNumber,
+          invoiceType: 'SALES',
+          buyerId: matchedBuyer.id,
+          partyName: matchedBuyer.businessName,
+          partyGst: matchedBuyer.gstNumber || null,
+          partyAddress: [matchedBuyer.address, matchedBuyer.area, matchedBuyer.city].filter(Boolean).join(', ') || seller.address,
+          partyEmail: matchedBuyer.email || null,
+          partyPhone: matchedBuyer.mobile,
+          invoiceDate: invDate,
+          dueDate: new Date(invDate.getTime() + 15 * 86400000),
+          linkedPoNumber: orderNumber,
+          subtotal: numOrderValue,
+          taxRate: 0,
+          taxAmount: 0,
+          freightShipping: 0,
+          grandTotal: numOrderValue,
+          amountPaid: numPaid,
+          balanceDue: numDue,
+          status: numDue <= 0.01 ? 'PAID' : numPaid > 0 ? 'PARTIALLY_PAID' : 'PENDING',
+          paymentTerms: 'Net 15 Days',
+          notes: notes || `Field Order #${orderNumber}`,
+          createdById: userId || null,
+          createdByName: req.user?.name || 'Field Staff',
+          items: { create: invItems },
+        },
+      });
+      resolvedInvoiceId = createdInv.id;
+    }
+
     // Create the order in database
     const order = await prisma.fieldSellerOrder.create({
       data: {
         orderNumber,
         sellerId: seller.id,
+        buyerId: matchedBuyer?.id || null,
         employeeId,
         areaId: seller.areaId,
         orderDate: orderDate ? new Date(orderDate) : new Date(),
@@ -740,24 +817,59 @@ export async function createSellerOrder(req: AuthRequest, res: Response) {
         paymentStatus: numDue === 0 ? 'PAID' : numPaid > 0 ? 'PARTIAL' : 'PENDING',
         orderStatus: orderStatus || 'COMPLETED',
         linkedPoId: linkedPoId || null,
-        linkedInvoiceId: linkedInvoiceId || null,
+        linkedInvoiceId: resolvedInvoiceId,
         isVerified: true,
         verifiedById: userId || null,
         notes: notes || null,
         items: items && Array.isArray(items) && items.length > 0
           ? {
-              create: items.map((item: any) => ({
-                fruitName: item.fruitName,
-                quantity: Number(item.quantity) || 1,
-                unit: item.unit || 'BOX',
-                rate: Number(item.rate) || 0,
-                amount: Number(item.amount) || Number(item.quantity || 1) * Number(item.rate || 0),
-              })),
+              create: items.map((item: any) => {
+                const { fruitName, variety } = extractFruitAndVariety(item.fruitName, item.fruitName, item.variety);
+                return {
+                  fruitName,
+                  variety,
+                  quantity: Number(item.quantity) || 1,
+                  unit: item.unit || 'BOX',
+                  weightKg: item.weightKg ? Number(item.weightKg) : null,
+                  rate: Number(item.rate) || 0,
+                  amount: Number(item.amount) || Number(item.quantity || 1) * Number(item.rate || 0),
+                };
+              }),
             }
           : undefined,
       },
       include: { items: true },
     });
+
+    if (matchedBuyer) {
+      if (numPaid > 0) {
+        const payRef = await generateNextPaymentRef(prisma);
+        await prisma.buyerPayment.create({
+          data: {
+            paymentRef: payRef,
+            buyerId: matchedBuyer.id,
+            invoiceId: resolvedInvoiceId,
+            fieldSellerOrderId: order.id,
+            paymentDate: order.orderDate,
+            amountPaid: numPaid,
+            paymentMode: String(req.body.paymentMode || 'CASH').toUpperCase(),
+            recordedById: userId || null,
+            recordedByName: req.user?.name || 'Field Staff',
+            remarks: `Payment recorded with Field Order #${order.orderNumber}`,
+          },
+        });
+      }
+      await prisma.notification.create({
+        data: {
+          userId: matchedBuyer.userId,
+          title: `New Purchase Recorded (${order.orderNumber})`,
+          message: `Order #${order.orderNumber} worth ₹${numOrderValue.toLocaleString('en-IN')} has been recorded. Outstanding: ₹${numDue.toLocaleString('en-IN')}.`,
+          type: 'INFO',
+          linkUrl: '/buyer/purchases',
+        },
+      });
+      notifyLiveSync({ type: 'BUYER_UPDATED', entityId: matchedBuyer.id });
+    }
 
     // Update Seller stats
     const isFirstTime = seller.purchaseCount === 0;

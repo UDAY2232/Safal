@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { authenticateToken } from '../middleware/auth.js';
+import { requireRole } from '../middleware/rbac.js';
 import { upload } from '../middleware/upload.js';
 import {
   getFieldAreas,
@@ -38,8 +39,9 @@ import {
 
 const router = Router();
 
-// Protect all field work routes with authenticated token
+// Protect all field work routes with authenticated token & staff roles
 router.use(authenticateToken);
+router.use(requireRole('ADMIN', 'ACCOUNTANT', 'EMPLOYEE'));
 
 // Dashboards
 router.get('/dashboard/employee', getEmployeeFieldDashboard);

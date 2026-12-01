@@ -27,6 +27,10 @@ import {
   MapPin,
   TrendingUp,
   Route,
+  ShoppingBag,
+  Apple,
+  ChevronDown,
+  ChevronRight,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { Role } from '../types';
@@ -47,18 +51,37 @@ interface NavEntry {
   adminOnly?: boolean;
 }
 
+const BUYER_ADMIN_SUBSECTIONS: Array<{ label: string; page: string }> = [
+  { label: 'All Buyers', page: 'Buyer Mgmt: All Buyers' },
+  { label: 'Add Buyer', page: 'Buyer Mgmt: Add Buyer' },
+  { label: 'Buyer Accounts', page: 'Buyer Mgmt: Buyer Accounts' },
+  { label: 'Buyer Transactions', page: 'Buyer Mgmt: Buyer Transactions' },
+  { label: 'Buyer Bills & Invoices', page: 'Buyer Mgmt: Buyer Bills & Invoices' },
+  { label: 'Buyer Payments', page: 'Buyer Mgmt: Buyer Payments' },
+  { label: 'Outstanding Dues', page: 'Buyer Mgmt: Outstanding Dues' },
+  { label: 'Buyer Business Reports', page: 'Buyer Mgmt: Buyer Business Reports' },
+  { label: 'Buyer Analytics', page: 'Buyer Mgmt: Buyer Analytics' },
+];
+
 const navItems: NavEntry[] = [
-  { label: 'Dashboard', icon: Home, roles: ['ADMIN', 'ACCOUNTANT', 'EMPLOYEE', 'VENDOR'] },
+  { label: 'Dashboard', icon: Home, roles: ['ADMIN', 'ACCOUNTANT', 'EMPLOYEE', 'VENDOR', 'BUYER'] },
+  { label: 'My Purchase History', icon: ShoppingBag, roles: ['BUYER'] },
+  { label: 'Fruit-Wise Breakdown', icon: Apple, roles: ['BUYER'] },
+  { label: 'My Bills & Invoices', icon: FileText, roles: ['BUYER'] },
+  { label: 'Payment History', icon: CreditCard, roles: ['BUYER'] },
+  { label: 'Outstanding Dues', icon: WalletCards, roles: ['BUYER'] },
+  { label: 'My Profile', icon: User, roles: ['BUYER'] },
   { label: 'Purchase Order (PO)', icon: ShoppingCart, roles: ['ADMIN', 'ACCOUNTANT', 'VENDOR'] },
   { label: 'Supply Consignments', icon: Package, roles: ['VENDOR'] },
   { label: 'Ready for Dispatch', icon: Truck, roles: ['VENDOR'] },
+  { label: 'Live Truck Tracking', icon: Route, roles: ['VENDOR'] },
   { label: 'Weighbridge & QC Slips', icon: Scale, roles: ['VENDOR'] },
   { label: 'Profile', icon: User, roles: ['VENDOR'] },
   { label: 'Customer Due (CD)', icon: CreditCard, roles: ['ADMIN', 'ACCOUNTANT', 'EMPLOYEE'] },
   { label: 'Field Work', icon: MapPin, roles: ['EMPLOYEE'] },
   { label: 'Buyer Business Tracking', icon: TrendingUp, roles: ['EMPLOYEE'] },
   { label: 'Vendors (KYC)', icon: ShieldCheck, roles: ['ADMIN', 'ACCOUNTANT'] },
-  { label: 'Live Truck Tracking', icon: Route, roles: ['ADMIN', 'ACCOUNTANT', 'VENDOR'] },
+  { label: 'Live Truck Tracking', icon: Route, roles: ['ADMIN', 'ACCOUNTANT'] },
   { label: 'Field Work Management', icon: MapPin, roles: ['ADMIN', 'ACCOUNTANT'] },
   { label: 'Field Sales & Buyer Business', icon: TrendingUp, roles: ['ADMIN', 'ACCOUNTANT'] },
   { label: 'Attendance', icon: Clock, roles: ['ADMIN', 'ACCOUNTANT', 'EMPLOYEE'] },
@@ -83,6 +106,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
 }) => {
   const { user, logout } = useAuth();
   const currentRole = user?.role || 'EMPLOYEE';
+  const [buyerMenuOpen, setBuyerMenuOpen] = React.useState(
+    () => activePage.startsWith('Buyer Mgmt:')
+  );
 
   // In mobile overlay drawer mode (isOpen = true), sidebar must NEVER be collapsed.
   // Full text labels and names must always show next to the icons!
@@ -134,6 +160,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 ? 'Accountant Console'
                 : currentRole === 'VENDOR'
                 ? 'Authorized Vendor'
+                : currentRole === 'BUYER'
+                ? 'Authorized Buyer'
                 : 'Employee Operations'}
             </p>
           </div>
@@ -161,7 +189,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </button>
           )}
           <span className="text-[9px] font-black text-emerald-300 uppercase tracking-tighter mt-1">
-            {currentRole === 'ADMIN' ? 'ADM' : currentRole === 'ACCOUNTANT' ? 'ACC' : currentRole === 'VENDOR' ? 'VND' : 'EMP'}
+            {currentRole === 'ADMIN' ? 'ADM' : currentRole === 'ACCOUNTANT' ? 'ACC' : currentRole === 'VENDOR' ? 'VND' : currentRole === 'BUYER' ? 'BUY' : 'EMP'}
           </span>
         </div>
       )}
@@ -184,6 +212,56 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </button>
           );
         })}
+
+        {/* Admin & Accountant Module: BUYER MANAGEMENT with 9 Subsections */}
+        {(currentRole === 'ADMIN' || currentRole === 'ACCOUNTANT') && (
+          <div className="mt-1">
+            <button
+              type="button"
+              className={`nav-item ${activePage.startsWith('Buyer Mgmt:') ? 'active' : ''} ${isEffectivelyCollapsed ? 'collapsed-item' : ''}`}
+              onClick={() => {
+                if (isEffectivelyCollapsed) {
+                  onNavigate('Buyer Mgmt: All Buyers');
+                } else {
+                  setBuyerMenuOpen((prev) => !prev);
+                  if (!activePage.startsWith('Buyer Mgmt:') && !buyerMenuOpen) {
+                    onNavigate('Buyer Mgmt: All Buyers');
+                  }
+                }
+              }}
+              title="BUYER MANAGEMENT"
+            >
+              <ShoppingBag size={19} className="flex-shrink-0" />
+              {!isEffectivelyCollapsed && (
+                <>
+                  <span className="truncate flex-1 font-bold tracking-wide text-[12px]">BUYER MANAGEMENT</span>
+                  {buyerMenuOpen ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
+                </>
+              )}
+            </button>
+            {!isEffectivelyCollapsed && buyerMenuOpen && (
+              <div className="ml-4 pl-2.5 border-l border-white/15 space-y-0.5 my-1">
+                {BUYER_ADMIN_SUBSECTIONS.map((sub) => {
+                  const subActive = activePage === sub.page;
+                  return (
+                    <button
+                      key={sub.page}
+                      type="button"
+                      onClick={() => onNavigate(sub.page)}
+                      className={`w-full text-left px-2.5 py-1.5 rounded-lg text-[12px] transition cursor-pointer ${
+                        subActive
+                          ? 'bg-white/20 text-white font-bold'
+                          : 'text-emerald-100/80 hover:bg-white/10 hover:text-white font-medium'
+                      }`}
+                    >
+                      {sub.label}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
       </nav>
 
       {/* Persistent Footer with User info and Mobile Logout */}
@@ -201,6 +279,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 ? 'Accountant'
                 : user?.role === 'VENDOR'
                 ? 'Vendor Partner'
+                : user?.role === 'BUYER'
+                ? 'Authorized Buyer'
                 : 'Field Operations'}
             </span>
           </div>

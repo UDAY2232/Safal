@@ -46,10 +46,15 @@ export const InvoicesPage: React.FC<InvoicesPageProps> = ({ onNotify }) => {
   const [paymentAmount, setPaymentAmount] = useState('');
   const [paymentMethod, setPaymentMethod] = useState('Bank Transfer');
   const [paymentNotes, setPaymentNotes] = useState('');
+  const [paymentProofFile, setPaymentProofFile] = useState<File | null>(null);
+
+  // Registered Buyers Directory for automatic ledger sync
+  const [buyerDirectory, setBuyerDirectory] = useState<any[]>([]);
 
   // Create form state
   const [formData, setFormData] = useState({
     invoiceType: 'SALES',
+    buyerId: '',
     partyName: '',
     partyGst: '',
     partyAddress: '',
@@ -104,6 +109,10 @@ export const InvoicesPage: React.FC<InvoicesPageProps> = ({ onNotify }) => {
     loadInvoices();
   }, [statusFilter, typeFilter]);
 
+  useEffect(() => {
+    api.getBuyersDirectory().then((res) => setBuyerDirectory(res.buyers || [])).catch(() => {});
+  }, []);
+
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     loadInvoices();
@@ -113,15 +122,27 @@ export const InvoicesPage: React.FC<InvoicesPageProps> = ({ onNotify }) => {
     e.preventDefault();
     if (!showPaymentModal) return;
     try {
-      await api.recordInvoicePayment(showPaymentModal.id, {
-        amountPaid: Number(paymentAmount),
-        paymentMethod,
-        notes: paymentNotes,
-      });
+      let payload: any;
+      if (paymentProofFile) {
+        const fd = new FormData();
+        fd.append('amountPaid', String(Number(paymentAmount)));
+        fd.append('paymentMethod', paymentMethod);
+        fd.append('notes', paymentNotes);
+        fd.append('proof', paymentProofFile);
+        payload = fd;
+      } else {
+        payload = {
+          amountPaid: Number(paymentAmount),
+          paymentMethod,
+          notes: paymentNotes,
+        };
+      }
+      await api.recordInvoicePayment(showPaymentModal.id, payload);
       onNotify(`Payment of ₹${Number(paymentAmount).toLocaleString('en-IN')} recorded successfully!`);
       setShowPaymentModal(null);
       setPaymentAmount('');
       setPaymentNotes('');
+      setPaymentProofFile(null);
       loadInvoices();
     } catch (err: any) {
       onNotify(err.message || 'Failed to record payment');
@@ -709,6 +730,41 @@ export const InvoicesPage: React.FC<InvoicesPageProps> = ({ onNotify }) => {
             </div>
 
             <form onSubmit={handleCreateInvoice} className="space-y-4 pt-4 text-xs">
+              {formData.invoiceType === 'SALES' && buyerDirectory.length > 0 && (
+                <div className="bg-emerald-50 border border-emerald-200 rounded-lg p-3">
+                  <label className="font-bold text-[#064D2B] block mb-1">
+                    Select Registered SAFAL Buyer (Auto-syncs to Buyer Portal)
+                  </label>
+                  <select
+                    value={formData.buyerId}
+                    onChange={(e) => {
+                      const selected = buyerDirectory.find((b) => b.id === e.target.value);
+                      if (selected) {
+                        setFormData({
+                          ...formData,
+                          buyerId: selected.id,
+                          partyName: selected.businessName,
+                          partyGst: selected.gstNumber || '',
+                          partyAddress: [selected.address, selected.area, selected.city].filter(Boolean).join(', '),
+                          partyEmail: selected.email || '',
+                          partyPhone: selected.mobile || '',
+                        });
+                      } else {
+                        setFormData({ ...formData, buyerId: '' });
+                      }
+                    }}
+                    className="w-full border border-emerald-300 bg-white rounded-lg p-2 text-xs font-medium focus:ring-1 focus:ring-emerald-600"
+                  >
+                    <option value="">-- Optional: Walk-in / Manual Party --</option>
+                    {buyerDirectory.map((b) => (
+                      <option key={b.id} value={b.id}>
+                        {b.businessName} ({b.buyerCode}) · {b.mobile} {b.area ? `· ${b.area}` : ''}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
               <div className="grid grid-cols-2 gap-4">
                 <div>
                   <label className="font-bold text-gray-700 block mb-1">Invoice Type</label>
@@ -981,6 +1037,19 @@ export const InvoicesPage: React.FC<InvoicesPageProps> = ({ onNotify }) => {
                   onChange={(e) => setPaymentNotes(e.target.value)}
                   className="w-full border border-gray-300 rounded-lg p-2.5 text-xs"
                 />
+              </div>
+
+              <div>
+                <label className="font-bold text-gray-700 block mb-1">Transaction Proof / Screenshot (Image or PDF)</label>
+                <input
+                  type="file"
+                  accept="image/*,.pdf"
+                  onChange={(e) => setPaymentProofFile(e.target.files?.[0] || null)}
+                  className="w-full border border-gray-300 rounded-lg p-2 text-xs bg-gray-50"
+                />
+                {paymentProofFile && (
+                  <p className="text-[11px] text-emerald-700 font-semibold mt-1">Attached: {paymentProofFile.name}</p>
+                )}
               </div>
 
               <div className="flex justify-end gap-2 pt-2 border-t border-gray-100">

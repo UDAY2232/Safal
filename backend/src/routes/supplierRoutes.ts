@@ -11,6 +11,7 @@ import { requireRole } from '../middleware/rbac.js';
 const router = Router();
 
 router.use(authenticateToken);
+router.use(requireRole('ADMIN', 'ACCOUNTANT', 'EMPLOYEE'));
 router.get('/', getSuppliers);
 router.get('/:id', getSupplierById);
 router.post('/', requireRole('ADMIN', 'ACCOUNTANT', 'EMPLOYEE'), createSupplier);

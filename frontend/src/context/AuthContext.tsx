@@ -96,6 +96,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
             setMaintenanceMessage(err.message || 'Server Under Maintenance');
           } else if (
             err?.status === 401 ||
+            err?.message?.includes('SESSION_REVOKED') ||
             err?.message?.includes('token') ||
             err?.message?.includes('expired') ||
             err?.message?.includes('Unauthorized')

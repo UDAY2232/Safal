@@ -28,6 +28,8 @@ import { useLiveAppUpdate } from './hooks/useLiveAppUpdate';
 import { useRealtimeSync } from './hooks/useRealtimeSync';
 import { DriverMobileTrackingPage } from './pages/DriverMobileTrackingPage';
 import { LiveTrackingPage } from './pages/LiveTrackingPage';
+import { BuyerPortalPage } from './pages/BuyerPortalPage';
+import { BuyerManagementAdminPage, BuyerAdminSection } from './pages/BuyerManagementAdminPage';
 
 // Direct safety redirect for /uploads/*: immediately rewrite to /api/uploads/* so Express returns the binary image file directly instead of rendering a blank SPA screen
 if (typeof window !== 'undefined' && window.location.pathname.startsWith('/uploads/')) {
@@ -69,10 +71,12 @@ function MainApp() {
     });
   };
 
-  const notify = (msg: string) => {
+  const toastTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const notify = React.useCallback((msg: string) => {
     setToast(msg);
-    setTimeout(() => setToast(''), 3000);
-  };
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => setToast(''), 3000);
+  }, []);
 
   const [navParams, setNavParams] = useState<{
     orderId?: string;
@@ -97,7 +101,7 @@ function MainApp() {
     }
   }, [user]);
 
-  // Role-based navigation safety: ensure Vendor never gets stuck on non-vendor pages (causing blank screen)
+  // Role-based navigation safety: ensure Vendor & Buyer stay strictly within their portals
   useEffect(() => {
     if (user?.role === 'VENDOR') {
       const vendorAllowed = [
@@ -114,6 +118,20 @@ function MainApp() {
         setActivePage('Dashboard');
         setPageHistory(['Dashboard']);
       }
+    } else if (user?.role === 'BUYER') {
+      const buyerAllowed = [
+        'Dashboard',
+        'My Purchase History',
+        'Fruit-Wise Breakdown',
+        'My Bills & Invoices',
+        'Payment History',
+        'Outstanding Dues',
+        'My Profile',
+      ];
+      if (!buyerAllowed.includes(activePage)) {
+        setActivePage('Dashboard');
+        setPageHistory(['Dashboard']);
+      }
     }
   }, [user?.role, activePage]);
 
@@ -122,7 +140,15 @@ function MainApp() {
     params?: { orderId?: string; orderNumber?: string; openProof?: boolean }
   ) => {
     let clean = page.replace(/^\//, '');
-    if (clean.startsWith('purchase-orders')) {
+    if (clean.startsWith('buyer/bills')) {
+      clean = 'My Bills & Invoices';
+    } else if (clean.startsWith('buyer/payments')) {
+      clean = 'Payment History';
+    } else if (clean.startsWith('buyer/purchases')) {
+      clean = 'My Purchase History';
+    } else if (clean.startsWith('buyer/dues')) {
+      clean = 'Outstanding Dues';
+    } else if (clean.startsWith('purchase-orders')) {
       clean = clean.includes('type=CD') ? 'Customer Due (CD)' : 'Purchase Order (PO)';
     } else if (clean.startsWith('orders')) {
       clean = clean.includes('type=CD') ? 'Customer Due (CD)' : 'Purchase Order (PO)';
@@ -318,55 +344,66 @@ function MainApp() {
         />
 
         <main className={`main-content ${isSidebarCollapsed ? 'main-content-collapsed' : ''}`}>
-          {user?.role !== 'VENDOR' &&
-            activePage !== 'Purchase Order (PO)' &&
-            activePage !== 'Customer Due (CD)' &&
-            activePage !== 'Vendors (KYC)' &&
-            activePage !== 'Dashboard' &&
-            activePage !== 'Attendance' &&
-            activePage !== 'Field Work' &&
-            activePage !== 'Buyer Business Tracking' &&
-            activePage !== 'Seller Business Tracking' &&
-            activePage !== 'Field Work Management' &&
-            activePage !== 'Field Sales & Buyer Business' &&
-            activePage !== 'Field Sales & Seller Business' && (
-            <PageHeading
-              page={activePage}
-              onAction={() => {
-                if (activePage === 'Dashboard') {
-                  setShowCreatePO(true);
-                }
-              }}
-            />
-          )}
+          {user?.role === 'BUYER' ? (
+            <BuyerPortalPage activePage={activePage} onNavigate={navigate} onNotify={notify} />
+          ) : (
+            <>
+              {user?.role !== 'VENDOR' &&
+                !activePage.startsWith('Buyer Mgmt:') &&
+                activePage !== 'Purchase Order (PO)' &&
+                activePage !== 'Customer Due (CD)' &&
+                activePage !== 'Vendors (KYC)' &&
+                activePage !== 'Dashboard' &&
+                activePage !== 'Attendance' &&
+                activePage !== 'Field Work' &&
+                activePage !== 'Buyer Business Tracking' &&
+                activePage !== 'Seller Business Tracking' &&
+                activePage !== 'Field Work Management' &&
+                activePage !== 'Field Sales & Buyer Business' &&
+                activePage !== 'Field Sales & Seller Business' && (
+                <PageHeading
+                  page={activePage}
+                  onAction={() => {
+                    if (activePage === 'Dashboard') {
+                      setShowCreatePO(true);
+                    }
+                  }}
+                />
+              )}
 
-          {/* Primary View: Dashboard or Vendor Specialized Views (Kept persistently mounted for 0ms instantaneous tab switching) */}
-          <div
-            style={{
-              display:
-                activePage === 'Dashboard' ||
-                (user?.role === 'VENDOR' &&
-                  (activePage === 'Supply Consignments' ||
-                    activePage === 'Ready for Dispatch' ||
-                    activePage === 'Weighbridge & QC Slips' ||
-                    activePage === 'Profile' ||
-                    activePage === 'Vendor Profile'))
-                  ? 'block'
-                  : 'none',
-            }}
-          >
-            {user?.role === 'VENDOR' ? (
-              <VendorDashboardPage
-                onNotify={notify}
-                onCreatePO={() => setShowCreatePO(true)}
-                activePage={activePage}
-                onNavigate={navigate}
-                navParams={navParams}
-              />
-            ) : (
-              <DashboardPage onNavigate={navigate} onCreatePO={() => setShowCreatePO(true)} onNotify={notify} />
-            )}
-          </div>
+              {/* Primary View: Dashboard or Vendor Specialized Views (Kept persistently mounted for 0ms instantaneous tab switching) */}
+              <div
+                style={{
+                  display:
+                    activePage === 'Dashboard' ||
+                    (user?.role === 'VENDOR' &&
+                      (activePage === 'Supply Consignments' ||
+                        activePage === 'Ready for Dispatch' ||
+                        activePage === 'Weighbridge & QC Slips' ||
+                        activePage === 'Profile' ||
+                        activePage === 'Vendor Profile'))
+                      ? 'block'
+                      : 'none',
+                }}
+              >
+                {user?.role === 'VENDOR' ? (
+                  <VendorDashboardPage
+                    onNotify={notify}
+                    onCreatePO={() => setShowCreatePO(true)}
+                    activePage={activePage}
+                    onNavigate={navigate}
+                    navParams={navParams}
+                  />
+                ) : (
+                  <DashboardPage onNavigate={navigate} onCreatePO={() => setShowCreatePO(true)} onNotify={notify} />
+                )}
+              </div>
+              {activePage.startsWith('Buyer Mgmt:') && (user?.role === 'ADMIN' || user?.role === 'ACCOUNTANT') && (
+                <BuyerManagementAdminPage
+                  onNotify={notify}
+                  initialSection={activePage.replace('Buyer Mgmt: ', '') as BuyerAdminSection}
+                />
+              )}
           {activePage === 'Attendance' && user?.role !== 'VENDOR' && <AttendancePage user={user} />}
           {/* Purchase Order (PO) and Customer Due (CD) Management */}
           {(activePage === 'Purchase Order (PO)' || activePage === 'Customer Due (CD)') && (
@@ -383,7 +420,12 @@ function MainApp() {
             />
           )}
           {activePage === 'Live Truck Tracking' && (
-            <LiveTrackingPage onNotify={notify} onNavigate={navigate} />
+            <LiveTrackingPage
+              onNotify={notify}
+              onNavigate={navigate}
+              initialOrderId={navParams?.orderId}
+              initialSearch={navParams?.orderNumber}
+            />
           )}
           {activePage === 'Invoices' && user?.role !== 'EMPLOYEE' && user?.role !== 'VENDOR' && <InvoicesPage onNotify={notify} />}
           {activePage === 'Employee Expenses' && user?.role !== 'VENDOR' && (
@@ -420,6 +462,8 @@ function MainApp() {
           )}
           {(activePage === 'Field Sales & Buyer Business' || activePage === 'Field Sales & Seller Business') && (user?.role === 'ADMIN' || user?.role === 'ACCOUNTANT') && (
             <FieldWorkAdminPage onNotify={notify} initialTab="business" />
+          )}
+            </>
           )}
         </main>
       </div>

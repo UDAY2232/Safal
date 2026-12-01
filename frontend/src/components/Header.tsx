@@ -514,6 +514,8 @@ export const Header: React.FC<HeaderProps> = ({
                     ? 'Accountant'
                     : user?.role === 'VENDOR'
                     ? 'Vendor Partner'
+                    : user?.role === 'BUYER'
+                    ? 'Authorized Buyer'
                     : 'Employee'}
                 </span>
               </div>
@@ -533,6 +535,8 @@ export const Header: React.FC<HeaderProps> = ({
                       ? 'Accountant Console'
                       : user?.role === 'VENDOR'
                       ? 'Authorized Vendor'
+                      : user?.role === 'BUYER'
+                      ? 'Authorized Buyer'
                       : 'Employee Operations'}
                   </span>
                 </div>
