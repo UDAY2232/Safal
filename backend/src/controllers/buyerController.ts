@@ -1267,7 +1267,14 @@ export async function updateBuyerAdmin(req: AuthRequest, res: Response) {
       status,
       assignedEmployeeId,
       notes,
+      newPassword,
     } = req.body;
+
+    const cleanNewPassword = typeof newPassword === 'string' ? newPassword.trim() : '';
+    if (cleanNewPassword && cleanNewPassword.length < 6) {
+      return res.status(400).json({ error: 'New password must be at least 6 characters' });
+    }
+    const nextPasswordHash = cleanNewPassword ? await bcrypt.hash(cleanNewPassword, 10) : null;
 
     const cleanAadhar =
       aadharNumber !== undefined ? String(aadharNumber).replace(/\D/g, '').trim() : existing.aadharNumber || '';
@@ -1323,6 +1330,7 @@ export async function updateBuyerAdmin(req: AuthRequest, res: Response) {
           ...(cleanEmail ? { email: cleanEmail } : {}),
           designation: businessName?.trim() || existing.businessName,
           isActive: nextStatus === 'ACTIVE',
+          ...(nextPasswordHash ? { passwordHash: nextPasswordHash } : {}),
         },
       });
 

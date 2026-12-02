@@ -386,6 +386,11 @@ export const BuyerManagementAdminPage: React.FC<BuyerManagementAdminPageProps> =
       onNotify('PAN Card number must match 10-character format (e.g. ABCDE1234F)');
       return;
     }
+    const cleanNewPassword = String(editingBuyer.newPassword || '').trim();
+    if (cleanNewPassword && cleanNewPassword.length < 6) {
+      onNotify('New password must be at least 6 characters');
+      return;
+    }
     setSubmitting(true);
     try {
       let payload: any;
@@ -398,12 +403,18 @@ export const BuyerManagementAdminPage: React.FC<BuyerManagementAdminPageProps> =
         fields.forEach((f) => fd.append(f, String(editingBuyer[f] ?? '')));
         fd.append('aadharNumber', cleanAadhar);
         fd.append('panNumber', cleanPan);
+        if (cleanNewPassword) fd.append('newPassword', cleanNewPassword);
         if (editAadharDoc) fd.append('aadharDoc', editAadharDoc);
         if (editPanDoc) fd.append('panDoc', editPanDoc);
         if (editMarketCertDoc) fd.append('marketCertDoc', editMarketCertDoc);
         payload = fd;
       } else {
-        payload = { ...editingBuyer, aadharNumber: cleanAadhar, panNumber: cleanPan };
+        payload = {
+          ...editingBuyer,
+          aadharNumber: cleanAadhar,
+          panNumber: cleanPan,
+          ...(cleanNewPassword ? { newPassword: cleanNewPassword } : {}),
+        };
       }
       await api.updateBuyerAdmin(editingBuyer.id, payload);
       onNotify('Buyer profile & KYC updated successfully');
@@ -816,6 +827,13 @@ export const BuyerManagementAdminPage: React.FC<BuyerManagementAdminPageProps> =
                               className="p-1.5 rounded border border-gray-300 hover:bg-gray-100 text-gray-700 cursor-pointer"
                             >
                               <Edit3 size={13} />
+                            </button>
+                            <button
+                              onClick={() => { setResetPwdBuyer(b); setNewPwdValue(''); }}
+                              title="Change / Reset Password"
+                              className="p-1.5 rounded border border-gray-300 hover:bg-gray-100 text-gray-700 cursor-pointer"
+                            >
+                              <KeyRound size={13} />
                             </button>
                             <button
                               onClick={() => openRecordSale(b.id)}
@@ -1867,6 +1885,12 @@ export const BuyerManagementAdminPage: React.FC<BuyerManagementAdminPageProps> =
                       <Edit3 size={12} /> Edit Buyer &amp; KYC
                     </button>
                     <button
+                      onClick={() => { setResetPwdBuyer(detailData.buyer); setNewPwdValue(''); }}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold rounded-lg border border-gray-300 text-gray-800 hover:bg-gray-100 cursor-pointer"
+                    >
+                      <KeyRound size={12} /> Change Password
+                    </button>
+                    <button
                       onClick={() => openRecordSale(detailData.buyer.id)}
                       className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-[#064D2B] text-white cursor-pointer"
                     >
@@ -2408,6 +2432,19 @@ export const BuyerManagementAdminPage: React.FC<BuyerManagementAdminPageProps> =
                     />
                   </div>
                 </div>
+              </div>
+              <div className="sm:col-span-2">
+                <label className="block font-semibold mb-1">
+                  Change Portal Password (Optional — leave blank to keep current password)
+                </label>
+                <input
+                  type="text"
+                  minLength={6}
+                  value={editingBuyer.newPassword || ''}
+                  onChange={(e) => setEditingBuyer({ ...editingBuyer, newPassword: e.target.value })}
+                  placeholder="Enter new password (min 6 chars) to update login password"
+                  className="w-full border border-gray-300 rounded px-2.5 py-1.5"
+                />
               </div>
             </div>
             <div className="flex justify-end gap-2 pt-2">
