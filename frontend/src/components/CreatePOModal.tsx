@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { getStoredFruitRates } from '../utils/pricingHelper';
+import { getOrangeGradeRate, getStoredFruitRates } from '../utils/pricingHelper';
 import {
   X,
   ArrowRight,
@@ -194,10 +194,16 @@ export const CreatePOModal: React.FC<CreatePOModalProps> = ({ onClose, onSuccess
         } else if (fname.includes('banana')) {
           item.ratePerUnit = String(rates.banana);
         } else if (fname.includes('orange')) {
-          item.ratePerUnit = String(rates.orange);
+          item.ratePerUnit = String(getOrangeGradeRate(rates.orange, item.varietyGrade));
         } else if (fname.includes('plum')) {
           item.ratePerUnit = String(rates.plum);
         }
+      } else if (
+        field === 'varietyGrade' &&
+        String(item.fruitName || '').toLowerCase().includes('orange')
+      ) {
+        const rates = getStoredFruitRates();
+        item.ratePerUnit = String(getOrangeGradeRate(rates.orange, String(val)));
       }
 
       const qty = Number(item.quantity) || 0;

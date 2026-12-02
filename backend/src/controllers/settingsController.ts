@@ -36,7 +36,11 @@ const defaultSettings: Record<string, any> = {
     watermelon: '',
     muskmelon: '',
     banana: '',
-    orange: '',
+    orange: {
+      gradeA: '',
+      gradeB: '',
+      gradeC: '',
+    },
     plum: '',
   },
   vendorCommissionRates: {
@@ -89,7 +93,7 @@ export async function getSettings(_req: AuthRequest, res: Response) {
           watermelon: '',
           muskmelon: '',
           banana: '',
-          orange: '',
+          orange: { gradeA: '', gradeB: '', gradeC: '' },
           plum: '',
         };
         await prisma.applicationSetting
@@ -98,6 +102,24 @@ export async function getSettings(_req: AuthRequest, res: Response) {
             data: { value: JSON.stringify(result.fruitProcurementRates) },
           })
           .catch(() => {});
+      } else {
+        // Normalize orange rates to { gradeA, gradeB, gradeC } for backward compatibility
+        const rawOrange = result.fruitProcurementRates.orange;
+        result.fruitProcurementRates = {
+          ...result.fruitProcurementRates,
+          orange:
+            rawOrange && typeof rawOrange === 'object'
+              ? {
+                  gradeA: rawOrange.gradeA ?? '',
+                  gradeB: rawOrange.gradeB ?? '',
+                  gradeC: rawOrange.gradeC ?? '',
+                }
+              : {
+                  gradeA: rawOrange ?? '',
+                  gradeB: '',
+                  gradeC: '',
+                },
+        };
       }
     }
 

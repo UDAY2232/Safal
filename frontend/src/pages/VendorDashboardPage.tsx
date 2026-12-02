@@ -58,6 +58,7 @@ import { resolvePhotoUrl, downloadProofFile, compressImageFile as compressImageB
 import { getMobilePushStatus, requestMobileNotificationPermission, PushPermissionStatus } from '../utils/mobilePush';
 import { getDestinationHub, isPORejected } from '../utils/hubHelpers';
 import { extractAllProofUrls } from '../utils/proofHelpers';
+import { normalizeOrangeRates } from '../utils/pricingHelper';
 
 interface VendorDashboardPageProps {
   onNotify: (msg: string) => void;
@@ -289,7 +290,7 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
     watermelon: number;
     muskmelon: number;
     banana: number;
-    orange: number;
+    orange: { gradeA: number; gradeB: number; gradeC: number };
     plum: number;
   }>({
     apples: { layer4L: 0, layer5L: 0, roll: 0 },
@@ -297,7 +298,7 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
     watermelon: 0,
     muskmelon: 0,
     banana: 0,
-    orange: 0,
+    orange: { gradeA: 0, gradeB: 0, gradeC: 0 },
     plum: 0,
   });
 
@@ -327,11 +328,12 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
   const [bananaBoxes, setBananaBoxes] = useState<string>('');
   const [bananaRate, setBananaRate] = useState<string>('550');
 
-  // 6. Orange (Total box, Counts 36/42/45/54/60/72/74/90/105, Total amount)
+  // 6. Orange (Grade A / Grade B / Grade C boxes + Counts 36/42/45/54/60/72/74/90/105)
   const ORANGE_COUNTS = ['36', '42', '45', '54', '60', '72', '74', '90', '105'] as const;
   const [orangeCount, setOrangeCount] = useState<string>('54');
-  const [orangeBoxes, setOrangeBoxes] = useState<string>('');
-  const [orangeRate, setOrangeRate] = useState<string>('780');
+  const [orangeGradeABoxes, setOrangeGradeABoxes] = useState<string>('');
+  const [orangeGradeBBoxes, setOrangeGradeBBoxes] = useState<string>('');
+  const [orangeGradeCBoxes, setOrangeGradeCBoxes] = useState<string>('');
 
   // 7. Plum (Total box, Total amount)
   const [plumBoxes, setPlumBoxes] = useState<string>('');
@@ -391,11 +393,21 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
   const totalAppleBoxes = (Number(layer4LBoxes) || 0) + (Number(layer5LBoxes) || 0) + (Number(rollBoxes) || 0);
   const totalAppleAmount = apple4LAmount + apple5LAmount + appleRollAmount;
 
+  const effectiveOrangeGradeARate = Number(adminFruitRates.orange?.gradeA) || 0;
+  const effectiveOrangeGradeBRate = Number(adminFruitRates.orange?.gradeB) || 0;
+  const effectiveOrangeGradeCRate = Number(adminFruitRates.orange?.gradeC) || 0;
+
+  const orangeGradeAAmount = (Number(orangeGradeABoxes) || 0) * effectiveOrangeGradeARate;
+  const orangeGradeBAmount = (Number(orangeGradeBBoxes) || 0) * effectiveOrangeGradeBRate;
+  const orangeGradeCAmount = (Number(orangeGradeCBoxes) || 0) * effectiveOrangeGradeCRate;
+  const totalOrangeBoxes =
+    (Number(orangeGradeABoxes) || 0) + (Number(orangeGradeBBoxes) || 0) + (Number(orangeGradeCBoxes) || 0);
+  const orangeTotalAmount = orangeGradeAAmount + orangeGradeBAmount + orangeGradeCAmount;
+
   const pomegranateTotalAmount = (Number(pomegranateBoxes) || 0) * (Number(pomegranateRate) || 0);
   const watermelonTotalAmount = (Number(watermelonWeight) || 0) * (Number(watermelonRate) || 0);
   const muskmelonTotalAmount = (Number(muskmelonWeight) || 0) * (Number(muskmelonRate) || 0);
   const bananaTotalAmount = (Number(bananaBoxes) || 0) * (Number(bananaRate) || 0);
-  const orangeTotalAmount = (Number(orangeBoxes) || 0) * (Number(orangeRate) || 0);
   const plumTotalAmount = (Number(plumBoxes) || 0) * (Number(plumRate) || 0);
   const otherTotalAmount = (Number(otherQuantity) || 0) * (Number(otherRate) || 0);
 
@@ -558,15 +570,14 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
           watermelon: r.watermelon ? Number(r.watermelon) : prev.watermelon,
           muskmelon: r.muskmelon ? Number(r.muskmelon) : prev.muskmelon,
           banana: r.banana ? Number(r.banana) : prev.banana,
-          orange: r.orange ? Number(r.orange) : prev.orange,
+          orange: normalizeOrangeRates(r.orange, prev.orange),
           plum: r.plum ? Number(r.plum) : prev.plum,
         }));
-        // Note: Kashmir Apples rates are 100% manual enter - zero auto-suggestions
+        // Note: Kashmir Apples & Orange Grade A/B/C rates sync live from Admin Fixed Rates
         if (r.pomegranate) setPomegranateRate(String(r.pomegranate));
         if (r.watermelon) setWatermelonRate(String(r.watermelon));
         if (r.muskmelon) setMuskmelonRate(String(r.muskmelon));
         if (r.banana) setBananaRate(String(r.banana));
-        if (r.orange) setOrangeRate(String(r.orange));
         if (r.plum) setPlumRate(String(r.plum));
       }
     } catch (err) {
@@ -591,15 +602,14 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
           watermelon: Number(r.watermelon) || 0,
           muskmelon: Number(r.muskmelon) || 0,
           banana: Number(r.banana) || 0,
-          orange: Number(r.orange) || 0,
+          orange: normalizeOrangeRates(r.orange, { gradeA: 0, gradeB: 0, gradeC: 0 }),
           plum: Number(r.plum) || 0,
         });
-        // Note: Kashmir Apples rates are 100% manual enter - zero auto-suggestions
+        // Note: Kashmir Apples & Orange Grade A/B/C rates sync live from Admin Fixed Rates
         if (r.pomegranate) setPomegranateRate(String(r.pomegranate));
         if (r.watermelon) setWatermelonRate(String(r.watermelon));
         if (r.muskmelon) setMuskmelonRate(String(r.muskmelon));
         if (r.banana) setBananaRate(String(r.banana));
-        if (r.orange) setOrangeRate(String(r.orange));
         if (r.plum) setPlumRate(String(r.plum));
       }
     };
@@ -836,7 +846,6 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
     } else if (fruit === 'Banana') {
       setBananaRate(String(adminFruitRates.banana || 550));
     } else if (fruit === 'Orange') {
-      setOrangeRate(String(adminFruitRates.orange || 780));
       if (!orangeCount) setOrangeCount('54');
     } else if (fruit === 'Plum') {
       setPlumRate(String(adminFruitRates.plum || 850));
@@ -1222,22 +1231,32 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
           lineTotal: bBoxes * bRate,
         }]));
       } else if (isOrange) {
-        const oBoxes = Number(orangeBoxes) || 0;
-        const oRate = Number(orangeRate) || 780;
-        if (oBoxes <= 0) {
-          setDispatchError('Please enter orange boxes count.');
+        const bA = Number(orangeGradeABoxes) || 0;
+        const bB = Number(orangeGradeBBoxes) || 0;
+        const bC = Number(orangeGradeCBoxes) || 0;
+        const rA = effectiveOrangeGradeARate;
+        const rB = effectiveOrangeGradeBRate;
+        const rC = effectiveOrangeGradeCRate;
+        if (bA + bB + bC <= 0) {
+          setDispatchError('Please enter at least one orange box (Grade A, Grade B, or Grade C) loaded onto the vehicle.');
           setIsSubmittingDispatch(false);
           return;
         }
-        formData.append('items', JSON.stringify([{
-          fruitName: 'Orange',
-          category: 'Fresh Fruits',
-          varietyGrade: `Count ${orangeCount}`,
-          quantity: oBoxes,
-          unit: 'BOX',
-          ratePerUnit: oRate,
-          lineTotal: oBoxes * oRate,
-        }]));
+        formData.append('orangeGradeABoxes', String(bA));
+        formData.append('orangeGradeARate', String(rA));
+        formData.append('orangeGradeBBoxes', String(bB));
+        formData.append('orangeGradeBRate', String(rB));
+        formData.append('orangeGradeCBoxes', String(bC));
+        formData.append('orangeGradeCRate', String(rC));
+        formData.append('orangeCount', orangeCount);
+
+        const countSuffix = orangeCount ? ` · Count ${orangeCount}` : '';
+        const orangeItems = [
+          { fruitName: 'Orange', category: 'Fresh Fruits', varietyGrade: `Grade A${countSuffix}`, quantity: bA, unit: 'BOX', ratePerUnit: rA, lineTotal: bA * rA },
+          { fruitName: 'Orange', category: 'Fresh Fruits', varietyGrade: `Grade B${countSuffix}`, quantity: bB, unit: 'BOX', ratePerUnit: rB, lineTotal: bB * rB },
+          { fruitName: 'Orange', category: 'Fresh Fruits', varietyGrade: `Grade C${countSuffix}`, quantity: bC, unit: 'BOX', ratePerUnit: rC, lineTotal: bC * rC },
+        ].filter((i) => i.quantity > 0);
+        formData.append('items', JSON.stringify(orangeItems));
       } else if (isPlum) {
         const plBoxes = Number(plumBoxes) || 0;
         const plRate = Number(plumRate) || 850;
@@ -1367,9 +1386,17 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
       setBananaBoxes(bIt && bIt.quantity ? String(bIt.quantity) : '');
       setBananaRate(adminFruitRates.banana ? String(adminFruitRates.banana) : '');
     } else if (fruit === 'Orange') {
-      const oIt = po.items?.[0];
-      setOrangeBoxes(oIt && oIt.quantity ? String(oIt.quantity) : '');
-      setOrangeRate(adminFruitRates.orange ? String(adminFruitRates.orange) : '');
+      const itA = po.items?.find((i: any) => i.varietyGrade?.toLowerCase().includes('grade a'));
+      const itB = po.items?.find((i: any) => i.varietyGrade?.toLowerCase().includes('grade b'));
+      const itC = po.items?.find((i: any) => i.varietyGrade?.toLowerCase().includes('grade c'));
+      const legacyIt = !itA && !itB && !itC ? po.items?.[0] : null;
+      setOrangeGradeABoxes(
+        itA && itA.quantity ? String(itA.quantity) : legacyIt && legacyIt.quantity ? String(legacyIt.quantity) : ''
+      );
+      setOrangeGradeBBoxes(itB && itB.quantity ? String(itB.quantity) : '');
+      setOrangeGradeCBoxes(itC && itC.quantity ? String(itC.quantity) : '');
+      const countMatch = String(itA?.varietyGrade || itB?.varietyGrade || itC?.varietyGrade || legacyIt?.varietyGrade || '').match(/Count\s+(\d+)/i);
+      if (countMatch?.[1]) setOrangeCount(countMatch[1]);
     } else if (fruit === 'Plum') {
       const plIt = po.items?.[0];
       setPlumBoxes(plIt && plIt.quantity ? String(plIt.quantity) : '');
@@ -2156,6 +2183,114 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
             );
           })()}
 
+          {/* Today's Official SAFAL Procurement Rates (Live Synced with Admin Desk) */}
+          <section className="bg-white rounded-3xl border border-[#D5E3D8] shadow-sm p-4 sm:p-5 space-y-3.5">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-gray-100">
+              <div>
+                <span className="text-[10px] uppercase font-black text-emerald-800 tracking-wider block">
+                  OFFICIAL SAFAL PROCUREMENT RATE BOARD
+                </span>
+                <h3 className="text-base font-black text-gray-900 font-['Manrope'] flex items-center gap-2 mt-0.5">
+                  <Coins size={18} className="text-[#087A3E]" /> Today&apos;s Admin-Fixed Commodity Rates
+                </h3>
+              </div>
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-[#064D2B] text-[10px] font-black self-start sm:self-auto">
+                <span className="w-1.5 h-1.5 rounded-full bg-[#087A3E] animate-pulse" />
+                Live Admin Rates
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+              {/* 1. Kashmir Apples */}
+              <div className="p-3 rounded-2xl border border-red-200 bg-red-50/30 space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <strong className="font-extrabold text-gray-900">1. Kashmir Apples</strong>
+                  <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-white border border-red-200 text-red-800">BOX</span>
+                </div>
+                <div className="grid grid-cols-3 gap-1.5 text-center pt-1">
+                  {[
+                    { label: '4L', rate: Number(adminFruitRates.apples?.layer4L) || 0 },
+                    { label: '5L', rate: Number(adminFruitRates.apples?.layer5L) || 0 },
+                    { label: 'Roll', rate: Number(adminFruitRates.apples?.roll) || 0 },
+                  ].map((g) => (
+                    <div key={g.label} className="p-1.5 rounded-xl bg-white border border-red-100">
+                      <span className="text-[10px] font-bold text-gray-500 block">{g.label}</span>
+                      <strong className="font-mono text-xs font-black text-gray-900">
+                        {g.rate > 0 ? `₹${g.rate.toLocaleString('en-IN')}` : '—'}
+                      </strong>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* 6. Orange (Nagpur / Kinnow) */}
+              <div className="p-3 rounded-2xl border border-orange-200 bg-orange-50/40 space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <strong className="font-extrabold text-gray-900">6. Orange (Nagpur / Kinnow)</strong>
+                  <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-white border border-orange-200 text-orange-800">BOX</span>
+                </div>
+                <div className="grid grid-cols-3 gap-1.5 text-center pt-1">
+                  {[
+                    { label: 'Grade A', rate: effectiveOrangeGradeARate },
+                    { label: 'Grade B', rate: effectiveOrangeGradeBRate },
+                    { label: 'Grade C', rate: effectiveOrangeGradeCRate },
+                  ].map((g) => (
+                    <div key={g.label} className="p-1.5 rounded-xl bg-white border border-orange-100">
+                      <span className="text-[10px] font-bold text-orange-800 block">{g.label}</span>
+                      <strong className="font-mono text-xs font-black text-gray-900">
+                        {g.rate > 0 ? `₹${g.rate.toLocaleString('en-IN')}` : '—'}
+                      </strong>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* Single-Rate Box Commodities */}
+              <div className="p-3 rounded-2xl border border-emerald-200 bg-emerald-50/30 space-y-1.5">
+                <strong className="font-extrabold text-gray-900 block">Boxed Fruit Rates (₹ / Box)</strong>
+                <div className="space-y-1 text-[11px]">
+                  <div className="flex items-center justify-between bg-white px-2.5 py-1 rounded-lg border border-gray-100">
+                    <span className="text-gray-600 font-semibold">2. Pomegranate</span>
+                    <strong className="font-mono font-black text-gray-900">
+                      {Number(adminFruitRates.pomegranate) > 0 ? `₹${Number(adminFruitRates.pomegranate).toLocaleString('en-IN')}` : '—'}
+                    </strong>
+                  </div>
+                  <div className="flex items-center justify-between bg-white px-2.5 py-1 rounded-lg border border-gray-100">
+                    <span className="text-gray-600 font-semibold">5. Banana</span>
+                    <strong className="font-mono font-black text-gray-900">
+                      {Number(adminFruitRates.banana) > 0 ? `₹${Number(adminFruitRates.banana).toLocaleString('en-IN')}` : '—'}
+                    </strong>
+                  </div>
+                  <div className="flex items-center justify-between bg-white px-2.5 py-1 rounded-lg border border-gray-100">
+                    <span className="text-gray-600 font-semibold">7. Plum</span>
+                    <strong className="font-mono font-black text-gray-900">
+                      {Number(adminFruitRates.plum) > 0 ? `₹${Number(adminFruitRates.plum).toLocaleString('en-IN')}` : '—'}
+                    </strong>
+                  </div>
+                </div>
+              </div>
+
+              {/* Bulk Weighment Commodities */}
+              <div className="p-3 rounded-2xl border border-teal-200 bg-teal-50/30 space-y-1.5">
+                <strong className="font-extrabold text-gray-900 block">Bulk Harvest Rates (₹ / Ton)</strong>
+                <div className="space-y-1 text-[11px]">
+                  <div className="flex items-center justify-between bg-white px-2.5 py-1.5 rounded-lg border border-gray-100">
+                    <span className="text-gray-600 font-semibold">3. Watermelon</span>
+                    <strong className="font-mono font-black text-gray-900">
+                      {Number(adminFruitRates.watermelon) > 0 ? `₹${Number(adminFruitRates.watermelon).toLocaleString('en-IN')}` : '—'}
+                    </strong>
+                  </div>
+                  <div className="flex items-center justify-between bg-white px-2.5 py-1.5 rounded-lg border border-gray-100">
+                    <span className="text-gray-600 font-semibold">4. Muskmelon</span>
+                    <strong className="font-mono font-black text-gray-900">
+                      {Number(adminFruitRates.muskmelon) > 0 ? `₹${Number(adminFruitRates.muskmelon).toLocaleString('en-IN')}` : '—'}
+                    </strong>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </section>
+
           {/* Visual Analytics Grid: Donut Chart & Revenue Bar Chart */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
             {/* Chart 1: Fruit Commodity Breakdown Donut Chart (5 Cols) */}
@@ -2788,6 +2923,7 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
                       : (po.status === 'CLOSED' && Number(po.pendingAmount || 0) === 0 ? 0 : (po.pendingAmount ? Number(po.pendingAmount) : calculatedDue));
                     const isFullyCleared = remainingDue === 0 && (Boolean(settle.settlementCompleted) || (po.status === 'CLOSED' && Number(po.pendingAmount || 0) === 0));
                     const isAppleConsignment = po.fruitName === 'Kashmir Apples' || po.fruitName?.toLowerCase().includes('apple') || po.items?.some(it => it.fruitName?.toLowerCase().includes('apple'));
+                    const isOrangeConsignment = po.fruitName?.toLowerCase().includes('orange') || po.items?.some(it => it.fruitName?.toLowerCase().includes('orange'));
                     const totalBoxes = po.items && po.items.length > 0 ? po.items.reduce((s, it) => s + (Number(it.quantity) || 0), 0) : 0;
                     const isPendingDispatch = (!po.dispatchStatus || po.dispatchStatus === 'PENDING_DISPATCH') && !isFullyCleared;
                     const isInTransit = (po.dispatchStatus === 'LOADED_AND_DISPATCHED' || po.dispatchStatus === 'IN_TRANSIT') && !isFullyCleared;
@@ -2818,7 +2954,7 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
                           </div>
                           {po.items && po.items.length > 0 ? (
                             <div className="mt-0.5 text-[10px] text-gray-600 font-semibold flex flex-wrap gap-1">
-                              {isAppleConsignment ? (
+                              {isAppleConsignment || isOrangeConsignment ? (
                                 <>
                                   {po.items.map((it, i) => (
                                     <span key={i} className="px-1.5 py-0.5 bg-gray-100 rounded border border-gray-200">
@@ -4649,29 +4785,23 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
                     </div>
                   </div>
                 ) : isOrange ? (
-                  /* Orange Consignment Sizing Form */
-                  <div className="p-3.5 bg-white border border-orange-200 rounded-xl space-y-3">
-                    <div className="flex items-center justify-between">
-                      <div>
-                        <span className="text-[10px] uppercase font-extrabold text-orange-800 tracking-wider block">
-                          Orange Loaded Boxes (Count Graded)
+                  /* Orange Consignment Multi-Grade Sizing Form (Grade A / Grade B / Grade C) */
+                  <div className="p-2.5 sm:p-3.5 bg-white border border-orange-200 rounded-xl space-y-3 shadow-2xs">
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div className="min-w-0 flex-1">
+                        <span className="text-[10px] sm:text-xs uppercase font-extrabold text-orange-800 tracking-wider block">
+                          ORANGE GRADE &amp; BOX GRADING (GRADE A / GRADE B / GRADE C)
                         </span>
-                        <p className="text-[11px] text-gray-600">Nagpur / Kinnow fruit cartons.</p>
+                        <p className="text-[10px] sm:text-[11px] text-gray-600 mt-0.5">
+                          Nagpur / Kinnow fruit cartons. Admin-fixed rates apply per grade across counts.
+                        </p>
                       </div>
-                      <span className="px-2.5 py-1 bg-orange-100 text-orange-900 rounded-lg text-[11px] font-black">
-                        Orange
-                      </span>
-                    </div>
-
-                    <div className="grid grid-cols-3 gap-2 items-end">
-                      <div>
-                        <label className="block text-[11px] font-extrabold text-gray-800 mb-1">
-                          Count *
-                        </label>
+                      <div className="flex items-center gap-2 shrink-0">
                         <select
                           value={orangeCount}
                           onChange={(e) => setOrangeCount(e.target.value)}
-                          className="w-full h-9 px-2 border border-gray-300 rounded-xl text-xs font-bold text-gray-900 bg-white focus:border-orange-500 focus:outline-none"
+                          className="h-7 px-2 border border-orange-200 rounded-lg text-[11px] font-bold text-gray-900 bg-orange-50/40 focus:border-orange-500 focus:outline-none"
+                          title="Orange Carton Count"
                         >
                           {ORANGE_COUNTS.map((c) => (
                             <option key={c} value={c}>
@@ -4679,42 +4809,105 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
                             </option>
                           ))}
                         </select>
+                        <span className="px-2 py-0.5 sm:px-2.5 sm:py-1 bg-orange-100 text-orange-900 rounded-lg text-[10px] sm:text-[11px] font-black">
+                          Orange
+                        </span>
                       </div>
-                      <div>
-                        <label className="block text-[11px] font-extrabold text-gray-800 mb-1">
-                          No. of Boxes *
-                        </label>
-                        <input
-                          type="number"
-                          min="1"
-                          value={orangeBoxes}
-                          onChange={(e) => setOrangeBoxes(e.target.value)}
-                          placeholder="e.g. 350"
-                          className="w-full h-9 px-3 border border-gray-300 rounded-xl text-xs font-bold text-gray-900 bg-white text-right focus:border-orange-500 focus:outline-none"
-                          required
-                        />
+                    </div>
+
+                    {/* Multi-Grade Orange Matrix (Grade, Admin Fixed Rate, Box Count) */}
+                    <div className="rounded-xl border border-orange-300 bg-white shadow-2xs overflow-hidden w-full divide-y divide-gray-100">
+                      <div className="bg-[#064D2B] text-white font-black text-[10px] sm:text-xs uppercase tracking-wider grid grid-cols-12 items-center px-4 py-2.5">
+                        <div className="col-span-5 sm:col-span-5 text-left">ORANGE GRADE</div>
+                        <div className="col-span-3 sm:col-span-3 text-right pr-2">RATE / BOX</div>
+                        <div className="col-span-4 sm:col-span-4 text-center">NO. OF BOXES</div>
                       </div>
-                      <div>
-                        <label className="block text-[11px] font-extrabold text-gray-800 mb-1">
-                          Rate (₹ / Box)
-                        </label>
-                        <div className="relative">
-                          <span className="absolute left-2.5 top-2 text-gray-400 font-bold text-xs">₹</span>
-                          <input
-                            type="number"
-                            min="0"
-                            value={orangeRate}
-                            onChange={(e) => setOrangeRate(e.target.value)}
-                            placeholder="780"
-                            className="w-full h-9 pl-6 pr-3 border border-orange-300 rounded-xl text-xs font-bold text-orange-900 bg-orange-50/30 text-right focus:border-orange-500 focus:outline-none"
-                          />
+
+                      {[
+                        {
+                          title: 'Grade A',
+                          sub: 'Premium Export Quality',
+                          rate: effectiveOrangeGradeARate,
+                          value: orangeGradeABoxes,
+                          onChange: setOrangeGradeABoxes,
+                        },
+                        {
+                          title: 'Grade B',
+                          sub: 'Standard Mandi Quality',
+                          rate: effectiveOrangeGradeBRate,
+                          value: orangeGradeBBoxes,
+                          onChange: setOrangeGradeBBoxes,
+                        },
+                        {
+                          title: 'Grade C',
+                          sub: 'Commercial / Economy',
+                          rate: effectiveOrangeGradeCRate,
+                          value: orangeGradeCBoxes,
+                          onChange: setOrangeGradeCBoxes,
+                        },
+                      ].map((row) => (
+                        <div key={row.title} className="grid grid-cols-12 items-center px-4 py-2.5 hover:bg-orange-50/30 transition">
+                          <div className="col-span-5 sm:col-span-5">
+                            <div className="font-extrabold text-gray-900 leading-tight text-xs sm:text-sm">{row.title}</div>
+                            <span className="text-[10px] text-gray-500 font-medium block">{row.sub}</span>
+                          </div>
+                          <div className="col-span-3 sm:col-span-3 text-right pr-2">
+                            <span className="inline-block px-2 py-0.5 rounded-md bg-orange-50 border border-orange-200 font-mono text-[11px] font-black text-orange-900">
+                              {row.rate > 0 ? `₹${row.rate.toLocaleString('en-IN')}` : 'Not Set'}
+                            </span>
+                          </div>
+                          <div className="col-span-4 sm:col-span-4 flex justify-center">
+                            <input
+                              type="number"
+                              min="0"
+                              value={row.value}
+                              onChange={(e) => row.onChange(e.target.value)}
+                              placeholder="0"
+                              className="w-full max-w-[120px] h-8 px-2 border border-gray-300 rounded-lg text-xs sm:text-sm font-bold text-gray-900 bg-white text-center focus:border-orange-500 focus:outline-none shadow-2xs"
+                            />
+                          </div>
+                        </div>
+                      ))}
+
+                      <div className="grid grid-cols-12 items-center px-4 py-2.5 bg-orange-50/80 font-black border-t-2 border-orange-200 text-xs">
+                        <div className="col-span-8 uppercase text-[10px] sm:text-xs text-gray-900 font-black">
+                          TOTAL ORANGE CONSIGNMENT
+                        </div>
+                        <div className="col-span-4 text-center text-xs sm:text-sm font-black text-orange-900 whitespace-nowrap">
+                          {totalOrangeBoxes.toLocaleString('en-IN')} Boxes
                         </div>
                       </div>
                     </div>
 
-                    <div className="p-3 bg-orange-50/50 rounded-xl border border-orange-200 flex items-center justify-between">
-                      <span className="text-xs font-bold text-gray-700">Total Consignment Value:</span>
-                      <span className="text-base font-black text-orange-800 font-mono">₹{orangeTotalAmount.toLocaleString('en-IN')}</span>
+                    {/* Prominent Total Orange Amount & Advance Breakdown Summary Card */}
+                    <div className="p-3.5 bg-gradient-to-r from-orange-50 to-amber-50/60 rounded-xl border border-orange-300 space-y-2 shadow-xs">
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-orange-200/70 pb-2">
+                        <div>
+                          <span className="text-xs font-black text-gray-900 block">Total Orange Value:</span>
+                          <span className="text-[10px] text-gray-600 font-bold block">
+                            {totalOrangeBoxes.toLocaleString('en-IN')} Boxes ({orangeGradeABoxes || 0} Grade A, {orangeGradeBBoxes || 0} Grade B, {orangeGradeCBoxes || 0} Grade C · Count {orangeCount})
+                          </span>
+                        </div>
+                        <div className="text-right">
+                          <span className="text-lg sm:text-xl font-black text-orange-900 block font-mono">
+                            ₹{orangeTotalAmount.toLocaleString('en-IN')}
+                          </span>
+                        </div>
+                      </div>
+                      <div className="grid grid-cols-2 gap-2 pt-0.5">
+                        <div className="p-2 bg-white rounded-lg border border-emerald-200">
+                          <span className="text-[10px] text-gray-500 font-bold block uppercase">Direct 70% RTGS Advance</span>
+                          <span className="text-sm font-black text-emerald-800 font-mono">
+                            ₹{Math.round(orangeTotalAmount * 0.70).toLocaleString('en-IN')}
+                          </span>
+                        </div>
+                        <div className="p-2 bg-white rounded-lg border border-amber-200">
+                          <span className="text-[10px] text-gray-500 font-bold block uppercase">30% Mandi Balance Due</span>
+                          <span className="text-sm font-black text-amber-900 font-mono">
+                            ₹{Math.max(0, orangeTotalAmount - Math.round(orangeTotalAmount * 0.70)).toLocaleString('en-IN')}
+                          </span>
+                        </div>
+                      </div>
                     </div>
                   </div>
                 ) : isPlum ? (

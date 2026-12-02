@@ -16,6 +16,100 @@ import { geocodeLocation } from '../services/mapboxService.js';
 import { enrichPOWithSettlementDetails } from '../utils/settlementHelper.js';
 export { enrichPOWithSettlementDetails } from '../utils/settlementHelper.js';
 
+interface GradedDispatchItem {
+  fruitName: string;
+  category: string;
+  varietyGrade: string;
+  quantity: number;
+  unit: string;
+  ratePerUnit: number;
+  lineTotal: number;
+}
+
+/** Resolve Admin-fixed fruit rates and build graded line items for Apples (4L/5L/Roll) and Orange (Grade A/B/C). */
+async function resolveGradedConsignmentItems(
+  body: any,
+  existingItems: GradedDispatchItem[],
+  fruitLabelFallback = 'Kashmir Apples'
+): Promise<GradedDispatchItem[]> {
+  let officialFruitRates: any = null;
+  try {
+    const setting = await prisma.applicationSetting.findUnique({
+      where: { key: 'fruitProcurementRates' },
+    });
+    if (setting?.value) officialFruitRates = JSON.parse(setting.value);
+  } catch {}
+
+  const default4L = Number(officialFruitRates?.apples?.layer4L) || 0;
+  const default5L = Number(officialFruitRates?.apples?.layer5L) || 0;
+  const defaultRoll = Number(officialFruitRates?.apples?.roll) || 0;
+
+  const rawOrange = officialFruitRates?.orange;
+  const defaultOrangeA =
+    rawOrange && typeof rawOrange === 'object' ? Number(rawOrange.gradeA) || 0 : Number(rawOrange) || 0;
+  const defaultOrangeB = rawOrange && typeof rawOrange === 'object' ? Number(rawOrange.gradeB) || 0 : 0;
+  const defaultOrangeC = rawOrange && typeof rawOrange === 'object' ? Number(rawOrange.gradeC) || 0 : 0;
+
+  const appleSpecs = [
+    { boxes: Number(body.layer4LBoxes) || 0, rate: Number(body.layer4LRate) || default4L, grade: '4L (4-Layer Large Size)' },
+    { boxes: Number(body.layer5LBoxes) || 0, rate: Number(body.layer5LRate) || default5L, grade: '5L (5-Layer Medium Size)' },
+    { boxes: Number(body.rollBoxes) || 0, rate: Number(body.rollRate) || defaultRoll, grade: 'Roll (Roller Mixed Run)' },
+  ];
+  if (appleSpecs.some((s) => s.boxes > 0)) {
+    const fruitLabel = body.fruitName || fruitLabelFallback;
+    return appleSpecs
+      .filter((s) => s.boxes > 0)
+      .map((s) => ({
+        fruitName: fruitLabel,
+        category: 'Fresh Fruits',
+        varietyGrade: s.grade,
+        quantity: s.boxes,
+        unit: 'BOX',
+        ratePerUnit: s.rate,
+        lineTotal: s.boxes * s.rate,
+      }));
+  }
+
+  const orangeCountSuffix = body.orangeCount ? ` · Count ${body.orangeCount}` : '';
+  const orangeSpecs = [
+    { boxes: Number(body.orangeGradeABoxes) || 0, rate: Number(body.orangeGradeARate) || defaultOrangeA, grade: `Grade A${orangeCountSuffix}` },
+    { boxes: Number(body.orangeGradeBBoxes) || 0, rate: Number(body.orangeGradeBRate) || defaultOrangeB, grade: `Grade B${orangeCountSuffix}` },
+    { boxes: Number(body.orangeGradeCBoxes) || 0, rate: Number(body.orangeGradeCRate) || defaultOrangeC, grade: `Grade C${orangeCountSuffix}` },
+  ];
+  if (orangeSpecs.some((s) => s.boxes > 0)) {
+    const fruitLabel = body.fruitName || 'Orange';
+    return orangeSpecs
+      .filter((s) => s.boxes > 0)
+      .map((s) => ({
+        fruitName: fruitLabel,
+        category: 'Fresh Fruits',
+        varietyGrade: s.grade,
+        quantity: s.boxes,
+        unit: 'BOX',
+        ratePerUnit: s.rate,
+        lineTotal: s.boxes * s.rate,
+      }));
+  }
+
+  // Backfill any zero-rate Orange items submitted via items JSON from Admin official grade rates
+  return existingItems.map((it) => {
+    if (it.ratePerUnit > 0 || !String(it.fruitName || '').toLowerCase().includes('orange')) {
+      return it;
+    }
+    const vg = String(it.varietyGrade || '').toLowerCase();
+    const resolvedRate = vg.includes('grade c')
+      ? defaultOrangeC
+      : vg.includes('grade b')
+      ? defaultOrangeB
+      : defaultOrangeA;
+    return {
+      ...it,
+      ratePerUnit: resolvedRate,
+      lineTotal: it.quantity * resolvedRate,
+    };
+  });
+}
+
 /**
  * Generates reverse sequential Vendor ID starting from VND-599 downwards:
  * VND-599, VND-598, VND-597, etc.
@@ -475,62 +569,7 @@ export async function submitPODispatch(req: AuthRequest, res: Response) {
       } catch {}
     }
 
-    let officialFruitRates: any = null;
-    try {
-      const setting = await prisma.applicationSetting.findUnique({
-        where: { key: 'fruitProcurementRates' },
-      });
-      if (setting?.value) officialFruitRates = JSON.parse(setting.value);
-    } catch {}
-
-    const default4L = Number(officialFruitRates?.apples?.layer4L) || 0;
-    const default5L = Number(officialFruitRates?.apples?.layer5L) || 0;
-    const defaultRoll = Number(officialFruitRates?.apples?.roll) || 0;
-
-    const d4LBoxes = Number(req.body.layer4LBoxes) || 0;
-    const d4LRate = Number(req.body.layer4LRate) > 0 ? Number(req.body.layer4LRate) : default4L;
-    const d5LBoxes = Number(req.body.layer5LBoxes) || 0;
-    const d5LRate = Number(req.body.layer5LRate) > 0 ? Number(req.body.layer5LRate) : default5L;
-    const dRollBoxes = Number(req.body.rollBoxes) || 0;
-    const dRollRate = Number(req.body.rollRate) > 0 ? Number(req.body.rollRate) : defaultRoll;
-
-    if (d4LBoxes > 0 || d5LBoxes > 0 || dRollBoxes > 0) {
-      dispatchItems = [];
-      const fruitLabel = req.body.fruitName || 'Kashmir Apples';
-      if (d4LBoxes > 0) {
-        dispatchItems.push({
-          fruitName: fruitLabel,
-          category: 'Fresh Fruits',
-          varietyGrade: '4L (4-Layer Large Size)',
-          quantity: d4LBoxes,
-          unit: 'BOX',
-          ratePerUnit: d4LRate,
-          lineTotal: d4LBoxes * d4LRate,
-        });
-      }
-      if (d5LBoxes > 0) {
-        dispatchItems.push({
-          fruitName: fruitLabel,
-          category: 'Fresh Fruits',
-          varietyGrade: '5L (5-Layer Medium Size)',
-          quantity: d5LBoxes,
-          unit: 'BOX',
-          ratePerUnit: d5LRate,
-          lineTotal: d5LBoxes * d5LRate,
-        });
-      }
-      if (dRollBoxes > 0) {
-        dispatchItems.push({
-          fruitName: fruitLabel,
-          category: 'Fresh Fruits',
-          varietyGrade: 'Roll (Roller Mixed Run)',
-          quantity: dRollBoxes,
-          unit: 'BOX',
-          ratePerUnit: dRollRate,
-          lineTotal: dRollBoxes * dRollRate,
-        });
-      }
-    }
+    dispatchItems = await resolveGradedConsignmentItems(req.body, dispatchItems, 'Kashmir Apples');
 
     let calculatedGrandTotal = Number(po.grandTotal);
     if (dispatchItems.length > 0) {
@@ -1437,63 +1476,7 @@ export async function createVendorSupplyPO(req: AuthRequest, res: Response) {
       }
     }
 
-    let officialFruitRates: any = null;
-    try {
-      const setting = await prisma.applicationSetting.findUnique({
-        where: { key: 'fruitProcurementRates' },
-      });
-      if (setting?.value) officialFruitRates = JSON.parse(setting.value);
-    } catch {}
-
-    const default4L = Number(officialFruitRates?.apples?.layer4L) || 0;
-    const default5L = Number(officialFruitRates?.apples?.layer5L) || 0;
-    const defaultRoll = Number(officialFruitRates?.apples?.roll) || 0;
-
-    // If apple layer fields are passed directly in body:
-    const layer4LBoxes = Number(req.body.layer4LBoxes) || 0;
-    const layer4LRate = Number(req.body.layer4LRate) > 0 ? Number(req.body.layer4LRate) : default4L;
-    const layer5LBoxes = Number(req.body.layer5LBoxes) || 0;
-    const layer5LRate = Number(req.body.layer5LRate) > 0 ? Number(req.body.layer5LRate) : default5L;
-    const rollBoxes = Number(req.body.rollBoxes) || 0;
-    const rollRate = Number(req.body.rollRate) > 0 ? Number(req.body.rollRate) : defaultRoll;
-
-    if (layer4LBoxes > 0 || layer5LBoxes > 0 || rollBoxes > 0) {
-      itemsToProcess = [];
-      const fruitLabel = fruitName || 'Kashmir Apples';
-      if (layer4LBoxes > 0) {
-        itemsToProcess.push({
-          fruitName: fruitLabel,
-          category: 'Fresh Fruits',
-          varietyGrade: '4L (4-Layer Large Size)',
-          quantity: layer4LBoxes,
-          unit: 'BOX',
-          ratePerUnit: layer4LRate,
-          lineTotal: layer4LBoxes * layer4LRate,
-        });
-      }
-      if (layer5LBoxes > 0) {
-        itemsToProcess.push({
-          fruitName: fruitLabel,
-          category: 'Fresh Fruits',
-          varietyGrade: '5L (5-Layer Medium Size)',
-          quantity: layer5LBoxes,
-          unit: 'BOX',
-          ratePerUnit: layer5LRate,
-          lineTotal: layer5LBoxes * layer5LRate,
-        });
-      }
-      if (rollBoxes > 0) {
-        itemsToProcess.push({
-          fruitName: fruitLabel,
-          category: 'Fresh Fruits',
-          varietyGrade: 'Roll (Roller Mixed Run)',
-          quantity: rollBoxes,
-          unit: 'BOX',
-          ratePerUnit: rollRate,
-          lineTotal: rollBoxes * rollRate,
-        });
-      }
-    }
+    itemsToProcess = await resolveGradedConsignmentItems(req.body, itemsToProcess, fruitName || 'Kashmir Apples');
 
     if (itemsToProcess.length === 0) {
       const preferredFruit = fruitName || 'Wholesale Fruit Consignment';

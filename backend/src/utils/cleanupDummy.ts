@@ -102,7 +102,7 @@ export async function cleanupDummyOrders() {
             watermelon: 14000,
             muskmelon: 18000,
             banana: 550,
-            orange: 780,
+            orange: { gradeA: 780, gradeB: 680, gradeC: 580 },
             plum: 850,
           }),
           category: 'APPLICATION',

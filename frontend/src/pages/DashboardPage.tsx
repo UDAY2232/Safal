@@ -4,6 +4,7 @@ import {
   DEFAULT_FRUIT_PROCUREMENT_RATES,
   getStoredFruitRates,
   getCommodityGradeDetails,
+  normalizeOrangeRates,
 } from '../utils/pricingHelper';
 import {
   CircleDollarSign,
@@ -324,7 +325,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate, onCrea
           watermelon: Number(r.watermelon) || DEFAULT_FRUIT_PROCUREMENT_RATES.watermelon,
           muskmelon: Number(r.muskmelon) || DEFAULT_FRUIT_PROCUREMENT_RATES.muskmelon,
           banana: Number(r.banana) || DEFAULT_FRUIT_PROCUREMENT_RATES.banana,
-          orange: Number(r.orange) || DEFAULT_FRUIT_PROCUREMENT_RATES.orange,
+          orange: normalizeOrangeRates(r.orange),
           plum: Number(r.plum) || DEFAULT_FRUIT_PROCUREMENT_RATES.plum,
         };
         setAdminFruitRates(newRates);

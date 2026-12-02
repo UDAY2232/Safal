@@ -196,7 +196,7 @@ export const VendorsAdminPage: React.FC<VendorsAdminPageProps> = ({
     watermelon: number | '';
     muskmelon: number | '';
     banana: number | '';
-    orange: number | '';
+    orange: { gradeA: number | ''; gradeB: number | ''; gradeC: number | '' };
     plum: number | '';
   }>({
     apples: { layer4L: '', layer5L: '', roll: '' },
@@ -204,7 +204,7 @@ export const VendorsAdminPage: React.FC<VendorsAdminPageProps> = ({
     watermelon: '',
     muskmelon: '',
     banana: '',
-    orange: '',
+    orange: { gradeA: '', gradeB: '', gradeC: '' },
     plum: '',
   });
   const [savingFruitRates, setSavingFruitRates] = useState(false);
@@ -279,10 +279,23 @@ export const VendorsAdminPage: React.FC<VendorsAdminPageProps> = ({
             watermelon: '',
             muskmelon: '',
             banana: '',
-            orange: '',
+            orange: { gradeA: '', gradeB: '', gradeC: '' },
             plum: '',
           });
         } else {
+          const rawOrange = r.orange;
+          const normalizedOrange: { gradeA: number | ''; gradeB: number | ''; gradeC: number | '' } =
+            rawOrange && typeof rawOrange === 'object'
+              ? {
+                  gradeA: rawOrange.gradeA !== undefined && rawOrange.gradeA !== '' ? Number(rawOrange.gradeA) : '',
+                  gradeB: rawOrange.gradeB !== undefined && rawOrange.gradeB !== '' ? Number(rawOrange.gradeB) : '',
+                  gradeC: rawOrange.gradeC !== undefined && rawOrange.gradeC !== '' ? Number(rawOrange.gradeC) : '',
+                }
+              : {
+                  gradeA: rawOrange !== undefined && rawOrange !== '' ? Number(rawOrange) : '',
+                  gradeB: '',
+                  gradeC: '',
+                };
           setFruitRates({
             apples: {
               layer4L: r.apples?.layer4L !== undefined && r.apples?.layer4L !== '' ? Number(r.apples.layer4L) : '',
@@ -293,7 +306,7 @@ export const VendorsAdminPage: React.FC<VendorsAdminPageProps> = ({
             watermelon: r.watermelon !== undefined && r.watermelon !== '' ? Number(r.watermelon) : '',
             muskmelon: r.muskmelon !== undefined && r.muskmelon !== '' ? Number(r.muskmelon) : '',
             banana: r.banana !== undefined && r.banana !== '' ? Number(r.banana) : '',
-            orange: r.orange !== undefined && r.orange !== '' ? Number(r.orange) : '',
+            orange: normalizedOrange,
             plum: r.plum !== undefined && r.plum !== '' ? Number(r.plum) : '',
           });
         }
@@ -1775,29 +1788,38 @@ export const VendorsAdminPage: React.FC<VendorsAdminPageProps> = ({
               </div>
 
               <div className="space-y-2 text-xs">
-                <div>
-                  <label className="block text-gray-700 font-bold mb-1">Procurement Rate (₹ / Box)</label>
-                  <div className="relative">
-                    <span className="absolute left-3 top-2 text-gray-400 font-bold">₹</span>
-                    <input
-                      type="number"
-                      value={fruitRates.orange}
-                      placeholder="Enter rate (₹)"
-                      onChange={(e) => {
-                        fruitRatesDirtyRef.current = true;
-                        setFruitRates({
-                          ...fruitRates,
-                          orange: e.target.value === '' ? '' : Number(e.target.value),
-                        });
-                      }}
-                      disabled={!isAdmin}
-                      className="w-full h-8 pl-7 pr-3 border border-gray-300 rounded-lg text-xs font-bold text-gray-900 bg-white focus:outline-none focus:border-[#087A3E]"
-                    />
+                {[
+                  { key: 'gradeA' as const, label: 'Grade A (Premium Export Quality)' },
+                  { key: 'gradeB' as const, label: 'Grade B (Standard Mandi Quality)' },
+                  { key: 'gradeC' as const, label: 'Grade C (Commercial / Economy)' },
+                ].map(({ key, label }) => (
+                  <div key={key}>
+                    <label className="block text-gray-700 font-bold mb-1">{label}</label>
+                    <div className="relative">
+                      <span className="absolute left-3 top-2 text-gray-400 font-bold">₹</span>
+                      <input
+                        type="number"
+                        value={fruitRates.orange[key]}
+                        placeholder="Enter rate (₹ / Box)"
+                        onChange={(e) => {
+                          fruitRatesDirtyRef.current = true;
+                          setFruitRates({
+                            ...fruitRates,
+                            orange: {
+                              ...fruitRates.orange,
+                              [key]: e.target.value === '' ? '' : Number(e.target.value),
+                            },
+                          });
+                        }}
+                        disabled={!isAdmin}
+                        className="w-full h-8 pl-7 pr-3 border border-gray-300 rounded-lg text-xs font-bold text-gray-900 bg-white focus:outline-none focus:border-[#087A3E]"
+                      />
+                    </div>
                   </div>
-                  <span className="text-[10px] text-gray-400 block mt-1">
-                    Applies across counts: 36, 42, 45, 54, 60, 72, 90, 105
-                  </span>
-                </div>
+                ))}
+                <span className="text-[10px] text-gray-400 block pt-0.5">
+                  Applies across counts: 36, 42, 45, 54, 60, 72, 90, 105
+                </span>
               </div>
             </div>
 

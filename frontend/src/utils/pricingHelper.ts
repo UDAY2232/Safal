@@ -1,3 +1,9 @@
+export interface OrangeGradeRates {
+  gradeA: number;
+  gradeB: number;
+  gradeC: number;
+}
+
 export interface FruitProcurementRates {
   apples: {
     layer4L: number;
@@ -8,7 +14,7 @@ export interface FruitProcurementRates {
   watermelon: number;
   muskmelon: number;
   banana: number;
-  orange: number;
+  orange: OrangeGradeRates;
   plum: number;
 }
 
@@ -22,9 +28,41 @@ export const DEFAULT_FRUIT_PROCUREMENT_RATES: FruitProcurementRates = {
   watermelon: 14000,
   muskmelon: 18000,
   banana: 550,
-  orange: 780,
+  orange: {
+    gradeA: 780,
+    gradeB: 680,
+    gradeC: 580,
+  },
   plum: 850,
 };
+
+/** Normalize legacy scalar or multi-grade Orange rates into Grade A / B / C numbers. */
+export function normalizeOrangeRates(
+  rawOrange: any,
+  fallback: OrangeGradeRates = DEFAULT_FRUIT_PROCUREMENT_RATES.orange
+): OrangeGradeRates {
+  if (rawOrange && typeof rawOrange === 'object') {
+    return {
+      gradeA: Number(rawOrange.gradeA) || fallback.gradeA,
+      gradeB: Number(rawOrange.gradeB) || fallback.gradeB,
+      gradeC: Number(rawOrange.gradeC) || fallback.gradeC,
+    };
+  }
+  const legacyRate = Number(rawOrange);
+  return {
+    gradeA: legacyRate > 0 ? legacyRate : fallback.gradeA,
+    gradeB: fallback.gradeB,
+    gradeC: fallback.gradeC,
+  };
+}
+
+/** Resolve an Orange procurement rate for a given grade label (Grade A / B / C). */
+export function getOrangeGradeRate(orangeRates: OrangeGradeRates, gradeLabel?: string): number {
+  const g = String(gradeLabel || '').toLowerCase();
+  if (g.includes('grade c') || g === 'c') return Number(orangeRates.gradeC) || 0;
+  if (g.includes('grade b') || g === 'b') return Number(orangeRates.gradeB) || 0;
+  return Number(orangeRates.gradeA) || 0;
+}
 
 export function getStoredFruitRates(): FruitProcurementRates {
   try {
@@ -42,7 +80,7 @@ export function getStoredFruitRates(): FruitProcurementRates {
           watermelon: Number(parsed.watermelon) || DEFAULT_FRUIT_PROCUREMENT_RATES.watermelon,
           muskmelon: Number(parsed.muskmelon) || DEFAULT_FRUIT_PROCUREMENT_RATES.muskmelon,
           banana: Number(parsed.banana) || DEFAULT_FRUIT_PROCUREMENT_RATES.banana,
-          orange: Number(parsed.orange) || DEFAULT_FRUIT_PROCUREMENT_RATES.orange,
+          orange: normalizeOrangeRates(parsed.orange),
           plum: Number(parsed.plum) || DEFAULT_FRUIT_PROCUREMENT_RATES.plum,
         };
       }
@@ -64,6 +102,7 @@ export interface GradedItemInfo {
 export interface CommodityGradeInfo {
   fruitName: string;
   isApple: boolean;
+  isOrange: boolean;
   totalQty: number;
   unit: string;
   hasMultipleGrades: boolean;
@@ -82,7 +121,9 @@ export function getCommodityGradeDetails(op: any, rates?: FruitProcurementRates)
     rawItems[0]?.fruitName ||
     'Kashmir Apples';
   const fruitName = rawName.trim();
-  const isApple = fruitName.toLowerCase().includes('apple');
+  const lowerFruit = fruitName.toLowerCase();
+  const isApple = lowerFruit.includes('apple');
+  const isOrange = lowerFruit.includes('orange');
 
   const unit = rawItems[0]?.unit || (op.volume?.includes('MT') ? 'MT' : op.volume?.includes('TON') ? 'TON' : 'BOX');
   const baseCost = Number(op.grandTotal || op.totalAmount || rawItems[0]?.lineTotal || 0);
@@ -93,10 +134,14 @@ export function getCommodityGradeDetails(op: any, rates?: FruitProcurementRates)
 
   for (const it of validItems) {
     const vg = String(it.varietyGrade || it.fruitName || '').trim();
+    const lowerVg = vg.toLowerCase();
     let shortGrade = vg;
     if (vg.includes('4L') || vg.includes('4-Layer')) shortGrade = '4L';
     else if (vg.includes('5L') || vg.includes('5-Layer')) shortGrade = '5L';
-    else if (vg.toLowerCase().includes('roll')) shortGrade = 'Roll';
+    else if (lowerVg.includes('roll')) shortGrade = 'Roll';
+    else if (lowerVg.includes('grade a')) shortGrade = 'Grade A';
+    else if (lowerVg.includes('grade b')) shortGrade = 'Grade B';
+    else if (lowerVg.includes('grade c')) shortGrade = 'Grade C';
     else shortGrade = vg.replace(/\(.*?\)/g, '').trim() || vg;
 
     let rate = Number(it.ratePerUnit) || 0;
@@ -104,12 +149,12 @@ export function getCommodityGradeDetails(op: any, rates?: FruitProcurementRates)
       if (shortGrade === '4L') rate = activeRates.apples.layer4L;
       else if (shortGrade === '5L') rate = activeRates.apples.layer5L;
       else if (shortGrade === 'Roll') rate = activeRates.apples.roll;
-      else if (fruitName.toLowerCase().includes('pomegranate')) rate = activeRates.pomegranate;
-      else if (fruitName.toLowerCase().includes('watermelon')) rate = activeRates.watermelon;
-      else if (fruitName.toLowerCase().includes('muskmelon')) rate = activeRates.muskmelon;
-      else if (fruitName.toLowerCase().includes('banana')) rate = activeRates.banana;
-      else if (fruitName.toLowerCase().includes('orange')) rate = activeRates.orange;
-      else if (fruitName.toLowerCase().includes('plum')) rate = activeRates.plum;
+      else if (isOrange) rate = getOrangeGradeRate(activeRates.orange, shortGrade);
+      else if (lowerFruit.includes('pomegranate')) rate = activeRates.pomegranate;
+      else if (lowerFruit.includes('watermelon')) rate = activeRates.watermelon;
+      else if (lowerFruit.includes('muskmelon')) rate = activeRates.muskmelon;
+      else if (lowerFruit.includes('banana')) rate = activeRates.banana;
+      else if (lowerFruit.includes('plum')) rate = activeRates.plum;
     }
 
     const qty = Number(it.quantity) || 0;
@@ -155,8 +200,9 @@ export function getCommodityGradeDetails(op: any, rates?: FruitProcurementRates)
 
   const hasMultipleGrades =
     isApple ||
+    isOrange ||
     gradedItems.length > 1 ||
-    (gradedItems.length === 1 && ['4L', '5L', 'Roll'].includes(gradedItems[0].shortGrade));
+    (gradedItems.length === 1 && ['4L', '5L', 'Roll', 'Grade A', 'Grade B', 'Grade C'].includes(gradedItems[0].shortGrade));
 
   const totalQty =
     validItems.reduce((sum: number, it: any) => sum + (Number(it.quantity) || 0), 0) ||
@@ -165,18 +211,19 @@ export function getCommodityGradeDetails(op: any, rates?: FruitProcurementRates)
 
   let singleRate = Number(validItems[0]?.ratePerUnit) || 0;
   if (singleRate <= 0) {
-    if (fruitName.toLowerCase().includes('pomegranate')) singleRate = activeRates.pomegranate;
-    else if (fruitName.toLowerCase().includes('watermelon')) singleRate = activeRates.watermelon;
-    else if (fruitName.toLowerCase().includes('muskmelon')) singleRate = activeRates.muskmelon;
-    else if (fruitName.toLowerCase().includes('banana')) singleRate = activeRates.banana;
-    else if (fruitName.toLowerCase().includes('orange')) singleRate = activeRates.orange;
-    else if (fruitName.toLowerCase().includes('plum')) singleRate = activeRates.plum;
+    if (lowerFruit.includes('pomegranate')) singleRate = activeRates.pomegranate;
+    else if (lowerFruit.includes('watermelon')) singleRate = activeRates.watermelon;
+    else if (lowerFruit.includes('muskmelon')) singleRate = activeRates.muskmelon;
+    else if (lowerFruit.includes('banana')) singleRate = activeRates.banana;
+    else if (isOrange) singleRate = getOrangeGradeRate(activeRates.orange, validItems[0]?.varietyGrade);
+    else if (lowerFruit.includes('plum')) singleRate = activeRates.plum;
     else if (baseCost > 0 && totalQty > 0) singleRate = Math.round(baseCost / totalQty);
   }
 
   return {
     fruitName,
     isApple,
+    isOrange,
     totalQty,
     unit,
     hasMultipleGrades,
