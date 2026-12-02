@@ -947,43 +947,14 @@ export const InvoicesPage: React.FC<InvoicesPageProps> = ({ onNotify }) => {
               </div>
 
               {/* Total Summary */}
-              {(() => {
-                if (formData.buyerId) {
-                  const r2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
-                  const billedSub = r2(
-                    formData.items.reduce((sum, item) => {
-                      const qty = Number(item.quantity || 0);
-                      const billedRate = r2(Number(item.rate || 0) * 1.03);
-                      return sum + r2(qty * billedRate);
-                    }, 0)
-                  );
-                  const safalCharge = r2(billedSub - formTotals.subtotal);
-                  const taxOnBilled = r2((billedSub * Number(formData.taxRate || 0)) / 100);
-                  const buyerGrand = r2(billedSub + taxOnBilled + formTotals.freight);
-                  return (
-                    <div className="text-right text-xs space-y-1 pr-1 font-semibold text-gray-700 bg-amber-50/70 p-3 rounded-lg border border-amber-200">
-                      <p>Base Order Value: {formatCurrency(formTotals.subtotal)}</p>
-                      <p className="text-[#064D2B]">+ 3% SAFAL Buyer Charge (Hidden from Buyer): +{formatCurrency(safalCharge)}</p>
-                      <p>Buyer Billed Subtotal: {formatCurrency(billedSub)}</p>
-                      <p>GST ({formData.taxRate}%): {formatCurrency(taxOnBilled)}</p>
-                      <p>Freight: {formatCurrency(formTotals.freight)}</p>
-                      <p className="text-base font-black text-emerald-900 pt-1 border-t border-amber-200">
-                        Final Buyer Grand Total: {formatCurrency(buyerGrand)}
-                      </p>
-                    </div>
-                  );
-                }
-                return (
-                  <div className="text-right text-xs space-y-1 pr-1 font-semibold text-gray-700">
-                    <p>Subtotal: {formatCurrency(formTotals.subtotal)}</p>
-                    <p>GST ({formData.taxRate}%): {formatCurrency(formTotals.tax)}</p>
-                    <p>Freight: {formatCurrency(formTotals.freight)}</p>
-                    <p className="text-base font-black text-emerald-900 pt-1 border-t border-gray-200">
-                      Estimated Grand Total: {formatCurrency(formTotals.grand)}
-                    </p>
-                  </div>
-                );
-              })()}
+              <div className="text-right text-xs space-y-1 pr-1 font-semibold text-gray-700">
+                <p>Subtotal: {formatCurrency(formTotals.subtotal)}</p>
+                <p>GST ({formData.taxRate}%): {formatCurrency(formTotals.tax)}</p>
+                <p>Freight: {formatCurrency(formTotals.freight)}</p>
+                <p className="text-base font-black text-emerald-900 pt-1 border-t border-gray-200">
+                  Estimated Grand Total: {formatCurrency(formTotals.grand)}
+                </p>
+              </div>
 
               {/* Actions */}
               <div className="flex justify-end gap-2 pt-2 border-t border-gray-100">

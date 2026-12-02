@@ -2650,35 +2650,29 @@ export const BuyerManagementAdminPage: React.FC<BuyerManagementAdminPageProps> =
             {(() => {
               const r2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
               const baseSub = r2(saleForm.items.reduce((s, it) => s + Number(it.quantity || 0) * Number(it.rate || 0), 0));
-              const billedSub = r2(
-                saleForm.items.reduce((s, it) => {
-                  const qty = Number(it.quantity || 0);
-                  const billedRate = r2(Number(it.rate || 0) * 1.03);
-                  return s + r2(qty * billedRate);
-                }, 0)
-              );
-              const safalCharge = r2(billedSub - baseSub);
-              const taxAmt = r2((billedSub * Number(saleForm.taxRate || 0)) / 100);
+              const taxAmt = r2((baseSub * Number(saleForm.taxRate || 0)) / 100);
               const freight = r2(Number(saleForm.freightShipping || 0));
-              const buyerGrandTotal = r2(billedSub + taxAmt + freight);
+              const buyerGrandTotal = r2(baseSub + taxAmt + freight);
               return (
-                <div className="bg-amber-50/70 border border-amber-200 rounded-lg p-3 space-y-1 text-xs">
+                <div className="bg-emerald-50/60 border border-emerald-200 rounded-lg p-3 space-y-1 text-xs">
                   <div className="flex justify-between text-gray-700">
-                    <span>Base Order Value (Entered Rate):</span>
+                    <span>Order Subtotal:</span>
                     <strong>{fmtCurrency(baseSub)}</strong>
-                  </div>
-                  <div className="flex justify-between text-[#064D2B] font-semibold">
-                    <span>+ 3% SAFAL Buyer Charge (Baked into unit rate, hidden from Buyer):</span>
-                    <span>+{fmtCurrency(safalCharge)}</span>
                   </div>
                   {taxAmt > 0 && (
                     <div className="flex justify-between text-gray-600">
-                      <span>GST ({saleForm.taxRate}% on Buyer Subtotal):</span>
+                      <span>GST ({saleForm.taxRate}%):</span>
                       <span>{fmtCurrency(taxAmt)}</span>
                     </div>
                   )}
-                  <div className="flex justify-between text-sm font-extrabold text-gray-900 border-t border-amber-200 pt-1">
-                    <span>Final Buyer Bill Total (Shown directly to Buyer):</span>
+                  {freight > 0 && (
+                    <div className="flex justify-between text-gray-600">
+                      <span>Freight / Shipping:</span>
+                      <span>{fmtCurrency(freight)}</span>
+                    </div>
+                  )}
+                  <div className="flex justify-between text-sm font-extrabold text-gray-900 border-t border-emerald-200 pt-1">
+                    <span>Final Buyer Bill Total:</span>
                     <span>{fmtCurrency(buyerGrandTotal)}</span>
                   </div>
                 </div>

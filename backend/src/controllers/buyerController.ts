@@ -11,11 +11,10 @@ function round2(val: number): number {
   return Math.round((Number(val || 0) + Number.EPSILON) * 100) / 100;
 }
 
-export const BUYER_SAFAL_CHARGE_PERCENT = 3;
+export const BUYER_SAFAL_CHARGE_PERCENT = 0;
 
 /**
- * Applies the internal SAFAL buyer charge (default 3%) directly into each line item's unit rate & amount
- * so that qty * rate === amount and sum(items.amount) === subtotal hold cleanly with zero separate 3% line visible to the buyer.
+ * Computes buyer line item totals using the exact entered rate (0% buyer charge).
  */
 export function computeBuyerItemsWithSafalCharge(
   rawItems: any[],
