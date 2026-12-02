@@ -3,6 +3,7 @@ import { Response } from 'express';
 import { prisma } from '../config/db.js';
 import { AuthRequest } from '../middleware/auth.js';
 import { createAuditLog } from '../services/auditService.js';
+import { normalizeOrangeSettingRates } from '../constants/vendorConstants.js';
 
 const defaultSettings: Record<string, any> = {
   companyName: 'SAFAL EXPORT AND IMPORT PVT LTD',
@@ -36,11 +37,7 @@ const defaultSettings: Record<string, any> = {
     watermelon: '',
     muskmelon: '',
     banana: '',
-    orange: {
-      gradeA: '',
-      gradeB: '',
-      gradeC: '',
-    },
+    orange: normalizeOrangeSettingRates(null),
     plum: '',
   },
   vendorCommissionRates: {
@@ -93,7 +90,7 @@ export async function getSettings(_req: AuthRequest, res: Response) {
           watermelon: '',
           muskmelon: '',
           banana: '',
-          orange: { gradeA: '', gradeB: '', gradeC: '' },
+          orange: normalizeOrangeSettingRates(null),
           plum: '',
         };
         await prisma.applicationSetting
@@ -103,22 +100,10 @@ export async function getSettings(_req: AuthRequest, res: Response) {
           })
           .catch(() => {});
       } else {
-        // Normalize orange rates to { gradeA, gradeB, gradeC } for backward compatibility
-        const rawOrange = result.fruitProcurementRates.orange;
+        // Normalize orange rates (including per-size/count rates) for backward compatibility
         result.fruitProcurementRates = {
           ...result.fruitProcurementRates,
-          orange:
-            rawOrange && typeof rawOrange === 'object'
-              ? {
-                  gradeA: rawOrange.gradeA ?? '',
-                  gradeB: rawOrange.gradeB ?? '',
-                  gradeC: rawOrange.gradeC ?? '',
-                }
-              : {
-                  gradeA: rawOrange ?? '',
-                  gradeB: '',
-                  gradeC: '',
-                },
+          orange: normalizeOrangeSettingRates(result.fruitProcurementRates.orange),
         };
       }
     }

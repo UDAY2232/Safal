@@ -58,7 +58,12 @@ import { resolvePhotoUrl, downloadProofFile, compressImageFile as compressImageB
 import { getMobilePushStatus, requestMobileNotificationPermission, PushPermissionStatus } from '../utils/mobilePush';
 import { getDestinationHub, isPORejected } from '../utils/hubHelpers';
 import { extractAllProofUrls } from '../utils/proofHelpers';
-import { normalizeOrangeRates } from '../utils/pricingHelper';
+import {
+  normalizeOrangeRates,
+  getOrangeGradeRate,
+  ORANGE_SIZE_COUNTS,
+  OrangeGradeRates,
+} from '../utils/pricingHelper';
 
 interface VendorDashboardPageProps {
   onNotify: (msg: string) => void;
@@ -290,7 +295,7 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
     watermelon: number;
     muskmelon: number;
     banana: number;
-    orange: { gradeA: number; gradeB: number; gradeC: number };
+    orange: OrangeGradeRates;
     plum: number;
   }>({
     apples: { layer4L: 0, layer5L: 0, roll: 0 },
@@ -298,7 +303,7 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
     watermelon: 0,
     muskmelon: 0,
     banana: 0,
-    orange: { gradeA: 0, gradeB: 0, gradeC: 0 },
+    orange: { gradeA: 0, gradeB: 0, gradeC: 0, byCount: {} },
     plum: 0,
   });
 
@@ -328,9 +333,9 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
   const [bananaBoxes, setBananaBoxes] = useState<string>('');
   const [bananaRate, setBananaRate] = useState<string>('550');
 
-  // 6. Orange (Grade A / Grade B / Grade C boxes + Counts 36/42/45/54/60/72/74/90/105)
-  const ORANGE_COUNTS = ['36', '42', '45', '54', '60', '72', '74', '90', '105'] as const;
-  const [orangeCount, setOrangeCount] = useState<string>('54');
+  // 6. Orange (Grade A / Grade B / Grade C boxes + Size/Count options from pricingHelper)
+  const ORANGE_COUNTS = ORANGE_SIZE_COUNTS;
+  const [orangeCount, setOrangeCount] = useState<string>('54 Size - 120c');
   const [orangeGradeABoxes, setOrangeGradeABoxes] = useState<string>('');
   const [orangeGradeBBoxes, setOrangeGradeBBoxes] = useState<string>('');
   const [orangeGradeCBoxes, setOrangeGradeCBoxes] = useState<string>('');
@@ -393,9 +398,9 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
   const totalAppleBoxes = (Number(layer4LBoxes) || 0) + (Number(layer5LBoxes) || 0) + (Number(rollBoxes) || 0);
   const totalAppleAmount = apple4LAmount + apple5LAmount + appleRollAmount;
 
-  const effectiveOrangeGradeARate = Number(adminFruitRates.orange?.gradeA) || 0;
-  const effectiveOrangeGradeBRate = Number(adminFruitRates.orange?.gradeB) || 0;
-  const effectiveOrangeGradeCRate = Number(adminFruitRates.orange?.gradeC) || 0;
+  const effectiveOrangeGradeARate = getOrangeGradeRate(adminFruitRates.orange, 'Grade A', orangeCount);
+  const effectiveOrangeGradeBRate = getOrangeGradeRate(adminFruitRates.orange, 'Grade B', orangeCount);
+  const effectiveOrangeGradeCRate = getOrangeGradeRate(adminFruitRates.orange, 'Grade C', orangeCount);
 
   const orangeGradeAAmount = (Number(orangeGradeABoxes) || 0) * effectiveOrangeGradeARate;
   const orangeGradeBAmount = (Number(orangeGradeBBoxes) || 0) * effectiveOrangeGradeBRate;
@@ -845,7 +850,7 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
     } else if (fruit === 'Banana') {
       setBananaRate(String(adminFruitRates.banana || 550));
     } else if (fruit === 'Orange') {
-      if (!orangeCount) setOrangeCount('54');
+      if (!orangeCount) setOrangeCount('54 Size - 120c');
     } else if (fruit === 'Plum') {
       setPlumRate(String(adminFruitRates.plum || 850));
     } else {
@@ -1249,7 +1254,7 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
         formData.append('orangeGradeCRate', String(rC));
         formData.append('orangeCount', orangeCount);
 
-        const countSuffix = orangeCount ? ` · Count ${orangeCount}` : '';
+        const countSuffix = orangeCount ? ` · ${orangeCount}` : '';
         const orangeItems = [
           { fruitName: 'Orange', category: 'Fresh Fruits', varietyGrade: `Grade A${countSuffix}`, quantity: bA, unit: 'BOX', ratePerUnit: rA, lineTotal: bA * rA },
           { fruitName: 'Orange', category: 'Fresh Fruits', varietyGrade: `Grade B${countSuffix}`, quantity: bB, unit: 'BOX', ratePerUnit: rB, lineTotal: bB * rB },
@@ -1394,8 +1399,11 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
       );
       setOrangeGradeBBoxes(itB && itB.quantity ? String(itB.quantity) : '');
       setOrangeGradeCBoxes(itC && itC.quantity ? String(itC.quantity) : '');
-      const countMatch = String(itA?.varietyGrade || itB?.varietyGrade || itC?.varietyGrade || legacyIt?.varietyGrade || '').match(/Count\s+(\d+)/i);
-      if (countMatch?.[1]) setOrangeCount(countMatch[1]);
+      const rawGrade = String(itA?.varietyGrade || itB?.varietyGrade || itC?.varietyGrade || legacyIt?.varietyGrade || '');
+      const sizeMatch = rawGrade.match(/(\d+\s*Size\s*-\s*\d+c)/i);
+      const countMatch = rawGrade.match(/Count\s+(\d+)/i);
+      if (sizeMatch?.[1]) setOrangeCount(sizeMatch[1]);
+      else if (countMatch?.[1]) setOrangeCount(countMatch[1]);
     } else if (fruit === 'Plum') {
       const plIt = po.items?.[0];
       setPlumBoxes(plIt && plIt.quantity ? String(plIt.quantity) : '');
@@ -4672,11 +4680,11 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
                           value={orangeCount}
                           onChange={(e) => setOrangeCount(e.target.value)}
                           className="h-7 px-2 border border-orange-200 rounded-lg text-[11px] font-bold text-gray-900 bg-orange-50/40 focus:border-orange-500 focus:outline-none"
-                          title="Orange Carton Count"
+                          title="Orange Carton Size / Count"
                         >
                           {ORANGE_COUNTS.map((c) => (
                             <option key={c} value={c}>
-                              Count {c}
+                              {c}
                             </option>
                           ))}
                         </select>
@@ -4747,7 +4755,7 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
                         <div>
                           <span className="text-xs font-black text-gray-900 block">Total Orange Value:</span>
                           <span className="text-[10px] text-gray-600 font-bold block">
-                            {totalOrangeBoxes.toLocaleString('en-IN')} Boxes ({orangeGradeABoxes || 0} Grade A, {orangeGradeBBoxes || 0} Grade B, {orangeGradeCBoxes || 0} Grade C · Count {orangeCount})
+                            {totalOrangeBoxes.toLocaleString('en-IN')} Boxes ({orangeGradeABoxes || 0} Grade A, {orangeGradeBBoxes || 0} Grade B, {orangeGradeCBoxes || 0} Grade C · {orangeCount})
                           </span>
                         </div>
                         <div className="text-right">

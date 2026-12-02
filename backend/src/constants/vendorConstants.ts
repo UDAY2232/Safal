@@ -111,6 +111,91 @@ export const VENDOR_WHITELISTED_FRUITS = [
   'Plum',
 ] as const;
 
+export const ORANGE_SIZE_COUNTS = [
+  '42 Size - 90c',
+  '45 Size - 100c',
+  '54 Size - 120c',
+  '60 Size - 150c',
+  '72 Size - 190c',
+  '84 Size - 220c',
+  '96 Size - 260c',
+] as const;
+
+export interface OrangeGradeInput {
+  gradeA: number | '';
+  gradeB: number | '';
+  gradeC: number | '';
+}
+
+export interface NormalizedOrangeRates extends OrangeGradeInput {
+  byCount: Record<string, OrangeGradeInput>;
+}
+
+function toRateOrEmpty(val: any): number | '' {
+  if (val === '' || val === null || val === undefined) return '';
+  const n = Number(val);
+  return Number.isFinite(n) ? n : '';
+}
+
+/** Normalize legacy scalar, flat object, or per-count Orange procurement rates cleanly. */
+export function normalizeOrangeSettingRates(rawOrange: any): NormalizedOrangeRates {
+  const byCount: Record<string, OrangeGradeInput> = {};
+  const rawByCount = rawOrange && typeof rawOrange === 'object' ? rawOrange.byCount : null;
+
+  for (const label of ORANGE_SIZE_COUNTS) {
+    const entry = rawByCount?.[label];
+    byCount[label] = {
+      gradeA: toRateOrEmpty(entry?.gradeA),
+      gradeB: toRateOrEmpty(entry?.gradeB),
+      gradeC: toRateOrEmpty(entry?.gradeC),
+    };
+  }
+
+  if (rawOrange && typeof rawOrange === 'object') {
+    return {
+      gradeA: toRateOrEmpty(rawOrange.gradeA),
+      gradeB: toRateOrEmpty(rawOrange.gradeB),
+      gradeC: toRateOrEmpty(rawOrange.gradeC),
+      byCount,
+    };
+  }
+
+  return {
+    gradeA: toRateOrEmpty(rawOrange),
+    gradeB: '',
+    gradeC: '',
+    byCount,
+  };
+}
+
+/** Resolve Admin-fixed Orange rate for a specific grade and optional size/count label. */
+export function resolveOrangeRateFromSetting(
+  rawOrange: any,
+  gradeLabel?: string,
+  sizeCountLabel?: string
+): number {
+  const normalized = normalizeOrangeSettingRates(rawOrange);
+  const g = String(gradeLabel || '').toLowerCase();
+  const tier: keyof OrangeGradeInput = g.includes('grade c') || g === 'c'
+    ? 'gradeC'
+    : g.includes('grade b') || g === 'b'
+    ? 'gradeB'
+    : 'gradeA';
+
+  const lookupSource = `${sizeCountLabel || ''} ${gradeLabel || ''}`.toLowerCase().replace(/\s+/g, '');
+  if (lookupSource) {
+    for (const label of ORANGE_SIZE_COUNTS) {
+      const compactLabel = label.toLowerCase().replace(/\s+/g, '');
+      if (lookupSource.includes(compactLabel)) {
+        const countRate = Number(normalized.byCount[label]?.[tier]) || 0;
+        if (countRate > 0) return countRate;
+      }
+    }
+  }
+
+  return Number(normalized[tier]) || 0;
+}
+
 export type VendorWhitelistedFruit = typeof VENDOR_WHITELISTED_FRUITS[number];
 
 export const VENDOR_ADVANCE_PERCENTAGE = 70;

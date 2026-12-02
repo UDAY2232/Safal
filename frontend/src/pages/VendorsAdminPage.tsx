@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { getCommodityGradeDetails } from '../utils/pricingHelper';
+import { getCommodityGradeDetails, ORANGE_SIZE_COUNTS } from '../utils/pricingHelper';
 import {
   ShieldCheck,
   Lock,
@@ -189,6 +189,10 @@ export const VendorsAdminPage: React.FC<VendorsAdminPageProps> = ({
   const [editHamaliCost, setEditHamaliCost] = useState<number>(5000);
   const [savingPL, setSavingPL] = useState(false);
 
+  type OrangeGradeInput = { gradeA: number | ''; gradeB: number | ''; gradeC: number | '' };
+  const buildEmptyOrangeByCount = (): Record<string, OrangeGradeInput> =>
+    Object.fromEntries(ORANGE_SIZE_COUNTS.map((c) => [c, { gradeA: '', gradeB: '', gradeC: '' }]));
+
   // Admin Fruit Procurement Rates Desk State (Fixed by Admin for all Vendors)
   const [fruitRates, setFruitRates] = useState<{
     apples: { layer4L: number | ''; layer5L: number | ''; roll: number | '' };
@@ -196,7 +200,7 @@ export const VendorsAdminPage: React.FC<VendorsAdminPageProps> = ({
     watermelon: number | '';
     muskmelon: number | '';
     banana: number | '';
-    orange: { gradeA: number | ''; gradeB: number | ''; gradeC: number | '' };
+    orange: OrangeGradeInput & { byCount: Record<string, OrangeGradeInput> };
     plum: number | '';
   }>({
     apples: { layer4L: '', layer5L: '', roll: '' },
@@ -204,7 +208,7 @@ export const VendorsAdminPage: React.FC<VendorsAdminPageProps> = ({
     watermelon: '',
     muskmelon: '',
     banana: '',
-    orange: { gradeA: '', gradeB: '', gradeC: '' },
+    orange: { gradeA: '', gradeB: '', gradeC: '', byCount: buildEmptyOrangeByCount() },
     plum: '',
   });
   const [savingFruitRates, setSavingFruitRates] = useState(false);
@@ -279,23 +283,25 @@ export const VendorsAdminPage: React.FC<VendorsAdminPageProps> = ({
             watermelon: '',
             muskmelon: '',
             banana: '',
-            orange: { gradeA: '', gradeB: '', gradeC: '' },
+            orange: { gradeA: '', gradeB: '', gradeC: '', byCount: buildEmptyOrangeByCount() },
             plum: '',
           });
         } else {
           const rawOrange = r.orange;
-          const normalizedOrange: { gradeA: number | ''; gradeB: number | ''; gradeC: number | '' } =
-            rawOrange && typeof rawOrange === 'object'
-              ? {
-                  gradeA: rawOrange.gradeA !== undefined && rawOrange.gradeA !== '' ? Number(rawOrange.gradeA) : '',
-                  gradeB: rawOrange.gradeB !== undefined && rawOrange.gradeB !== '' ? Number(rawOrange.gradeB) : '',
-                  gradeC: rawOrange.gradeC !== undefined && rawOrange.gradeC !== '' ? Number(rawOrange.gradeC) : '',
-                }
-              : {
-                  gradeA: rawOrange !== undefined && rawOrange !== '' ? Number(rawOrange) : '',
-                  gradeB: '',
-                  gradeC: '',
-                };
+          const toVal = (v: any): number | '' => (v !== undefined && v !== null && v !== '' ? Number(v) : '');
+          const flatA = rawOrange && typeof rawOrange === 'object' ? toVal(rawOrange.gradeA) : toVal(rawOrange);
+          const flatB = rawOrange && typeof rawOrange === 'object' ? toVal(rawOrange.gradeB) : '';
+          const flatC = rawOrange && typeof rawOrange === 'object' ? toVal(rawOrange.gradeC) : '';
+          const byCount = buildEmptyOrangeByCount();
+          const rawByCount = rawOrange && typeof rawOrange === 'object' ? rawOrange.byCount : null;
+          for (const countLabel of ORANGE_SIZE_COUNTS) {
+            const entry = rawByCount?.[countLabel];
+            byCount[countLabel] = {
+              gradeA: toVal(entry?.gradeA),
+              gradeB: toVal(entry?.gradeB),
+              gradeC: toVal(entry?.gradeC),
+            };
+          }
           setFruitRates({
             apples: {
               layer4L: r.apples?.layer4L !== undefined && r.apples?.layer4L !== '' ? Number(r.apples.layer4L) : '',
@@ -306,7 +312,7 @@ export const VendorsAdminPage: React.FC<VendorsAdminPageProps> = ({
             watermelon: r.watermelon !== undefined && r.watermelon !== '' ? Number(r.watermelon) : '',
             muskmelon: r.muskmelon !== undefined && r.muskmelon !== '' ? Number(r.muskmelon) : '',
             banana: r.banana !== undefined && r.banana !== '' ? Number(r.banana) : '',
-            orange: normalizedOrange,
+            orange: { gradeA: flatA, gradeB: flatB, gradeC: flatC, byCount },
             plum: r.plum !== undefined && r.plum !== '' ? Number(r.plum) : '',
           });
         }
@@ -343,11 +349,29 @@ export const VendorsAdminPage: React.FC<VendorsAdminPageProps> = ({
     }
     try {
       setSavingFruitRates(true);
+      const pickOrangeFallback = (tier: keyof OrangeGradeInput): number | '' => {
+        const preferred = fruitRates.orange.byCount?.['54 Size - 120c']?.[tier];
+        if (preferred !== '' && preferred !== undefined) return preferred;
+        for (const c of ORANGE_SIZE_COUNTS) {
+          const v = fruitRates.orange.byCount?.[c]?.[tier];
+          if (v !== '' && v !== undefined) return v;
+        }
+        return fruitRates.orange[tier];
+      };
+      const payloadRates = {
+        ...fruitRates,
+        orange: {
+          ...fruitRates.orange,
+          gradeA: pickOrangeFallback('gradeA'),
+          gradeB: pickOrangeFallback('gradeB'),
+          gradeC: pickOrangeFallback('gradeC'),
+        },
+      };
       await api.updateSettings({
-        fruitProcurementRates: fruitRates,
+        fruitProcurementRates: payloadRates,
       });
-      localStorage.setItem('safal_fruit_rates', JSON.stringify(fruitRates));
-      window.dispatchEvent(new CustomEvent('safal_fruit_rates_updated', { detail: fruitRates }));
+      localStorage.setItem('safal_fruit_rates', JSON.stringify(payloadRates));
+      window.dispatchEvent(new CustomEvent('safal_fruit_rates_updated', { detail: payloadRates }));
       fruitRatesDirtyRef.current = false;
       onNotify('Fruit procurement rates successfully saved and enforced for all vendors!');
       await loadVendorsAndOperations();
@@ -1776,51 +1800,75 @@ export const VendorsAdminPage: React.FC<VendorsAdminPageProps> = ({
             </div>
 
             {/* 6. Orange */}
-            <div className="p-4 rounded-2xl border border-gray-200 bg-white shadow-2xs space-y-3">
+            <div className="md:col-span-2 p-4 rounded-2xl border border-gray-200 bg-white shadow-2xs space-y-3">
               <div className="flex items-center justify-between pb-2 border-b border-gray-100">
                 <div>
                   <h3 className="font-extrabold text-sm text-gray-900">6. Orange (Nagpur / Kinnow)</h3>
-                  <span className="text-[10px] text-gray-500">Count Graded Fruit Carton</span>
+                  <span className="text-[10px] text-gray-500">Count &amp; Size Graded Fruit Carton (Grade A / Grade B / Grade C per Size)</span>
                 </div>
                 <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-50 text-emerald-900 border border-emerald-200">
                   BOX
                 </span>
               </div>
 
-              <div className="space-y-2 text-xs">
-                {[
-                  { key: 'gradeA' as const, label: 'Grade A (Premium Export Quality)' },
-                  { key: 'gradeB' as const, label: 'Grade B (Standard Mandi Quality)' },
-                  { key: 'gradeC' as const, label: 'Grade C (Commercial / Economy)' },
-                ].map(({ key, label }) => (
-                  <div key={key}>
-                    <label className="block text-gray-700 font-bold mb-1">{label}</label>
-                    <div className="relative">
-                      <span className="absolute left-3 top-2 text-gray-400 font-bold">₹</span>
-                      <input
-                        type="number"
-                        value={fruitRates.orange[key]}
-                        placeholder="Enter rate (₹ / Box)"
-                        onChange={(e) => {
-                          fruitRatesDirtyRef.current = true;
-                          setFruitRates({
-                            ...fruitRates,
-                            orange: {
-                              ...fruitRates.orange,
-                              [key]: e.target.value === '' ? '' : Number(e.target.value),
-                            },
-                          });
-                        }}
-                        disabled={!isAdmin}
-                        className="w-full h-8 pl-7 pr-3 border border-gray-300 rounded-lg text-xs font-bold text-gray-900 bg-white focus:outline-none focus:border-[#087A3E]"
-                      />
-                    </div>
-                  </div>
-                ))}
-                <span className="text-[10px] text-gray-400 block pt-0.5">
-                  Applies across counts: 36, 42, 45, 54, 60, 72, 90, 105
-                </span>
+              <div className="overflow-x-auto rounded-xl border border-gray-200">
+                <table className="w-full text-xs border-collapse min-w-[420px]">
+                  <thead>
+                    <tr className="bg-emerald-50/70 text-[#064D2B] font-extrabold text-[11px] border-b border-gray-200">
+                      <th className="py-2 px-3 text-left">Size / Count</th>
+                      <th className="py-2 px-2 text-center">Grade A (₹/Box)</th>
+                      <th className="py-2 px-2 text-center">Grade B (₹/Box)</th>
+                      <th className="py-2 px-2 text-center">Grade C (₹/Box)</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-gray-100">
+                    {ORANGE_SIZE_COUNTS.map((sizeLabel) => {
+                      const rowRates = fruitRates.orange.byCount?.[sizeLabel] || { gradeA: '', gradeB: '', gradeC: '' };
+                      return (
+                        <tr key={sizeLabel} className="hover:bg-gray-50/60">
+                          <td className="py-1.5 px-3 font-extrabold text-gray-800 whitespace-nowrap">
+                            {sizeLabel}
+                          </td>
+                          {(['gradeA', 'gradeB', 'gradeC'] as const).map((tierKey) => (
+                            <td key={tierKey} className="py-1.5 px-2">
+                              <div className="relative">
+                                <span className="absolute left-2.5 top-1.5 text-gray-400 font-bold">₹</span>
+                                <input
+                                  type="number"
+                                  value={rowRates[tierKey]}
+                                  placeholder="Rate"
+                                  onChange={(e) => {
+                                    fruitRatesDirtyRef.current = true;
+                                    const nextVal = e.target.value === '' ? '' : Number(e.target.value);
+                                    setFruitRates({
+                                      ...fruitRates,
+                                      orange: {
+                                        ...fruitRates.orange,
+                                        byCount: {
+                                          ...fruitRates.orange.byCount,
+                                          [sizeLabel]: {
+                                            ...rowRates,
+                                            [tierKey]: nextVal,
+                                          },
+                                        },
+                                      },
+                                    });
+                                  }}
+                                  disabled={!isAdmin}
+                                  className="w-full h-7 pl-6 pr-2 border border-gray-300 rounded-lg text-xs font-bold text-gray-900 bg-white focus:outline-none focus:border-[#087A3E]"
+                                />
+                              </div>
+                            </td>
+                          ))}
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
               </div>
+              <span className="text-[10px] text-gray-400 block">
+                Vendors select the Orange size/count &amp; enter Grade A / B / C box counts; totals auto-compute from these per-size rates.
+              </span>
             </div>
 
             {/* 7. Plum */}

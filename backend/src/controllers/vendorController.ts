@@ -9,6 +9,7 @@ import {
   VENDOR_WHITELISTED_LOCATIONS,
   isValidVendorLocation,
   resolveSafalHubCoordinates,
+  resolveOrangeRateFromSetting,
 } from '../constants/vendorConstants.js';
 import { generateNextPONumber, extractPaymentProofs } from './purchaseOrderController.js';
 import { generateNextTripNumber } from './trackingController.js';
@@ -45,10 +46,9 @@ async function resolveGradedConsignmentItems(
   const defaultRoll = Number(officialFruitRates?.apples?.roll) || 0;
 
   const rawOrange = officialFruitRates?.orange;
-  const defaultOrangeA =
-    rawOrange && typeof rawOrange === 'object' ? Number(rawOrange.gradeA) || 0 : Number(rawOrange) || 0;
-  const defaultOrangeB = rawOrange && typeof rawOrange === 'object' ? Number(rawOrange.gradeB) || 0 : 0;
-  const defaultOrangeC = rawOrange && typeof rawOrange === 'object' ? Number(rawOrange.gradeC) || 0 : 0;
+  const defaultOrangeA = resolveOrangeRateFromSetting(rawOrange, 'Grade A', body.orangeCount);
+  const defaultOrangeB = resolveOrangeRateFromSetting(rawOrange, 'Grade B', body.orangeCount);
+  const defaultOrangeC = resolveOrangeRateFromSetting(rawOrange, 'Grade C', body.orangeCount);
 
   const appleSpecs = [
     { boxes: Number(body.layer4LBoxes) || 0, rate: Number(body.layer4LRate) || default4L, grade: '4L (4-Layer Large Size)' },
@@ -70,7 +70,11 @@ async function resolveGradedConsignmentItems(
       }));
   }
 
-  const orangeCountSuffix = body.orangeCount ? ` · Count ${body.orangeCount}` : '';
+  const orangeCountSuffix = body.orangeCount
+    ? String(body.orangeCount).toLowerCase().includes('size')
+      ? ` · ${body.orangeCount}`
+      : ` · Count ${body.orangeCount}`
+    : '';
   const orangeSpecs = [
     { boxes: Number(body.orangeGradeABoxes) || 0, rate: Number(body.orangeGradeARate) || defaultOrangeA, grade: `Grade A${orangeCountSuffix}` },
     { boxes: Number(body.orangeGradeBBoxes) || 0, rate: Number(body.orangeGradeBRate) || defaultOrangeB, grade: `Grade B${orangeCountSuffix}` },
@@ -91,17 +95,12 @@ async function resolveGradedConsignmentItems(
       }));
   }
 
-  // Backfill any zero-rate Orange items submitted via items JSON from Admin official grade rates
+  // Backfill any zero-rate Orange items submitted via items JSON from Admin official grade & count rates
   return existingItems.map((it) => {
     if (it.ratePerUnit > 0 || !String(it.fruitName || '').toLowerCase().includes('orange')) {
       return it;
     }
-    const vg = String(it.varietyGrade || '').toLowerCase();
-    const resolvedRate = vg.includes('grade c')
-      ? defaultOrangeC
-      : vg.includes('grade b')
-      ? defaultOrangeB
-      : defaultOrangeA;
+    const resolvedRate = resolveOrangeRateFromSetting(rawOrange, it.varietyGrade, body.orangeCount);
     return {
       ...it,
       ratePerUnit: resolvedRate,

@@ -1,7 +1,21 @@
-export interface OrangeGradeRates {
+export const ORANGE_SIZE_COUNTS = [
+  '42 Size - 90c',
+  '45 Size - 100c',
+  '54 Size - 120c',
+  '60 Size - 150c',
+  '72 Size - 190c',
+  '84 Size - 220c',
+  '96 Size - 260c',
+] as const;
+
+export interface OrangeGradeTiers {
   gradeA: number;
   gradeB: number;
   gradeC: number;
+}
+
+export interface OrangeGradeRates extends OrangeGradeTiers {
+  byCount?: Record<string, OrangeGradeTiers>;
 }
 
 export interface FruitProcurementRates {
@@ -36,16 +50,29 @@ export const DEFAULT_FRUIT_PROCUREMENT_RATES: FruitProcurementRates = {
   plum: 850,
 };
 
-/** Normalize legacy scalar or multi-grade Orange rates into Grade A / B / C numbers. */
+/** Normalize legacy scalar, flat object, or per-count Orange rates into Grade A / B / C numbers. */
 export function normalizeOrangeRates(
   rawOrange: any,
   fallback: OrangeGradeRates = DEFAULT_FRUIT_PROCUREMENT_RATES.orange
 ): OrangeGradeRates {
+  const byCount: Record<string, OrangeGradeTiers> = {};
+  const rawByCount = rawOrange && typeof rawOrange === 'object' ? rawOrange.byCount : null;
+  for (const label of ORANGE_SIZE_COUNTS) {
+    const entry = rawByCount?.[label];
+    const fbEntry = fallback.byCount?.[label];
+    byCount[label] = {
+      gradeA: Number(entry?.gradeA) || Number(fbEntry?.gradeA) || 0,
+      gradeB: Number(entry?.gradeB) || Number(fbEntry?.gradeB) || 0,
+      gradeC: Number(entry?.gradeC) || Number(fbEntry?.gradeC) || 0,
+    };
+  }
+
   if (rawOrange && typeof rawOrange === 'object') {
     return {
       gradeA: Number(rawOrange.gradeA) || fallback.gradeA,
       gradeB: Number(rawOrange.gradeB) || fallback.gradeB,
       gradeC: Number(rawOrange.gradeC) || fallback.gradeC,
+      byCount,
     };
   }
   const legacyRate = Number(rawOrange);
@@ -53,15 +80,32 @@ export function normalizeOrangeRates(
     gradeA: legacyRate > 0 ? legacyRate : fallback.gradeA,
     gradeB: fallback.gradeB,
     gradeC: fallback.gradeC,
+    byCount,
   };
 }
 
-/** Resolve an Orange procurement rate for a given grade label (Grade A / B / C). */
-export function getOrangeGradeRate(orangeRates: OrangeGradeRates, gradeLabel?: string): number {
+/** Resolve an Orange procurement rate for a grade label and optional size/count label. */
+export function getOrangeGradeRate(
+  orangeRates: OrangeGradeRates,
+  gradeLabel?: string,
+  sizeCountLabel?: string
+): number {
   const g = String(gradeLabel || '').toLowerCase();
-  if (g.includes('grade c') || g === 'c') return Number(orangeRates.gradeC) || 0;
-  if (g.includes('grade b') || g === 'b') return Number(orangeRates.gradeB) || 0;
-  return Number(orangeRates.gradeA) || 0;
+  const tier: keyof OrangeGradeTiers =
+    g.includes('grade c') || g === 'c' ? 'gradeC' : g.includes('grade b') || g === 'b' ? 'gradeB' : 'gradeA';
+
+  const lookupSource = `${sizeCountLabel || ''} ${gradeLabel || ''}`.toLowerCase().replace(/\s+/g, '');
+  if (lookupSource && orangeRates.byCount) {
+    for (const label of ORANGE_SIZE_COUNTS) {
+      const compactLabel = label.toLowerCase().replace(/\s+/g, '');
+      if (lookupSource.includes(compactLabel)) {
+        const countRate = Number(orangeRates.byCount[label]?.[tier]) || 0;
+        if (countRate > 0) return countRate;
+      }
+    }
+  }
+
+  return Number(orangeRates[tier]) || 0;
 }
 
 export function getStoredFruitRates(): FruitProcurementRates {
@@ -149,7 +193,7 @@ export function getCommodityGradeDetails(op: any, rates?: FruitProcurementRates)
       if (shortGrade === '4L') rate = activeRates.apples.layer4L;
       else if (shortGrade === '5L') rate = activeRates.apples.layer5L;
       else if (shortGrade === 'Roll') rate = activeRates.apples.roll;
-      else if (isOrange) rate = getOrangeGradeRate(activeRates.orange, shortGrade);
+      else if (isOrange) rate = getOrangeGradeRate(activeRates.orange, shortGrade, vg);
       else if (lowerFruit.includes('pomegranate')) rate = activeRates.pomegranate;
       else if (lowerFruit.includes('watermelon')) rate = activeRates.watermelon;
       else if (lowerFruit.includes('muskmelon')) rate = activeRates.muskmelon;
