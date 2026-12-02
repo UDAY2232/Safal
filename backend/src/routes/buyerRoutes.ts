@@ -30,6 +30,7 @@ import {
   getAllBuyerPaymentsAdmin,
   getAllOutstandingDuesAdmin,
   getBuyerAnalyticsAdmin,
+  deleteBuyerOrderAdmin,
 } from '../controllers/buyerController.js';
 
 const router = Router();
@@ -84,5 +85,6 @@ router.get('/admin/bills/:id/pdf', requireRole('ADMIN', 'ACCOUNTANT'), downloadB
 router.get('/admin/payments', requireRole('ADMIN', 'ACCOUNTANT'), getAllBuyerPaymentsAdmin);
 router.get('/admin/dues', requireRole('ADMIN', 'ACCOUNTANT'), getAllOutstandingDuesAdmin);
 router.get('/admin/analytics', requireRole('ADMIN', 'ACCOUNTANT'), getBuyerAnalyticsAdmin);
+router.delete('/admin/orders/:id', requireRole('ADMIN'), deleteBuyerOrderAdmin);
 
 export default router;

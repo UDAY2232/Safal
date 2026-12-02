@@ -2196,3 +2196,133 @@ export async function getBuyerAnalyticsAdmin(req: AuthRequest, res: Response) {
     return res.status(500).json({ error: err.message || 'Failed to generate buyer analytics' });
   }
 }
+
+export async function deleteBuyerOrderAdmin(req: AuthRequest, res: Response) {
+  try {
+    if (req.user?.role !== 'ADMIN') {
+      return res.status(403).json({ error: 'Only Admin can delete buyer orders and bills' });
+    }
+
+    const rawId = String(req.params.id || '').trim();
+    const cleanId = rawId.replace(/^(inv|ord|cd):/i, '');
+    const hintSource = String(req.query.sourceType || '').toUpperCase();
+
+    let affectedBuyerId: string | null = null;
+    let deletedLabel = '';
+
+    await prisma.$transaction(async (tx) => {
+      // 1. Try matching Invoice (either directly or via sourceType=INVOICE)
+      const inv =
+        hintSource !== 'FIELD_ORDER' && hintSource !== 'CUSTOMER_DUE'
+          ? await tx.invoice.findUnique({ where: { id: cleanId } })
+          : null;
+
+      if (inv) {
+        affectedBuyerId = inv.buyerId;
+        deletedLabel = inv.invoiceNumber;
+
+        // Clean linked payments, sales order request references, performance points & field orders
+        await tx.buyerPayment.deleteMany({ where: { invoiceId: inv.id } });
+        await tx.salesOrderRequest.updateMany({
+          where: { linkedInvoiceId: inv.id },
+          data: { linkedInvoiceId: null, status: 'CANCELLED' },
+        });
+        await tx.salesPerformanceRecord.deleteMany({
+          where: { sourceId: inv.id },
+        });
+        await tx.fieldSellerOrder.deleteMany({
+          where: { linkedInvoiceId: inv.id },
+        });
+        await tx.invoice.delete({ where: { id: inv.id } });
+        return;
+      }
+
+      // 2. Try matching FieldSellerOrder
+      const ord =
+        hintSource !== 'CUSTOMER_DUE'
+          ? await tx.fieldSellerOrder.findUnique({ where: { id: cleanId } })
+          : null;
+
+      if (ord) {
+        affectedBuyerId = ord.buyerId;
+        deletedLabel = ord.orderNumber;
+
+        await tx.buyerPayment.deleteMany({
+          where: {
+            OR: [
+              { fieldSellerOrderId: ord.id },
+              ...(ord.linkedInvoiceId ? [{ invoiceId: ord.linkedInvoiceId }] : []),
+            ],
+          },
+        });
+        if (ord.linkedInvoiceId) {
+          await tx.salesOrderRequest.updateMany({
+            where: { linkedInvoiceId: ord.linkedInvoiceId },
+            data: { linkedInvoiceId: null, status: 'CANCELLED' },
+          });
+          await tx.salesPerformanceRecord.deleteMany({
+            where: { sourceId: ord.linkedInvoiceId },
+          });
+        }
+        await tx.fieldSellerOrder.delete({ where: { id: ord.id } });
+        if (ord.linkedInvoiceId) {
+          await tx.invoice.deleteMany({ where: { id: ord.linkedInvoiceId } });
+        }
+        return;
+      }
+
+      // 3. Try matching PurchaseOrder (Customer Due / CD order)
+      const po = await tx.purchaseOrder.findUnique({ where: { id: cleanId } });
+      if (po) {
+        affectedBuyerId = po.buyerId;
+        deletedLabel = po.poNumber;
+
+        await tx.buyerPayment.deleteMany({ where: { purchaseOrderId: po.id } });
+        await tx.salesOrderRequest.updateMany({
+          where: { linkedPoId: po.id },
+          data: { linkedPoId: null, status: 'CANCELLED' },
+        });
+        await tx.purchaseOrder.delete({ where: { id: po.id } });
+        return;
+      }
+
+      throw new Error('Order / Bill record not found');
+    });
+
+    if (affectedBuyerId) {
+      // Remove FIRST_PURCHASE points if buyer now has 0 remaining verified transactions
+      const [remInv, remOrd] = await Promise.all([
+        prisma.invoice.count({ where: { buyerId: affectedBuyerId, status: { not: 'CANCELLED' } } }),
+        prisma.fieldSellerOrder.count({ where: { buyerId: affectedBuyerId, orderStatus: { not: 'CANCELLED' } } }),
+      ]);
+      if (remInv + remOrd === 0) {
+        await prisma.salesPerformanceRecord.deleteMany({
+          where: { referenceKey: `FIRST_PURCHASE:${affectedBuyerId}` },
+        });
+      }
+      notifyLiveSync({ type: 'BUYER_UPDATED', entityId: affectedBuyerId });
+    }
+
+    await createAuditLog({
+      userId: req.user.id,
+      userName: req.user.name,
+      userRole: req.user.role,
+      action: 'BUYER_ORDER_DELETED',
+      entityType: 'BUYER_ORDER',
+      entityId: cleanId,
+      details: `Deleted buyer order/bill ${deletedLabel || cleanId} (removed from Admin & Buyer Portal)`,
+      ipAddress: req.ip,
+    });
+
+    return res.json({
+      message: `Order / Bill ${deletedLabel || ''} deleted permanently from Admin & Buyer Portal.`,
+      deletedId: cleanId,
+      buyerId: affectedBuyerId,
+    });
+  } catch (err: any) {
+    console.error('deleteBuyerOrderAdmin error:', err);
+    return res.status(err.message === 'Order / Bill record not found' ? 404 : 500).json({
+      error: err.message || 'Failed to delete buyer order/bill',
+    });
+  }
+}

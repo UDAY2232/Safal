@@ -443,6 +443,33 @@ export const BuyerManagementAdminPage: React.FC<BuyerManagementAdminPageProps> =
     }
   };
 
+  const handleDeleteBuyerOrder = async (opts: {
+    id: string;
+    label: string;
+    buyerId?: string;
+    sourceType?: string;
+    amount?: number | string;
+  }) => {
+    if (
+      !window.confirm(
+        `Permanently delete order/bill "${opts.label}"${opts.amount ? ` (${fmtCurrency(opts.amount)})` : ''}? This will remove it from both Admin and the Buyer Dashboard.`
+      )
+    ) {
+      return;
+    }
+    try {
+      const res = await api.deleteBuyerOrderAdmin(opts.id, opts.sourceType);
+      onNotify(res?.message || `Deleted ${opts.label}`);
+      loadSectionData();
+      loadBuyersList();
+      if (detailBuyerId && (!opts.buyerId || detailBuyerId === opts.buyerId)) {
+        openBuyerDetail(detailBuyerId);
+      }
+    } catch (err: any) {
+      onNotify(err.message || 'Failed to delete order/bill');
+    }
+  };
+
   const handleAdminResetPassword = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!resetPwdBuyer || newPwdValue.trim().length < 6) {
@@ -1334,6 +1361,22 @@ export const BuyerManagementAdminPage: React.FC<BuyerManagementAdminPageProps> =
                               Collect Pay
                             </button>
                           )}
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleDeleteBuyerOrder({
+                                id: t.invoiceId || t.fieldOrderId || t.purchaseOrderId || t.id,
+                                label: t.billNumber,
+                                buyerId: t.buyerId,
+                                sourceType: t.sourceType,
+                                amount: t.totalAmount,
+                              })
+                            }
+                            className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold rounded border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 cursor-pointer"
+                            title="Delete order/bill from Admin & Buyer Portal"
+                          >
+                            <Trash2 size={11} /> Delete
+                          </button>
                         </div>
                       </td>
                     </tr>
@@ -1474,6 +1517,22 @@ export const BuyerManagementAdminPage: React.FC<BuyerManagementAdminPageProps> =
                               Record Pay
                             </button>
                           )}
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleDeleteBuyerOrder({
+                                id: inv.id,
+                                label: inv.invoiceNumber,
+                                buyerId: inv.buyerId,
+                                sourceType: 'INVOICE',
+                                amount: inv.grandTotal,
+                              })
+                            }
+                            className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold rounded border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 cursor-pointer"
+                            title="Delete bill/invoice from Admin & Buyer Portal"
+                          >
+                            <Trash2 size={11} /> Delete
+                          </button>
                         </div>
                       </td>
                     </tr>
@@ -2104,6 +2163,7 @@ export const BuyerManagementAdminPage: React.FC<BuyerManagementAdminPageProps> =
                           <th className="px-3 py-2 text-right">Paid</th>
                           <th className="px-3 py-2 text-right">Balance</th>
                           <th className="px-3 py-2">Status</th>
+                          <th className="px-3 py-2 text-center">Action</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-gray-100">
@@ -2117,6 +2177,23 @@ export const BuyerManagementAdminPage: React.FC<BuyerManagementAdminPageProps> =
                             <td className="px-3 py-2 text-right text-emerald-700">{fmtCurrency(t.amountPaid)}</td>
                             <td className="px-3 py-2 text-right text-red-700 font-bold">{fmtCurrency(t.outstandingBalance)}</td>
                             <td className="px-3 py-2">{t.paymentStatus}</td>
+                            <td className="px-3 py-2 text-center">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleDeleteBuyerOrder({
+                                    id: t.invoiceId || t.fieldOrderId || t.purchaseOrderId || t.id,
+                                    label: t.billNumber,
+                                    buyerId: detailData.buyer?.id,
+                                    sourceType: t.sourceType,
+                                    amount: t.totalAmount,
+                                  })
+                                }
+                                className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-semibold rounded border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 cursor-pointer"
+                              >
+                                <Trash2 size={11} /> Delete
+                              </button>
+                            </td>
                           </tr>
                         ))}
                       </tbody>

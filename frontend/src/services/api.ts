@@ -549,6 +549,10 @@ export const api = {
       method: 'POST',
       body: data instanceof FormData ? data : JSON.stringify(data),
     }),
+  deleteBuyerOrderAdmin: (id: string, sourceType?: string) => {
+    const qs = sourceType ? `?sourceType=${encodeURIComponent(sourceType)}` : '';
+    return request<any>(`/buyers/admin/orders/${encodeURIComponent(id)}${qs}`, { method: 'DELETE' });
+  },
   getAllBuyerTransactionsAdmin: (params?: Record<string, string>) => {
     const qs = params ? '?' + new URLSearchParams(params).toString() : '';
     return request<any>(`/buyers/admin/transactions${qs}`);
