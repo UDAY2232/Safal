@@ -12,6 +12,12 @@ export interface BuyerProfile {
   area?: string | null;
   city?: string | null;
   gstNumber?: string | null;
+  aadharNumber?: string | null;
+  aadharDocUrl?: string | null;
+  panNumber?: string | null;
+  panDocUrl?: string | null;
+  marketCertNumber?: string | null;
+  marketCertUrl?: string | null;
   category: string;
   status: string;
   registrationDate: string;

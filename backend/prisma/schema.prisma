@@ -1131,6 +1131,12 @@ model BuyerProfile {
   area               String?
   city               String?
   gstNumber          String?
+  aadharNumber       String?
+  aadharDocUrl       String?
+  panNumber          String?
+  panDocUrl          String?
+  marketCertNumber   String?
+  marketCertUrl      String?
   category           String             @default("WHOLESALER") // WHOLESALER, RETAILER, DISTRIBUTOR, SUPERMARKET, EXPORTER, OTHER
   status             String             @default("ACTIVE") // ACTIVE, INACTIVE
   registrationDate   DateTime           @default(now())

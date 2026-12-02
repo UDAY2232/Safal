@@ -65,10 +65,16 @@ router.post(
 );
 router.post('/admin/payments', requireRole('ADMIN', 'ACCOUNTANT', 'EMPLOYEE'), upload.single('proof'), recordBuyerPaymentAdmin);
 
+const buyerKycUpload = upload.fields([
+  { name: 'aadharDoc', maxCount: 1 },
+  { name: 'panDoc', maxCount: 1 },
+  { name: 'marketCertDoc', maxCount: 1 },
+]);
+
 router.get('/admin/buyers', requireRole('ADMIN', 'ACCOUNTANT'), getAllBuyersAdmin);
 router.get('/admin/buyers/:id', requireRole('ADMIN', 'ACCOUNTANT'), getBuyerDetailAdmin);
-router.post('/admin/buyers', requireRole('ADMIN', 'ACCOUNTANT'), createBuyerAdmin);
-router.put('/admin/buyers/:id', requireRole('ADMIN'), updateBuyerAdmin);
+router.post('/admin/buyers', requireRole('ADMIN', 'ACCOUNTANT'), buyerKycUpload, createBuyerAdmin);
+router.put('/admin/buyers/:id', requireRole('ADMIN'), buyerKycUpload, updateBuyerAdmin);
 router.patch('/admin/buyers/:id/status', requireRole('ADMIN'), toggleBuyerStatusAdmin);
 router.post('/admin/buyers/:id/reset-password', requireRole('ADMIN'), resetBuyerPasswordAdmin);
 

@@ -1120,6 +1120,49 @@ export const BuyerPortalPage: React.FC<BuyerPortalPageProps> = ({
               <strong className="text-gray-900">{profileData?.gstNumber || 'Not Provided'}</strong>
             </div>
             <div>
+              <span className="text-gray-500 block">Aadhaar Card Number</span>
+              <strong className="text-gray-900 font-mono">
+                {profileData?.aadharNumber
+                  ? `XXXX-XXXX-${String(profileData.aadharNumber).slice(-4)}`
+                  : 'Not Provided'}
+              </strong>
+              {profileData?.aadharDocUrl && (
+                <button
+                  type="button"
+                  onClick={() => setProofViewer({ proofUrl: profileData.aadharDocUrl, orderNumber: `Aadhaar Copy - ${profileData.buyerCode}`, supplierName: profileData.businessName })}
+                  className="ml-2 text-[11px] font-semibold text-[#064D2B] underline cursor-pointer"
+                >
+                  View Copy
+                </button>
+              )}
+            </div>
+            <div>
+              <span className="text-gray-500 block">PAN Card Number</span>
+              <strong className="text-gray-900 font-mono">{profileData?.panNumber || 'Not Provided'}</strong>
+              {profileData?.panDocUrl && (
+                <button
+                  type="button"
+                  onClick={() => setProofViewer({ proofUrl: profileData.panDocUrl, orderNumber: `PAN Copy - ${profileData.buyerCode}`, supplierName: profileData.businessName })}
+                  className="ml-2 text-[11px] font-semibold text-[#064D2B] underline cursor-pointer"
+                >
+                  View Copy
+                </button>
+              )}
+            </div>
+            <div>
+              <span className="text-gray-500 block">Fruit / Agriculture Market Certificate</span>
+              <strong className="text-gray-900">{profileData?.marketCertNumber || 'Optional / Not Provided'}</strong>
+              {profileData?.marketCertUrl && (
+                <button
+                  type="button"
+                  onClick={() => setProofViewer({ proofUrl: profileData.marketCertUrl, orderNumber: `Market Certificate - ${profileData.buyerCode}`, supplierName: profileData.businessName })}
+                  className="ml-2 text-[11px] font-semibold text-[#064D2B] underline cursor-pointer"
+                >
+                  View Copy
+                </button>
+              )}
+            </div>
+            <div>
               <span className="text-gray-500 block">Registration Date</span>
               <strong className="text-gray-900">{fmtDate(profileData?.registrationDate)}</strong>
             </div>

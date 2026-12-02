@@ -130,6 +130,9 @@ export const BuyerManagementAdminPage: React.FC<BuyerManagementAdminPageProps> =
     area: '',
     city: '',
     gstNumber: '',
+    aadharNumber: '',
+    panNumber: '',
+    marketCertNumber: '',
     category: 'WHOLESALER',
     status: 'ACTIVE',
     registrationDate: new Date().toISOString().split('T')[0],
@@ -138,11 +141,17 @@ export const BuyerManagementAdminPage: React.FC<BuyerManagementAdminPageProps> =
     notes: '',
   };
   const [addForm, setAddForm] = useState(emptyBuyerForm);
+  const [addAadharDoc, setAddAadharDoc] = useState<File | null>(null);
+  const [addPanDoc, setAddPanDoc] = useState<File | null>(null);
+  const [addMarketCertDoc, setAddMarketCertDoc] = useState<File | null>(null);
   const [createdCredentials, setCreatedCredentials] = useState<any>(null);
   const [submitting, setSubmitting] = useState(false);
 
   // Edit / Password Reset / Sale / Payment Modals
   const [editingBuyer, setEditingBuyer] = useState<any>(null);
+  const [editAadharDoc, setEditAadharDoc] = useState<File | null>(null);
+  const [editPanDoc, setEditPanDoc] = useState<File | null>(null);
+  const [editMarketCertDoc, setEditMarketCertDoc] = useState<File | null>(null);
   const [resetPwdBuyer, setResetPwdBuyer] = useState<any>(null);
   const [newPwdValue, setNewPwdValue] = useState('');
 
@@ -323,13 +332,39 @@ export const BuyerManagementAdminPage: React.FC<BuyerManagementAdminPageProps> =
 
   const handleCreateBuyer = async (e: React.FormEvent) => {
     e.preventDefault();
+    const cleanAadhar = addForm.aadharNumber.replace(/\D/g, '');
+    const cleanPan = addForm.panNumber.trim().toUpperCase();
+    if (!/^\d{12}$/.test(cleanAadhar)) {
+      onNotify('Valid 12-digit Aadhaar Card number is mandatory');
+      return;
+    }
+    if (!/^[A-Z]{5}[0-9]{4}[A-Z]$/.test(cleanPan)) {
+      onNotify('Valid 10-character PAN Card number is mandatory (e.g. ABCDE1234F)');
+      return;
+    }
     setSubmitting(true);
     setCreatedCredentials(null);
     try {
-      const res = await api.createBuyerAdmin(addForm);
+      let payload: any;
+      if (addAadharDoc || addPanDoc || addMarketCertDoc) {
+        const fd = new FormData();
+        Object.entries({ ...addForm, aadharNumber: cleanAadhar, panNumber: cleanPan }).forEach(([k, v]) => {
+          if (v !== undefined && v !== null) fd.append(k, String(v));
+        });
+        if (addAadharDoc) fd.append('aadharDoc', addAadharDoc);
+        if (addPanDoc) fd.append('panDoc', addPanDoc);
+        if (addMarketCertDoc) fd.append('marketCertDoc', addMarketCertDoc);
+        payload = fd;
+      } else {
+        payload = { ...addForm, aadharNumber: cleanAadhar, panNumber: cleanPan };
+      }
+      const res = await api.createBuyerAdmin(payload);
       setCreatedCredentials(res.credentials);
       onNotify(res.message || 'Buyer account created successfully!');
       setAddForm(emptyBuyerForm);
+      setAddAadharDoc(null);
+      setAddPanDoc(null);
+      setAddMarketCertDoc(null);
       loadBuyersList();
     } catch (err: any) {
       onNotify(err.message || 'Failed to register buyer');
@@ -341,11 +376,41 @@ export const BuyerManagementAdminPage: React.FC<BuyerManagementAdminPageProps> =
   const handleSaveEditBuyer = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingBuyer) return;
+    const cleanAadhar = String(editingBuyer.aadharNumber || '').replace(/\D/g, '');
+    const cleanPan = String(editingBuyer.panNumber || '').trim().toUpperCase();
+    if (cleanAadhar && !/^\d{12}$/.test(cleanAadhar)) {
+      onNotify('Aadhaar Card number must be 12 digits');
+      return;
+    }
+    if (cleanPan && !/^[A-Z]{5}[0-9]{4}[A-Z]$/.test(cleanPan)) {
+      onNotify('PAN Card number must match 10-character format (e.g. ABCDE1234F)');
+      return;
+    }
     setSubmitting(true);
     try {
-      await api.updateBuyerAdmin(editingBuyer.id, editingBuyer);
-      onNotify('Buyer profile updated');
+      let payload: any;
+      if (editAadharDoc || editPanDoc || editMarketCertDoc) {
+        const fd = new FormData();
+        const fields = [
+          'businessName', 'contactPerson', 'mobile', 'email', 'address', 'area', 'city',
+          'gstNumber', 'marketCertNumber', 'category', 'status', 'assignedEmployeeId', 'notes',
+        ];
+        fields.forEach((f) => fd.append(f, String(editingBuyer[f] ?? '')));
+        fd.append('aadharNumber', cleanAadhar);
+        fd.append('panNumber', cleanPan);
+        if (editAadharDoc) fd.append('aadharDoc', editAadharDoc);
+        if (editPanDoc) fd.append('panDoc', editPanDoc);
+        if (editMarketCertDoc) fd.append('marketCertDoc', editMarketCertDoc);
+        payload = fd;
+      } else {
+        payload = { ...editingBuyer, aadharNumber: cleanAadhar, panNumber: cleanPan };
+      }
+      await api.updateBuyerAdmin(editingBuyer.id, payload);
+      onNotify('Buyer profile & KYC updated successfully');
       setEditingBuyer(null);
+      setEditAadharDoc(null);
+      setEditPanDoc(null);
+      setEditMarketCertDoc(null);
       loadBuyersList();
       if (detailBuyerId === editingBuyer.id) openBuyerDetail(editingBuyer.id);
     } catch (err: any) {
@@ -741,6 +806,18 @@ export const BuyerManagementAdminPage: React.FC<BuyerManagementAdminPageProps> =
                               <Eye size={13} />
                             </button>
                             <button
+                              onClick={() => {
+                                setEditingBuyer({ ...b, assignedEmployeeId: b.assignedEmployeeId || '' });
+                                setEditAadharDoc(null);
+                                setEditPanDoc(null);
+                                setEditMarketCertDoc(null);
+                              }}
+                              title="Edit Buyer & KYC"
+                              className="p-1.5 rounded border border-gray-300 hover:bg-gray-100 text-gray-700 cursor-pointer"
+                            >
+                              <Edit3 size={13} />
+                            </button>
+                            <button
                               onClick={() => openRecordSale(b.id)}
                               title="Record Sale"
                               className="p-1.5 rounded border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 cursor-pointer"
@@ -917,6 +994,79 @@ export const BuyerManagementAdminPage: React.FC<BuyerManagementAdminPageProps> =
                   placeholder="Min 6 chars or leave blank for buyer1234"
                   className="w-full border border-gray-300 rounded-lg px-3 py-2"
                 />
+              </div>
+
+              {/* Mandatory KYC & Optional Market Certificate */}
+              <div className="sm:col-span-2 bg-emerald-50/50 border border-emerald-200 rounded-xl p-4 space-y-3 mt-1">
+                <h3 className="text-xs font-bold text-[#064D2B] uppercase tracking-wider">
+                  KYC &amp; Market Verification Documents
+                </h3>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block font-semibold text-gray-800 mb-1">Aadhaar Card Number (12 Digits) *</label>
+                    <input
+                      type="text"
+                      required
+                      maxLength={12}
+                      value={addForm.aadharNumber}
+                      onChange={(e) => setAddForm({ ...addForm, aadharNumber: e.target.value.replace(/\D/g, '').slice(0, 12) })}
+                      placeholder="12-digit Aadhaar (Mandatory)"
+                      className="w-full border border-gray-300 bg-white rounded-lg px-3 py-2 font-mono"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-gray-800 mb-1">Aadhaar Card Photo / PDF (Optional Copy)</label>
+                    <input
+                      type="file"
+                      accept="image/*,.pdf"
+                      onChange={(e) => setAddAadharDoc(e.target.files?.[0] || null)}
+                      className="w-full border border-gray-300 bg-white rounded-lg px-2.5 py-1.5 text-[11px]"
+                    />
+                    {addAadharDoc && <p className="text-[11px] text-emerald-700 font-semibold mt-0.5">Attached: {addAadharDoc.name}</p>}
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-gray-800 mb-1">PAN Card Number (10 Chars) *</label>
+                    <input
+                      type="text"
+                      required
+                      maxLength={10}
+                      value={addForm.panNumber}
+                      onChange={(e) => setAddForm({ ...addForm, panNumber: e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 10) })}
+                      placeholder="e.g. ABCDE1234F (Mandatory)"
+                      className="w-full border border-gray-300 bg-white rounded-lg px-3 py-2 font-mono uppercase"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-gray-800 mb-1">PAN Card Photo / PDF (Optional Copy)</label>
+                    <input
+                      type="file"
+                      accept="image/*,.pdf"
+                      onChange={(e) => setAddPanDoc(e.target.files?.[0] || null)}
+                      className="w-full border border-gray-300 bg-white rounded-lg px-2.5 py-1.5 text-[11px]"
+                    />
+                    {addPanDoc && <p className="text-[11px] text-emerald-700 font-semibold mt-0.5">Attached: {addPanDoc.name}</p>}
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-gray-700 mb-1">Fruit / Agriculture Market Certificate # (Optional)</label>
+                    <input
+                      type="text"
+                      value={addForm.marketCertNumber}
+                      onChange={(e) => setAddForm({ ...addForm, marketCertNumber: e.target.value.toUpperCase() })}
+                      placeholder="APMC / Mandi License # (Optional)"
+                      className="w-full border border-gray-300 bg-white rounded-lg px-3 py-2 uppercase"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-gray-700 mb-1">Fruit / Agriculture Market Certificate Upload (Optional)</label>
+                    <input
+                      type="file"
+                      accept="image/*,.pdf"
+                      onChange={(e) => setAddMarketCertDoc(e.target.files?.[0] || null)}
+                      className="w-full border border-gray-300 bg-white rounded-lg px-2.5 py-1.5 text-[11px]"
+                    />
+                    {addMarketCertDoc && <p className="text-[11px] text-emerald-700 font-semibold mt-0.5">Attached: {addMarketCertDoc.name}</p>}
+                  </div>
+                </div>
               </div>
             </div>
 
@@ -1706,6 +1856,17 @@ export const BuyerManagementAdminPage: React.FC<BuyerManagementAdminPageProps> =
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
                     <button
+                      onClick={() => {
+                        setEditingBuyer({ ...detailData.buyer, assignedEmployeeId: detailData.buyer.assignedEmployeeId || '' });
+                        setEditAadharDoc(null);
+                        setEditPanDoc(null);
+                        setEditMarketCertDoc(null);
+                      }}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold rounded-lg border border-gray-300 text-gray-800 hover:bg-gray-100 cursor-pointer"
+                    >
+                      <Edit3 size={12} /> Edit Buyer &amp; KYC
+                    </button>
+                    <button
                       onClick={() => openRecordSale(detailData.buyer.id)}
                       className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-[#064D2B] text-white cursor-pointer"
                     >
@@ -1847,10 +2008,46 @@ export const BuyerManagementAdminPage: React.FC<BuyerManagementAdminPageProps> =
                           ))}
                         </tbody>
                       </table>
-                      <div className="bg-gray-50 rounded p-2.5 space-y-1">
+                      <div className="bg-gray-50 rounded p-2.5 space-y-1.5">
                         <div><strong>Address:</strong> {detailData.buyer.address || '—'}</div>
                         <div><strong>GSTIN:</strong> {detailData.buyer.gstNumber || 'Not Provided'}</div>
                         <div><strong>Email:</strong> {detailData.buyer.email || detailData.buyer.user?.email}</div>
+                        <div className="pt-1 border-t border-gray-200 flex flex-wrap items-center justify-between gap-2">
+                          <span><strong>Aadhaar:</strong> {detailData.buyer.aadharNumber || 'Not Provided'}</span>
+                          {detailData.buyer.aadharDocUrl && (
+                            <button
+                              type="button"
+                              onClick={() => setProofViewer({ proofUrl: detailData.buyer.aadharDocUrl, orderNumber: `Aadhaar Card - ${detailData.buyer.buyerCode}`, supplierName: detailData.buyer.businessName })}
+                              className="text-[11px] font-semibold text-[#064D2B] underline cursor-pointer"
+                            >
+                              View Aadhaar Copy
+                            </button>
+                          )}
+                        </div>
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span><strong>PAN:</strong> {detailData.buyer.panNumber || 'Not Provided'}</span>
+                          {detailData.buyer.panDocUrl && (
+                            <button
+                              type="button"
+                              onClick={() => setProofViewer({ proofUrl: detailData.buyer.panDocUrl, orderNumber: `PAN Card - ${detailData.buyer.buyerCode}`, supplierName: detailData.buyer.businessName })}
+                              className="text-[11px] font-semibold text-[#064D2B] underline cursor-pointer"
+                            >
+                              View PAN Copy
+                            </button>
+                          )}
+                        </div>
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span><strong>Market Cert:</strong> {detailData.buyer.marketCertNumber || 'Optional / Not Provided'}</span>
+                          {detailData.buyer.marketCertUrl && (
+                            <button
+                              type="button"
+                              onClick={() => setProofViewer({ proofUrl: detailData.buyer.marketCertUrl, orderNumber: `Market Certificate - ${detailData.buyer.buyerCode}`, supplierName: detailData.buyer.businessName })}
+                              className="text-[11px] font-semibold text-[#064D2B] underline cursor-pointer"
+                            >
+                              View Certificate
+                            </button>
+                          )}
+                        </div>
                       </div>
                     </div>
                   </div>
@@ -2075,23 +2272,23 @@ export const BuyerManagementAdminPage: React.FC<BuyerManagementAdminPageProps> =
 
       {/* EDIT BUYER MODAL */}
       {editingBuyer && (
-        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
-          <form onSubmit={handleSaveEditBuyer} className="bg-white rounded-xl max-w-xl w-full p-5 space-y-3 text-xs shadow-xl">
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4 overflow-y-auto">
+          <form onSubmit={handleSaveEditBuyer} className="bg-white rounded-xl max-w-2xl w-full p-5 space-y-3 text-xs shadow-xl my-6 max-h-[92vh] overflow-y-auto">
             <div className="flex items-center justify-between border-b border-gray-200 pb-2">
-              <h3 className="text-sm font-bold text-gray-900">Edit Buyer ({editingBuyer.buyerCode})</h3>
+              <h3 className="text-sm font-bold text-gray-900">Edit Buyer Profile &amp; KYC ({editingBuyer.buyerCode})</h3>
               <button type="button" onClick={() => setEditingBuyer(null)} className="text-gray-400 cursor-pointer"><X size={16} /></button>
             </div>
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block font-semibold mb-1">Business Name</label>
+                <label className="block font-semibold mb-1">Business Name *</label>
                 <input required value={editingBuyer.businessName} onChange={(e) => setEditingBuyer({ ...editingBuyer, businessName: e.target.value })} className="w-full border border-gray-300 rounded px-2.5 py-1.5" />
               </div>
               <div>
-                <label className="block font-semibold mb-1">Owner / Contact</label>
+                <label className="block font-semibold mb-1">Owner / Contact *</label>
                 <input required value={editingBuyer.contactPerson} onChange={(e) => setEditingBuyer({ ...editingBuyer, contactPerson: e.target.value })} className="w-full border border-gray-300 rounded px-2.5 py-1.5" />
               </div>
               <div>
-                <label className="block font-semibold mb-1">Mobile</label>
+                <label className="block font-semibold mb-1">Mobile *</label>
                 <input required value={editingBuyer.mobile} onChange={(e) => setEditingBuyer({ ...editingBuyer, mobile: e.target.value })} className="w-full border border-gray-300 rounded px-2.5 py-1.5" />
               </div>
               <div>
@@ -2108,7 +2305,25 @@ export const BuyerManagementAdminPage: React.FC<BuyerManagementAdminPageProps> =
               </div>
               <div>
                 <label className="block font-semibold mb-1">GSTIN</label>
-                <input value={editingBuyer.gstNumber || ''} onChange={(e) => setEditingBuyer({ ...editingBuyer, gstNumber: e.target.value })} className="w-full border border-gray-300 rounded px-2.5 py-1.5" />
+                <input value={editingBuyer.gstNumber || ''} onChange={(e) => setEditingBuyer({ ...editingBuyer, gstNumber: e.target.value.toUpperCase() })} className="w-full border border-gray-300 rounded px-2.5 py-1.5 uppercase" />
+              </div>
+              <div>
+                <label className="block font-semibold mb-1">Category</label>
+                <select value={editingBuyer.category || 'WHOLESALER'} onChange={(e) => setEditingBuyer({ ...editingBuyer, category: e.target.value })} className="w-full border border-gray-300 rounded px-2.5 py-1.5">
+                  <option value="WHOLESALER">Wholesaler</option>
+                  <option value="RETAILER">Retailer</option>
+                  <option value="DISTRIBUTOR">Distributor</option>
+                  <option value="SUPERMARKET">Supermarket / Chain</option>
+                  <option value="EXPORTER">Exporter</option>
+                  <option value="OTHER">Other</option>
+                </select>
+              </div>
+              <div>
+                <label className="block font-semibold mb-1">Account Status</label>
+                <select value={editingBuyer.status || 'ACTIVE'} onChange={(e) => setEditingBuyer({ ...editingBuyer, status: e.target.value })} className="w-full border border-gray-300 rounded px-2.5 py-1.5">
+                  <option value="ACTIVE">ACTIVE</option>
+                  <option value="INACTIVE">INACTIVE</option>
+                </select>
               </div>
               <div>
                 <label className="block font-semibold mb-1">Assigned Staff</label>
@@ -2119,14 +2334,87 @@ export const BuyerManagementAdminPage: React.FC<BuyerManagementAdminPageProps> =
                   ))}
                 </select>
               </div>
-              <div className="col-span-2">
+              <div className="sm:col-span-2">
                 <label className="block font-semibold mb-1">Address</label>
                 <input value={editingBuyer.address || ''} onChange={(e) => setEditingBuyer({ ...editingBuyer, address: e.target.value })} className="w-full border border-gray-300 rounded px-2.5 py-1.5" />
+              </div>
+
+              {/* Editable KYC & Market Certificate */}
+              <div className="sm:col-span-2 bg-emerald-50/50 border border-emerald-200 rounded-lg p-3 space-y-2.5">
+                <div className="font-bold text-[#064D2B]">KYC &amp; Market Documents</div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="block font-semibold mb-1">Aadhaar Card Number (12 Digits) *</label>
+                    <input
+                      required
+                      maxLength={12}
+                      value={editingBuyer.aadharNumber || ''}
+                      onChange={(e) => setEditingBuyer({ ...editingBuyer, aadharNumber: e.target.value.replace(/\D/g, '').slice(0, 12) })}
+                      placeholder="12-digit Aadhaar"
+                      className="w-full border border-gray-300 bg-white rounded px-2.5 py-1.5 font-mono"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-semibold mb-1">
+                      Replace Aadhaar Copy {editingBuyer.aadharDocUrl ? '(Uploaded)' : '(None)'}
+                    </label>
+                    <input
+                      type="file"
+                      accept="image/*,.pdf"
+                      onChange={(e) => setEditAadharDoc(e.target.files?.[0] || null)}
+                      className="w-full border border-gray-300 bg-white rounded px-2 py-1 text-[11px]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-semibold mb-1">PAN Card Number (10 Chars) *</label>
+                    <input
+                      required
+                      maxLength={10}
+                      value={editingBuyer.panNumber || ''}
+                      onChange={(e) => setEditingBuyer({ ...editingBuyer, panNumber: e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 10) })}
+                      placeholder="ABCDE1234F"
+                      className="w-full border border-gray-300 bg-white rounded px-2.5 py-1.5 font-mono uppercase"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-semibold mb-1">
+                      Replace PAN Copy {editingBuyer.panDocUrl ? '(Uploaded)' : '(None)'}
+                    </label>
+                    <input
+                      type="file"
+                      accept="image/*,.pdf"
+                      onChange={(e) => setEditPanDoc(e.target.files?.[0] || null)}
+                      className="w-full border border-gray-300 bg-white rounded px-2 py-1 text-[11px]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-semibold mb-1">Fruit / Agriculture Market Certificate # (Optional)</label>
+                    <input
+                      value={editingBuyer.marketCertNumber || ''}
+                      onChange={(e) => setEditingBuyer({ ...editingBuyer, marketCertNumber: e.target.value.toUpperCase() })}
+                      placeholder="APMC / Mandi Cert #"
+                      className="w-full border border-gray-300 bg-white rounded px-2.5 py-1.5 uppercase"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-semibold mb-1">
+                      Market Certificate File {editingBuyer.marketCertUrl ? '(Uploaded)' : '(Optional)'}
+                    </label>
+                    <input
+                      type="file"
+                      accept="image/*,.pdf"
+                      onChange={(e) => setEditMarketCertDoc(e.target.files?.[0] || null)}
+                      className="w-full border border-gray-300 bg-white rounded px-2 py-1 text-[11px]"
+                    />
+                  </div>
+                </div>
               </div>
             </div>
             <div className="flex justify-end gap-2 pt-2">
               <button type="button" onClick={() => setEditingBuyer(null)} className="px-3 py-1.5 rounded border border-gray-300 cursor-pointer">Cancel</button>
-              <button type="submit" disabled={submitting} className="px-4 py-1.5 rounded bg-[#064D2B] text-white font-semibold cursor-pointer">Save Changes</button>
+              <button type="submit" disabled={submitting} className="px-4 py-1.5 rounded bg-[#064D2B] text-white font-semibold cursor-pointer">
+                {submitting ? 'Saving...' : 'Save Changes'}
+              </button>
             </div>
           </form>
         </div>

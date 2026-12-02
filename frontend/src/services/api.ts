@@ -522,9 +522,16 @@ export const api = {
     const qs = params ? '?' + new URLSearchParams(params).toString() : '';
     return request<any>(`/buyers/admin/buyers/${id}${qs}`);
   },
-  createBuyerAdmin: (data: any) => request<any>('/buyers/admin/buyers', { method: 'POST', body: JSON.stringify(data) }),
+  createBuyerAdmin: (data: any) =>
+    request<any>('/buyers/admin/buyers', {
+      method: 'POST',
+      body: data instanceof FormData ? data : JSON.stringify(data),
+    }),
   updateBuyerAdmin: (id: string, data: any) =>
-    request<any>(`/buyers/admin/buyers/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
+    request<any>(`/buyers/admin/buyers/${id}`, {
+      method: 'PUT',
+      body: data instanceof FormData ? data : JSON.stringify(data),
+    }),
   toggleBuyerStatusAdmin: (id: string, status?: string) =>
     request<any>(`/buyers/admin/buyers/${id}/status`, { method: 'PATCH', body: JSON.stringify({ status }) }),
   resetBuyerPasswordAdmin: (id: string, newPassword: string) =>

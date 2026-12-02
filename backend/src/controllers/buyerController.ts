@@ -1105,6 +1105,9 @@ export async function createBuyerAdmin(req: AuthRequest, res: Response) {
       area,
       city,
       gstNumber,
+      aadharNumber,
+      panNumber,
+      marketCertNumber,
       category = 'WHOLESALER',
       status = 'ACTIVE',
       registrationDate,
@@ -1117,6 +1120,20 @@ export async function createBuyerAdmin(req: AuthRequest, res: Response) {
     if (!businessName?.trim() || !contactPerson?.trim() || !mobile?.trim()) {
       return res.status(400).json({ error: 'Business name, owner/contact person, and mobile number are required' });
     }
+
+    const cleanAadhar = String(aadharNumber || '').replace(/\D/g, '').trim();
+    const cleanPan = String(panNumber || '').trim().toUpperCase();
+    if (!/^\d{12}$/.test(cleanAadhar)) {
+      return res.status(400).json({ error: 'Valid 12-digit Aadhaar Card number is mandatory for Buyer registration' });
+    }
+    if (!/^[A-Z]{5}[0-9]{4}[A-Z]$/.test(cleanPan)) {
+      return res.status(400).json({ error: 'Valid 10-character PAN Card number is mandatory (e.g. ABCDE1234F)' });
+    }
+
+    const filesMap = (req.files || {}) as Record<string, Express.Multer.File[]>;
+    const aadharDocUrl = filesMap?.aadharDoc?.[0] ? `/api/uploads/${filesMap.aadharDoc[0].filename}` : null;
+    const panDocUrl = filesMap?.panDoc?.[0] ? `/api/uploads/${filesMap.panDoc[0].filename}` : null;
+    const marketCertUrl = filesMap?.marketCertDoc?.[0] ? `/api/uploads/${filesMap.marketCertDoc[0].filename}` : null;
 
     const cleanMobile = String(mobile).replace(/\s+/g, '').trim();
     const cleanEmail = email && String(email).trim() ? String(email).trim().toLowerCase() : null;
@@ -1169,6 +1186,12 @@ export async function createBuyerAdmin(req: AuthRequest, res: Response) {
           area: area?.trim() || null,
           city: city?.trim() || null,
           gstNumber: gstNumber?.trim() ? String(gstNumber).trim().toUpperCase() : null,
+          aadharNumber: cleanAadhar,
+          aadharDocUrl,
+          panNumber: cleanPan,
+          panDocUrl,
+          marketCertNumber: marketCertNumber?.trim() ? String(marketCertNumber).trim().toUpperCase() : null,
+          marketCertUrl,
           category: String(category || 'WHOLESALER').toUpperCase(),
           status: activeStatus,
           registrationDate: registrationDate ? new Date(registrationDate) : new Date(),
@@ -1237,11 +1260,31 @@ export async function updateBuyerAdmin(req: AuthRequest, res: Response) {
       area,
       city,
       gstNumber,
+      aadharNumber,
+      panNumber,
+      marketCertNumber,
       category,
       status,
       assignedEmployeeId,
       notes,
     } = req.body;
+
+    const cleanAadhar =
+      aadharNumber !== undefined ? String(aadharNumber).replace(/\D/g, '').trim() : existing.aadharNumber || '';
+    const cleanPan =
+      panNumber !== undefined ? String(panNumber).trim().toUpperCase() : existing.panNumber || '';
+
+    if (cleanAadhar && !/^\d{12}$/.test(cleanAadhar)) {
+      return res.status(400).json({ error: 'Aadhaar Card number must be exactly 12 digits' });
+    }
+    if (cleanPan && !/^[A-Z]{5}[0-9]{4}[A-Z]$/.test(cleanPan)) {
+      return res.status(400).json({ error: 'PAN Card number must be valid 10-character format (e.g. ABCDE1234F)' });
+    }
+
+    const filesMap = (req.files || {}) as Record<string, Express.Multer.File[]>;
+    const nextAadharDocUrl = filesMap?.aadharDoc?.[0] ? `/api/uploads/${filesMap.aadharDoc[0].filename}` : existing.aadharDocUrl;
+    const nextPanDocUrl = filesMap?.panDoc?.[0] ? `/api/uploads/${filesMap.panDoc[0].filename}` : existing.panDocUrl;
+    const nextMarketCertUrl = filesMap?.marketCertDoc?.[0] ? `/api/uploads/${filesMap.marketCertDoc[0].filename}` : existing.marketCertUrl;
 
     const cleanMobile = mobile ? String(mobile).replace(/\s+/g, '').trim() : existing.mobile;
     if (cleanMobile !== existing.mobile) {
@@ -1294,6 +1337,17 @@ export async function updateBuyerAdmin(req: AuthRequest, res: Response) {
           area: area !== undefined ? area?.trim() || null : existing.area,
           city: city !== undefined ? city?.trim() || null : existing.city,
           gstNumber: gstNumber !== undefined ? (gstNumber?.trim() ? String(gstNumber).trim().toUpperCase() : null) : existing.gstNumber,
+          aadharNumber: cleanAadhar || null,
+          aadharDocUrl: nextAadharDocUrl,
+          panNumber: cleanPan || null,
+          panDocUrl: nextPanDocUrl,
+          marketCertNumber:
+            marketCertNumber !== undefined
+              ? marketCertNumber?.trim()
+                ? String(marketCertNumber).trim().toUpperCase()
+                : null
+              : existing.marketCertNumber,
+          marketCertUrl: nextMarketCertUrl,
           category: category ? String(category).toUpperCase() : existing.category,
           status: nextStatus,
           assignedEmployeeId: assignedEmployeeId !== undefined ? assignedEmployeeId || null : existing.assignedEmployeeId,
