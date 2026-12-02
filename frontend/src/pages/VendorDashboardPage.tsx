@@ -428,7 +428,6 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
     : otherTotalAmount;
 
   const autoAdvanceAmount = Math.round(grandSupplyTotal * 0.70);
-  const pendingBalanceAmount = Math.max(0, grandSupplyTotal - autoAdvanceAmount);
 
   const qcNetKg = Math.max(0, (Number(qcGrossKg) || 0) - (Number(qcTareKg) || 0));
 
@@ -2183,114 +2182,6 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
             );
           })()}
 
-          {/* Today's Official SAFAL Procurement Rates (Live Synced with Admin Desk) */}
-          <section className="bg-white rounded-3xl border border-[#D5E3D8] shadow-sm p-4 sm:p-5 space-y-3.5">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-gray-100">
-              <div>
-                <span className="text-[10px] uppercase font-black text-emerald-800 tracking-wider block">
-                  OFFICIAL SAFAL PROCUREMENT RATE BOARD
-                </span>
-                <h3 className="text-base font-black text-gray-900 font-['Manrope'] flex items-center gap-2 mt-0.5">
-                  <Coins size={18} className="text-[#087A3E]" /> Today&apos;s Admin-Fixed Commodity Rates
-                </h3>
-              </div>
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-[#064D2B] text-[10px] font-black self-start sm:self-auto">
-                <span className="w-1.5 h-1.5 rounded-full bg-[#087A3E] animate-pulse" />
-                Live Admin Rates
-              </span>
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
-              {/* 1. Kashmir Apples */}
-              <div className="p-3 rounded-2xl border border-red-200 bg-red-50/30 space-y-1.5">
-                <div className="flex items-center justify-between">
-                  <strong className="font-extrabold text-gray-900">1. Kashmir Apples</strong>
-                  <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-white border border-red-200 text-red-800">BOX</span>
-                </div>
-                <div className="grid grid-cols-3 gap-1.5 text-center pt-1">
-                  {[
-                    { label: '4L', rate: Number(adminFruitRates.apples?.layer4L) || 0 },
-                    { label: '5L', rate: Number(adminFruitRates.apples?.layer5L) || 0 },
-                    { label: 'Roll', rate: Number(adminFruitRates.apples?.roll) || 0 },
-                  ].map((g) => (
-                    <div key={g.label} className="p-1.5 rounded-xl bg-white border border-red-100">
-                      <span className="text-[10px] font-bold text-gray-500 block">{g.label}</span>
-                      <strong className="font-mono text-xs font-black text-gray-900">
-                        {g.rate > 0 ? `₹${g.rate.toLocaleString('en-IN')}` : '—'}
-                      </strong>
-                    </div>
-                  ))}
-                </div>
-              </div>
-
-              {/* 6. Orange (Nagpur / Kinnow) */}
-              <div className="p-3 rounded-2xl border border-orange-200 bg-orange-50/40 space-y-1.5">
-                <div className="flex items-center justify-between">
-                  <strong className="font-extrabold text-gray-900">6. Orange (Nagpur / Kinnow)</strong>
-                  <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-white border border-orange-200 text-orange-800">BOX</span>
-                </div>
-                <div className="grid grid-cols-3 gap-1.5 text-center pt-1">
-                  {[
-                    { label: 'Grade A', rate: effectiveOrangeGradeARate },
-                    { label: 'Grade B', rate: effectiveOrangeGradeBRate },
-                    { label: 'Grade C', rate: effectiveOrangeGradeCRate },
-                  ].map((g) => (
-                    <div key={g.label} className="p-1.5 rounded-xl bg-white border border-orange-100">
-                      <span className="text-[10px] font-bold text-orange-800 block">{g.label}</span>
-                      <strong className="font-mono text-xs font-black text-gray-900">
-                        {g.rate > 0 ? `₹${g.rate.toLocaleString('en-IN')}` : '—'}
-                      </strong>
-                    </div>
-                  ))}
-                </div>
-              </div>
-
-              {/* Single-Rate Box Commodities */}
-              <div className="p-3 rounded-2xl border border-emerald-200 bg-emerald-50/30 space-y-1.5">
-                <strong className="font-extrabold text-gray-900 block">Boxed Fruit Rates (₹ / Box)</strong>
-                <div className="space-y-1 text-[11px]">
-                  <div className="flex items-center justify-between bg-white px-2.5 py-1 rounded-lg border border-gray-100">
-                    <span className="text-gray-600 font-semibold">2. Pomegranate</span>
-                    <strong className="font-mono font-black text-gray-900">
-                      {Number(adminFruitRates.pomegranate) > 0 ? `₹${Number(adminFruitRates.pomegranate).toLocaleString('en-IN')}` : '—'}
-                    </strong>
-                  </div>
-                  <div className="flex items-center justify-between bg-white px-2.5 py-1 rounded-lg border border-gray-100">
-                    <span className="text-gray-600 font-semibold">5. Banana</span>
-                    <strong className="font-mono font-black text-gray-900">
-                      {Number(adminFruitRates.banana) > 0 ? `₹${Number(adminFruitRates.banana).toLocaleString('en-IN')}` : '—'}
-                    </strong>
-                  </div>
-                  <div className="flex items-center justify-between bg-white px-2.5 py-1 rounded-lg border border-gray-100">
-                    <span className="text-gray-600 font-semibold">7. Plum</span>
-                    <strong className="font-mono font-black text-gray-900">
-                      {Number(adminFruitRates.plum) > 0 ? `₹${Number(adminFruitRates.plum).toLocaleString('en-IN')}` : '—'}
-                    </strong>
-                  </div>
-                </div>
-              </div>
-
-              {/* Bulk Weighment Commodities */}
-              <div className="p-3 rounded-2xl border border-teal-200 bg-teal-50/30 space-y-1.5">
-                <strong className="font-extrabold text-gray-900 block">Bulk Harvest Rates (₹ / Ton)</strong>
-                <div className="space-y-1 text-[11px]">
-                  <div className="flex items-center justify-between bg-white px-2.5 py-1.5 rounded-lg border border-gray-100">
-                    <span className="text-gray-600 font-semibold">3. Watermelon</span>
-                    <strong className="font-mono font-black text-gray-900">
-                      {Number(adminFruitRates.watermelon) > 0 ? `₹${Number(adminFruitRates.watermelon).toLocaleString('en-IN')}` : '—'}
-                    </strong>
-                  </div>
-                  <div className="flex items-center justify-between bg-white px-2.5 py-1.5 rounded-lg border border-gray-100">
-                    <span className="text-gray-600 font-semibold">4. Muskmelon</span>
-                    <strong className="font-mono font-black text-gray-900">
-                      {Number(adminFruitRates.muskmelon) > 0 ? `₹${Number(adminFruitRates.muskmelon).toLocaleString('en-IN')}` : '—'}
-                    </strong>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </section>
-
           {/* Visual Analytics Grid: Donut Chart & Revenue Bar Chart */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
             {/* Chart 1: Fruit Commodity Breakdown Donut Chart (5 Cols) */}
@@ -2660,19 +2551,13 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
                           <span>
                             Balance Due:{' '}
                             {isWriteOffPO ? (
-                              <>
-                                <strong className="text-amber-700 font-bold">₹{remainingPending.toLocaleString('en-IN')}</strong>
-                                <span className="text-[10px] text-amber-600 ml-1 font-medium">(Awaiting SAFAL Settlement)</span>
-                              </>
+                              <strong className="text-amber-700 font-bold">Waiting for SAFAL Settlement</strong>
                             ) : (hasSafalSettlement && finalBalanceDue <= 0) ? (
                               <strong className="text-emerald-700 font-bold">₹0 (Settled &amp; Cleared)</strong>
                             ) : hasSafalSettlement ? (
                               <strong className="text-amber-700 font-bold">₹{finalBalanceDue.toLocaleString('en-IN')}</strong>
                             ) : (
-                              <>
-                                <strong className="text-gray-700 font-bold">₹{remainingPending.toLocaleString('en-IN')}</strong>
-                                <span className="text-[10px] text-gray-400 ml-1 font-medium">(Awaiting Mandi Realization)</span>
-                              </>
+                              <strong className="text-amber-700 font-bold">Waiting for SAFAL Settlement</strong>
                             )}
                           </span>
                         </div>
@@ -4554,20 +4439,6 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
                           </span>
                         </div>
                       </div>
-                      <div className="grid grid-cols-2 gap-2 pt-0.5">
-                        <div className="p-2 bg-white rounded-lg border border-emerald-200">
-                          <span className="text-[10px] text-gray-500 font-bold block uppercase">Direct 70% RTGS Advance</span>
-                          <span className="text-sm font-black text-emerald-800 font-mono">
-                            ₹{Math.round(totalAppleAmount * 0.70).toLocaleString('en-IN')}
-                          </span>
-                        </div>
-                        <div className="p-2 bg-white rounded-lg border border-amber-200">
-                          <span className="text-[10px] text-gray-500 font-bold block uppercase">30% Mandi Balance Due</span>
-                          <span className="text-sm font-black text-amber-900 font-mono">
-                            ₹{Math.max(0, totalAppleAmount - Math.round(totalAppleAmount * 0.70)).toLocaleString('en-IN')}
-                          </span>
-                        </div>
-                      </div>
                     </div>
                   </div>
                 ) : isPomegranate ? (
@@ -4790,10 +4661,10 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
                     <div className="flex flex-wrap items-start justify-between gap-2">
                       <div className="min-w-0 flex-1">
                         <span className="text-[10px] sm:text-xs uppercase font-extrabold text-orange-800 tracking-wider block">
-                          ORANGE GRADE &amp; BOX GRADING (GRADE A / GRADE B / GRADE C)
+                          ORANGE GRADE &amp; COUNT BOX GRADING (GRADE A / GRADE B / GRADE C)
                         </span>
                         <p className="text-[10px] sm:text-[11px] text-gray-600 mt-0.5">
-                          Nagpur / Kinnow fruit cartons. Admin-fixed rates apply per grade across counts.
+                          Nagpur / Kinnow wholesale cartons. Select count and enter loaded box counts.
                         </p>
                       </div>
                       <div className="flex items-center gap-2 shrink-0">
@@ -4809,54 +4680,45 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
                             </option>
                           ))}
                         </select>
-                        <span className="px-2 py-0.5 sm:px-2.5 sm:py-1 bg-orange-100 text-orange-900 rounded-lg text-[10px] sm:text-[11px] font-black">
+                        <span className="px-2 py-0.5 sm:px-2.5 sm:py-1 bg-orange-100 text-orange-900 rounded-lg text-[10px] sm:text-[11px] font-black flex-shrink-0">
                           Orange
                         </span>
                       </div>
                     </div>
 
-                    {/* Multi-Grade Orange Matrix (Grade, Admin Fixed Rate, Box Count) */}
+                    {/* Multi-Grade Orange Matrix (2 Columns matching Apples: Grade and No. of Boxes) */}
                     <div className="rounded-xl border border-orange-300 bg-white shadow-2xs overflow-hidden w-full divide-y divide-gray-100">
                       <div className="bg-[#064D2B] text-white font-black text-[10px] sm:text-xs uppercase tracking-wider grid grid-cols-12 items-center px-4 py-2.5">
-                        <div className="col-span-5 sm:col-span-5 text-left">ORANGE GRADE</div>
-                        <div className="col-span-3 sm:col-span-3 text-right pr-2">RATE / BOX</div>
-                        <div className="col-span-4 sm:col-span-4 text-center">NO. OF BOXES</div>
+                        <div className="col-span-7 sm:col-span-8 text-left">ORANGE GRADE</div>
+                        <div className="col-span-5 sm:col-span-4 text-center">NO. OF BOXES</div>
                       </div>
 
                       {[
                         {
                           title: 'Grade A',
                           sub: 'Premium Export Quality',
-                          rate: effectiveOrangeGradeARate,
                           value: orangeGradeABoxes,
                           onChange: setOrangeGradeABoxes,
                         },
                         {
                           title: 'Grade B',
                           sub: 'Standard Mandi Quality',
-                          rate: effectiveOrangeGradeBRate,
                           value: orangeGradeBBoxes,
                           onChange: setOrangeGradeBBoxes,
                         },
                         {
                           title: 'Grade C',
                           sub: 'Commercial / Economy',
-                          rate: effectiveOrangeGradeCRate,
                           value: orangeGradeCBoxes,
                           onChange: setOrangeGradeCBoxes,
                         },
                       ].map((row) => (
                         <div key={row.title} className="grid grid-cols-12 items-center px-4 py-2.5 hover:bg-orange-50/30 transition">
-                          <div className="col-span-5 sm:col-span-5">
+                          <div className="col-span-7 sm:col-span-8">
                             <div className="font-extrabold text-gray-900 leading-tight text-xs sm:text-sm">{row.title}</div>
                             <span className="text-[10px] text-gray-500 font-medium block">{row.sub}</span>
                           </div>
-                          <div className="col-span-3 sm:col-span-3 text-right pr-2">
-                            <span className="inline-block px-2 py-0.5 rounded-md bg-orange-50 border border-orange-200 font-mono text-[11px] font-black text-orange-900">
-                              {row.rate > 0 ? `₹${row.rate.toLocaleString('en-IN')}` : 'Not Set'}
-                            </span>
-                          </div>
-                          <div className="col-span-4 sm:col-span-4 flex justify-center">
+                          <div className="col-span-5 sm:col-span-4 flex justify-center">
                             <input
                               type="number"
                               min="0"
@@ -4870,18 +4732,18 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
                       ))}
 
                       <div className="grid grid-cols-12 items-center px-4 py-2.5 bg-orange-50/80 font-black border-t-2 border-orange-200 text-xs">
-                        <div className="col-span-8 uppercase text-[10px] sm:text-xs text-gray-900 font-black">
+                        <div className="col-span-7 sm:col-span-8 uppercase text-[10px] sm:text-xs text-gray-900 font-black">
                           TOTAL ORANGE CONSIGNMENT
                         </div>
-                        <div className="col-span-4 text-center text-xs sm:text-sm font-black text-orange-900 whitespace-nowrap">
+                        <div className="col-span-5 sm:col-span-4 text-center text-xs sm:text-sm font-black text-orange-900 whitespace-nowrap">
                           {totalOrangeBoxes.toLocaleString('en-IN')} Boxes
                         </div>
                       </div>
                     </div>
 
-                    {/* Prominent Total Orange Amount & Advance Breakdown Summary Card */}
+                    {/* Prominent Total Orange Amount Summary Card */}
                     <div className="p-3.5 bg-gradient-to-r from-orange-50 to-amber-50/60 rounded-xl border border-orange-300 space-y-2 shadow-xs">
-                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-orange-200/70 pb-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2 pb-1">
                         <div>
                           <span className="text-xs font-black text-gray-900 block">Total Orange Value:</span>
                           <span className="text-[10px] text-gray-600 font-bold block">
@@ -4891,20 +4753,6 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
                         <div className="text-right">
                           <span className="text-lg sm:text-xl font-black text-orange-900 block font-mono">
                             ₹{orangeTotalAmount.toLocaleString('en-IN')}
-                          </span>
-                        </div>
-                      </div>
-                      <div className="grid grid-cols-2 gap-2 pt-0.5">
-                        <div className="p-2 bg-white rounded-lg border border-emerald-200">
-                          <span className="text-[10px] text-gray-500 font-bold block uppercase">Direct 70% RTGS Advance</span>
-                          <span className="text-sm font-black text-emerald-800 font-mono">
-                            ₹{Math.round(orangeTotalAmount * 0.70).toLocaleString('en-IN')}
-                          </span>
-                        </div>
-                        <div className="p-2 bg-white rounded-lg border border-amber-200">
-                          <span className="text-[10px] text-gray-500 font-bold block uppercase">30% Mandi Balance Due</span>
-                          <span className="text-sm font-black text-amber-900 font-mono">
-                            ₹{Math.max(0, orangeTotalAmount - Math.round(orangeTotalAmount * 0.70)).toLocaleString('en-IN')}
                           </span>
                         </div>
                       </div>
@@ -4999,6 +4847,22 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
                     </div>
                   </div>
                 )}
+
+                {/* Unified Payout Strip for All Fruits: 70% RTGS Advance + Balance Waiting for SAFAL Settlement */}
+                <div className="grid grid-cols-2 gap-2.5 pt-1">
+                  <div className="p-2.5 bg-white rounded-xl border border-emerald-200 shadow-2xs">
+                    <span className="text-[10px] text-gray-500 font-bold block uppercase">Direct 70% RTGS Advance</span>
+                    <span className="text-sm sm:text-base font-black text-emerald-800 font-mono block mt-0.5">
+                      ₹{autoAdvanceAmount.toLocaleString('en-IN')}
+                    </span>
+                  </div>
+                  <div className="p-2.5 bg-amber-50/50 rounded-xl border border-amber-200 shadow-2xs flex flex-col justify-center">
+                    <span className="text-[10px] text-amber-900 font-bold block uppercase">Balance Due</span>
+                    <span className="text-xs sm:text-sm font-black text-amber-800 block mt-0.5">
+                      Waiting for SAFAL Settlement
+                    </span>
+                  </div>
+                </div>
               </div>
 
               {/* Section 3: Dispatch & Logistics Proof Documentation (Image 4) */}
