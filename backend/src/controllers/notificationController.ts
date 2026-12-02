@@ -16,8 +16,8 @@ function getScopedNotificationWhere(userId?: string, role?: string) {
     };
   }
 
-  if (role === 'EMPLOYEE') {
-    // Employees ONLY see notifications directed to their specific userId,
+  if (role === 'EMPLOYEE' || role === 'SALES_EMPLOYEE') {
+    // Employees & Sales Employees ONLY see notifications directed to their specific userId,
     // or broadcast notices sent by Admin/Accountant specifically to all employees or all company.
     // They NEVER see notifications of other employees' POs, expenses, or personal alerts.
     if (!userId) {
@@ -27,6 +27,7 @@ function getScopedNotificationWhere(userId?: string, role?: string) {
       OR: [
         { userId: userId },
         { recipientRole: 'EMPLOYEE', userId: null },
+        ...(role === 'SALES_EMPLOYEE' ? [{ recipientRole: 'SALES_EMPLOYEE', userId: null }] : []),
         { recipientRole: 'ALL', userId: null },
       ],
     };

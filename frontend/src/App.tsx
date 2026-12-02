@@ -30,6 +30,8 @@ import { DriverMobileTrackingPage } from './pages/DriverMobileTrackingPage';
 import { LiveTrackingPage } from './pages/LiveTrackingPage';
 import { BuyerPortalPage } from './pages/BuyerPortalPage';
 import { BuyerManagementAdminPage, BuyerAdminSection } from './pages/BuyerManagementAdminPage';
+import { SalesEmployeePage } from './pages/SalesEmployeePage';
+import { SalesTeamAdminPage, SalesAdminSection } from './pages/SalesTeamAdminPage';
 
 // Direct safety redirect for /uploads/*: immediately rewrite to /api/uploads/* so Express returns the binary image file directly instead of rendering a blank SPA screen
 if (typeof window !== 'undefined' && window.location.pathname.startsWith('/uploads/')) {
@@ -132,6 +134,21 @@ function MainApp() {
         setActivePage('Dashboard');
         setPageHistory(['Dashboard']);
       }
+    } else if (user?.role === 'SALES_EMPLOYEE') {
+      const salesAllowed = [
+        'Dashboard',
+        'Sales: Dashboard',
+        'Sales: My Buyers & Leads',
+        'Sales: Buyer CRM & Follow-ups',
+        'Sales: Order Requests',
+        'Sales: My Performance',
+        'Attendance',
+        'Employee Expenses',
+      ];
+      if (!salesAllowed.includes(activePage)) {
+        setActivePage('Dashboard');
+        setPageHistory(['Dashboard']);
+      }
     }
   }, [user?.role, activePage]);
 
@@ -164,6 +181,18 @@ function MainApp() {
       clean = 'Live Truck Tracking';
     } else if (clean.startsWith('field-work-mgmt') || clean.startsWith('field-management')) {
       clean = 'Field Work Management';
+    } else if (clean.startsWith('sales-buyers') || clean.startsWith('sales-crm') || clean.startsWith('sales-orders')) {
+      clean = clean.startsWith('sales-orders')
+        ? 'Sales: Order Requests'
+        : clean.startsWith('sales-crm')
+        ? 'Sales: Buyer CRM & Follow-ups'
+        : 'Sales: My Buyers & Leads';
+    } else if (clean.startsWith('sales-team/acquisition')) {
+      clean = 'Sales Mgmt: Buyer Acquisition';
+    } else if (clean.startsWith('sales-team/orders')) {
+      clean = 'Sales Mgmt: Order Requests';
+    } else if (clean.startsWith('sales-team')) {
+      clean = 'Sales Mgmt: Sales Team Overview';
     } else if (clean.startsWith('field-work') || clean.startsWith('field')) {
       clean = user?.role === 'EMPLOYEE' ? 'Field Work' : 'Field Work Management';
     }
@@ -346,10 +375,14 @@ function MainApp() {
         <main className={`main-content ${isSidebarCollapsed ? 'main-content-collapsed' : ''}`}>
           {user?.role === 'BUYER' ? (
             <BuyerPortalPage activePage={activePage} onNavigate={navigate} onNotify={notify} />
+          ) : user?.role === 'SALES_EMPLOYEE' && (activePage === 'Dashboard' || activePage.startsWith('Sales:')) ? (
+            <SalesEmployeePage activePage={activePage} onNavigate={navigate} onNotify={notify} />
           ) : (
             <>
               {user?.role !== 'VENDOR' &&
                 !activePage.startsWith('Buyer Mgmt:') &&
+                !activePage.startsWith('Sales Mgmt:') &&
+                !activePage.startsWith('Sales:') &&
                 activePage !== 'Purchase Order (PO)' &&
                 activePage !== 'Customer Due (CD)' &&
                 activePage !== 'Vendors (KYC)' &&
@@ -403,6 +436,15 @@ function MainApp() {
                   onNotify={notify}
                   initialSection={activePage.replace('Buyer Mgmt: ', '') as BuyerAdminSection}
                 />
+              )}
+              {activePage.startsWith('Sales Mgmt:') && (user?.role === 'ADMIN' || user?.role === 'ACCOUNTANT') && (
+                <SalesTeamAdminPage
+                  onNotify={notify}
+                  initialSection={activePage.replace('Sales Mgmt: ', '') as SalesAdminSection}
+                />
+              )}
+              {activePage.startsWith('Sales:') && user?.role === 'EMPLOYEE' && (
+                <SalesEmployeePage activePage={activePage} onNavigate={navigate} onNotify={notify} />
               )}
           {activePage === 'Attendance' && user?.role !== 'VENDOR' && <AttendancePage user={user} />}
           {/* Purchase Order (PO) and Customer Due (CD) Management */}

@@ -446,7 +446,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate, onCrea
         }
 
         // For employee accounts, fetch fresh personal wage/salary records
-        if (user?.role === 'EMPLOYEE') {
+        if (user?.role === 'EMPLOYEE' || user?.role === 'SALES_EMPLOYEE') {
           try {
             const wageRes = await api.getMySalary();
             if (isMounted && wageRes?.mySalary) {
@@ -616,6 +616,27 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate, onCrea
                 <p className="text-xs text-gray-500 mt-0.5">
                   Designation: <strong className="text-gray-700">{effectiveSalaryData.designation}</strong> · Department: <strong className="text-gray-700">{effectiveSalaryData.department}</strong>
                 </p>
+                {effectiveSalaryData.latestPayment ? (
+                  <div className="mt-2 inline-flex flex-wrap items-center gap-2 px-3 py-1 rounded-xl bg-emerald-50 border border-emerald-200 text-xs font-bold text-emerald-900">
+                    <span>Salary Credited ({effectiveSalaryData.latestPayment.payPeriod}): {formatCurrency(effectiveSalaryData.latestPayment.amount)}</span>
+                    <span className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold ${
+                      effectiveSalaryData.latestPayment.paymentCategory === 'CASH'
+                        ? 'bg-amber-100 text-amber-900'
+                        : 'bg-[#087A3E] text-white'
+                    }`}>
+                      {effectiveSalaryData.latestPayment.paymentCategory === 'CASH'
+                        ? 'Cash Payment'
+                        : `Online Payment (${effectiveSalaryData.latestPayment.paymentMethod})`}
+                    </span>
+                    <span className="text-[10px] text-gray-500 font-mono">
+                      {new Date(effectiveSalaryData.latestPayment.paymentDate).toLocaleDateString('en-IN')} · Ref: {effectiveSalaryData.latestPayment.transactionRef}
+                    </span>
+                  </div>
+                ) : (
+                  <div className="mt-2 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-50 border border-amber-200 text-[11px] font-bold text-amber-900">
+                    Latest Salary Status: {effectiveSalaryData.latestStatus ? effectiveSalaryData.latestStatus.replace('_', ' ') : 'Pending Credit'}
+                  </div>
+                )}
               </div>
             </div>
             <div className="flex items-center gap-3 self-start md:self-auto flex-wrap">

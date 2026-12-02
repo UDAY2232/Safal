@@ -1,4 +1,4 @@
-export type Role = 'ADMIN' | 'ACCOUNTANT' | 'EMPLOYEE' | 'VENDOR' | 'BUYER';
+export type Role = 'ADMIN' | 'ACCOUNTANT' | 'EMPLOYEE' | 'SALES_EMPLOYEE' | 'VENDOR' | 'BUYER';
 
 export interface BuyerProfile {
   id: string;
@@ -461,6 +461,16 @@ export interface MySalaryData {
   balanceRemaining: number;
   latestPeriod?: string | null;
   latestStatus?: string | null;
+  latestPayment?: {
+    id: string;
+    amount: number;
+    paymentDate: string;
+    paymentMethod: string;
+    paymentCategory: 'CASH' | 'ONLINE';
+    transactionRef: string;
+    receiptNumber: string;
+    payPeriod: string;
+  } | null;
   records: MySalaryRecord[];
 }
 

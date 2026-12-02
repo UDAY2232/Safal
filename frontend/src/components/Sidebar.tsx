@@ -63,8 +63,25 @@ const BUYER_ADMIN_SUBSECTIONS: Array<{ label: string; page: string }> = [
   { label: 'Buyer Analytics', page: 'Buyer Mgmt: Buyer Analytics' },
 ];
 
+const SALES_ADMIN_SUBSECTIONS: Array<{ label: string; page: string }> = [
+  { label: 'Sales Team Overview', page: 'Sales Mgmt: Sales Team Overview' },
+  { label: 'All Sales Employees', page: 'Sales Mgmt: All Sales Employees' },
+  { label: 'Buyer Assignments', page: 'Sales Mgmt: Buyer Assignments' },
+  { label: 'Buyer Acquisition', page: 'Sales Mgmt: Buyer Acquisition' },
+  { label: 'Order Requests', page: 'Sales Mgmt: Order Requests' },
+  { label: 'Follow-up Monitoring', page: 'Sales Mgmt: Follow-up Monitoring' },
+  { label: 'Sales Performance', page: 'Sales Mgmt: Sales Performance' },
+  { label: 'Sales Reports', page: 'Sales Mgmt: Sales Reports' },
+  { label: 'Team Leaderboard', page: 'Sales Mgmt: Team Leaderboard' },
+];
+
 const navItems: NavEntry[] = [
-  { label: 'Dashboard', icon: Home, roles: ['ADMIN', 'ACCOUNTANT', 'EMPLOYEE', 'VENDOR', 'BUYER'] },
+  { label: 'Dashboard', icon: Home, roles: ['ADMIN', 'ACCOUNTANT', 'EMPLOYEE', 'SALES_EMPLOYEE', 'VENDOR', 'BUYER'] },
+  { label: 'Sales: My Buyers & Leads', icon: Users, roles: ['SALES_EMPLOYEE'] },
+  { label: 'Sales: Buyer CRM & Follow-ups', icon: BriefcaseBusiness, roles: ['SALES_EMPLOYEE'] },
+  { label: 'Sales: Order Requests', icon: ShoppingCart, roles: ['SALES_EMPLOYEE'] },
+  { label: 'Sales: My Performance', icon: TrendingUp, roles: ['SALES_EMPLOYEE'] },
+  { label: 'Sales: Dashboard', icon: BriefcaseBusiness, roles: ['EMPLOYEE'] },
   { label: 'My Purchase History', icon: ShoppingBag, roles: ['BUYER'] },
   { label: 'Fruit-Wise Breakdown', icon: Apple, roles: ['BUYER'] },
   { label: 'My Bills & Invoices', icon: FileText, roles: ['BUYER'] },
@@ -84,9 +101,9 @@ const navItems: NavEntry[] = [
   { label: 'Live Truck Tracking', icon: Route, roles: ['ADMIN', 'ACCOUNTANT'] },
   { label: 'Field Work Management', icon: MapPin, roles: ['ADMIN', 'ACCOUNTANT'] },
   { label: 'Field Sales & Buyer Business', icon: TrendingUp, roles: ['ADMIN', 'ACCOUNTANT'] },
-  { label: 'Attendance', icon: Clock, roles: ['ADMIN', 'ACCOUNTANT', 'EMPLOYEE'] },
+  { label: 'Attendance', icon: Clock, roles: ['ADMIN', 'ACCOUNTANT', 'EMPLOYEE', 'SALES_EMPLOYEE'] },
   { label: 'Invoices', icon: FileText, roles: ['ADMIN', 'ACCOUNTANT'] },
-  { label: 'Employee Expenses', icon: ReceiptIndianRupee, roles: ['ADMIN', 'ACCOUNTANT', 'EMPLOYEE'] },
+  { label: 'Employee Expenses', icon: ReceiptIndianRupee, roles: ['ADMIN', 'ACCOUNTANT', 'EMPLOYEE', 'SALES_EMPLOYEE'] },
   { label: 'Bill Clearance', icon: ClipboardCheck, roles: ['ADMIN', 'ACCOUNTANT'] },
   { label: 'Wages & Salary', icon: WalletCards, roles: ['ADMIN'], adminOnly: true },
   { label: 'Employees', icon: Users, roles: ['ADMIN'], adminOnly: true },
@@ -108,6 +125,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const currentRole = user?.role || 'EMPLOYEE';
   const [buyerMenuOpen, setBuyerMenuOpen] = React.useState(
     () => activePage.startsWith('Buyer Mgmt:')
+  );
+  const [salesMenuOpen, setSalesMenuOpen] = React.useState(
+    () => activePage.startsWith('Sales Mgmt:')
   );
 
   // In mobile overlay drawer mode (isOpen = true), sidebar must NEVER be collapsed.
@@ -162,6 +182,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 ? 'Authorized Vendor'
                 : currentRole === 'BUYER'
                 ? 'Authorized Buyer'
+                : currentRole === 'SALES_EMPLOYEE'
+                ? 'Sales Employee'
                 : 'Employee Operations'}
             </p>
           </div>
@@ -189,7 +211,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </button>
           )}
           <span className="text-[9px] font-black text-emerald-300 uppercase tracking-tighter mt-1">
-            {currentRole === 'ADMIN' ? 'ADM' : currentRole === 'ACCOUNTANT' ? 'ACC' : currentRole === 'VENDOR' ? 'VND' : currentRole === 'BUYER' ? 'BUY' : 'EMP'}
+            {currentRole === 'ADMIN' ? 'ADM' : currentRole === 'ACCOUNTANT' ? 'ACC' : currentRole === 'VENDOR' ? 'VND' : currentRole === 'BUYER' ? 'BUY' : currentRole === 'SALES_EMPLOYEE' ? 'SLS' : 'EMP'}
           </span>
         </div>
       )}
@@ -262,6 +284,56 @@ export const Sidebar: React.FC<SidebarProps> = ({
             )}
           </div>
         )}
+
+        {/* Admin & Accountant Module: SALES TEAM MANAGEMENT */}
+        {(currentRole === 'ADMIN' || currentRole === 'ACCOUNTANT') && (
+          <div className="mt-1">
+            <button
+              type="button"
+              className={`nav-item ${activePage.startsWith('Sales Mgmt:') ? 'active' : ''} ${isEffectivelyCollapsed ? 'collapsed-item' : ''}`}
+              onClick={() => {
+                if (isEffectivelyCollapsed) {
+                  onNavigate('Sales Mgmt: Sales Team Overview');
+                } else {
+                  setSalesMenuOpen((prev) => !prev);
+                  if (!activePage.startsWith('Sales Mgmt:') && !salesMenuOpen) {
+                    onNavigate('Sales Mgmt: Sales Team Overview');
+                  }
+                }
+              }}
+              title="SALES TEAM MANAGEMENT"
+            >
+              <BriefcaseBusiness size={19} className="flex-shrink-0" />
+              {!isEffectivelyCollapsed && (
+                <>
+                  <span className="truncate flex-1 font-bold tracking-wide text-[12px]">SALES TEAM MANAGEMENT</span>
+                  {salesMenuOpen ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
+                </>
+              )}
+            </button>
+            {!isEffectivelyCollapsed && salesMenuOpen && (
+              <div className="ml-4 pl-2.5 border-l border-white/15 space-y-0.5 my-1">
+                {SALES_ADMIN_SUBSECTIONS.map((sub) => {
+                  const subActive = activePage === sub.page;
+                  return (
+                    <button
+                      key={sub.page}
+                      type="button"
+                      onClick={() => onNavigate(sub.page)}
+                      className={`w-full text-left px-2.5 py-1.5 rounded-lg text-[12px] transition cursor-pointer ${
+                        subActive
+                          ? 'bg-white/20 text-white font-bold'
+                          : 'text-emerald-100/80 hover:bg-white/10 hover:text-white font-medium'
+                      }`}
+                    >
+                      {sub.label}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
       </nav>
 
       {/* Persistent Footer with User info and Mobile Logout */}
@@ -281,6 +353,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 ? 'Vendor Partner'
                 : user?.role === 'BUYER'
                 ? 'Authorized Buyer'
+                : user?.role === 'SALES_EMPLOYEE'
+                ? 'Sales Employee'
                 : 'Field Operations'}
             </span>
           </div>

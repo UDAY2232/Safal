@@ -18,10 +18,10 @@ interface ClearancePaymentModalProps {
 }
 
 const PAYMENT_METHODS = [
-  'Bank Transfer (NEFT)',
-  'Bank Transfer (IMPS)',
+  'Online Payment (Bank Transfer NEFT/IMPS)',
+  'Online Payment (UPI Direct)',
+  'Cash Payment',
   'Bank Transfer (RTGS)',
-  'UPI Direct',
   'Company Cheque',
   'Cash Voucher',
 ];

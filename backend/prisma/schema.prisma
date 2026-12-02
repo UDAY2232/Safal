@@ -11,6 +11,7 @@ enum Role {
   ADMIN
   ACCOUNTANT
   EMPLOYEE
+  SALES_EMPLOYEE
   VENDOR
   BUYER
 }
@@ -153,6 +154,17 @@ model Employee {
   salaryDeductions      AttendanceSalaryDeduction[]
   attendanceCorrections AttendanceCorrectionRequest[]
   assignedBuyers        BuyerProfile[]                 @relation("AssignedBuyers")
+  isSalesEmployee       Boolean                        @default(true)
+  canViewBuyerFinancials Boolean                       @default(true)
+  canCreateOrderRequests Boolean                       @default(true)
+  registeredSalesLeads  SalesLead[]                    @relation("RegisteredSalesLeads")
+  assignedSalesLeads    SalesLead[]                    @relation("AssignedSalesLeads")
+  buyerAssignments      BuyerEmployeeAssignment[]
+  buyerFollowUps        BuyerFollowUp[]
+  salesOrderRequests    SalesOrderRequest[]
+  salesPerformanceRecords SalesPerformanceRecord[]
+  salesNotifications    SalesNotification[]
+  attendanceHolidays    AttendanceHoliday[]
   createdAt    DateTime            @default(now())
   updatedAt    DateTime            @updatedAt
 
@@ -278,6 +290,7 @@ model PurchaseOrder {
   buyerId              String?
   buyer                BuyerProfile?                 @relation(fields: [buyerId], references: [id], onDelete: SetNull)
   buyerPayments        BuyerPayment[]
+  salesOrderRequests   SalesOrderRequest[]
   createdAt            DateTime                      @default(now())
   updatedAt            DateTime                      @updatedAt
 
@@ -544,6 +557,7 @@ model Invoice {
   createdByName   String?
   items           InvoiceItem[]
   payments        BuyerPayment[]
+  salesOrderRequests SalesOrderRequest[]
   createdAt       DateTime      @default(now())
   updatedAt       DateTime      @updatedAt
 
@@ -701,6 +715,26 @@ model AttendanceCorrectionRequest {
   @@index([employeeId])
   @@index([status])
   @@map("attendance_correction_requests")
+}
+
+model AttendanceHoliday {
+  id            String    @id @default(cuid())
+  date          DateTime  @db.Date
+  name          String
+  type          String    @default("COMPANY_HOLIDAY") // COMPANY_HOLIDAY, PUBLIC_HOLIDAY, EMERGENCY_CLOSURE, OPTIONAL_HOLIDAY
+  description   String?
+  appliesToAll  Boolean   @default(true)
+  department    String?
+  employeeId    String?
+  employee      Employee? @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  createdById   String?
+  createdByName String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@index([date])
+  @@index([date, employeeId])
+  @@map("attendance_holidays")
 }
 
 // ==========================================
@@ -1154,6 +1188,11 @@ model BuyerProfile {
   payments           BuyerPayment[]
   orders             FieldSellerOrder[]
   purchaseOrders     PurchaseOrder[]
+  convertedFromLeads SalesLead[]
+  assignmentHistory  BuyerEmployeeAssignment[]
+  followUps          BuyerFollowUp[]
+  salesOrderRequests SalesOrderRequest[]
+  salesNotifications SalesNotification[]
   createdAt          DateTime           @default(now())
   updatedAt          DateTime           @updatedAt
 
@@ -1192,4 +1231,210 @@ model BuyerPayment {
   @@index([fieldSellerOrderId])
   @@index([paymentDate])
   @@map("buyer_payments")
+}
+
+// ==========================================
+// SALES EMPLOYEE BRM, CRM, ORDERS & POINTS
+// ==========================================
+
+model SalesLead {
+  id                     String          @id @default(cuid())
+  leadCode               String          @unique // e.g. LEAD-001
+  businessName           String
+  ownerName              String
+  mobile                 String
+  email                  String?
+  address                String?
+  city                   String?
+  area                   String?
+  gstNumber              String?
+  interestedFruits       String          @default("[]") // JSON string or CSV
+  interestedVarieties    String          @default("[]")
+  estPurchaseVolume      String?         // e.g. "250 Boxes / Month"
+  estMonthlyValue        Decimal?        @db.Decimal(14, 2)
+  leadSource             String          @default("DIRECT_VISIT") // DIRECT_VISIT, REFERRAL, COLD_CALL, MARKET_SURVEY, INBOUND, EXHIBITION, OTHER
+  initialContactDate     DateTime        @default(now())
+  nextFollowUpDate       DateTime?
+  status                 String          @default("NEW_LEAD") // NEW_LEAD, CONTACTED, INTERESTED, NEGOTIATION, CONVERTED, ACTIVE_BUYER, INACTIVE_BUYER, LOST_LEAD
+  lostReason             String?
+  notes                  String?
+  registeredByEmployeeId String
+  registeredByEmployee   Employee        @relation("RegisteredSalesLeads", fields: [registeredByEmployeeId], references: [id], onDelete: Restrict)
+  assignedEmployeeId     String
+  assignedEmployee       Employee        @relation("AssignedSalesLeads", fields: [assignedEmployeeId], references: [id], onDelete: Restrict)
+  convertedBuyerId       String?
+  convertedBuyer         BuyerProfile?   @relation(fields: [convertedBuyerId], references: [id], onDelete: SetNull)
+  convertedAt            DateTime?
+  followUps              BuyerFollowUp[]
+  notifications          SalesNotification[]
+  createdAt              DateTime        @default(now())
+  updatedAt              DateTime        @updatedAt
+
+  @@index([mobile])
+  @@index([registeredByEmployeeId])
+  @@index([assignedEmployeeId])
+  @@index([status])
+  @@index([convertedBuyerId])
+  @@map("sales_leads")
+}
+
+model BuyerEmployeeAssignment {
+  id             String       @id @default(cuid())
+  buyerId        String
+  buyer          BuyerProfile @relation(fields: [buyerId], references: [id], onDelete: Cascade)
+  employeeId     String
+  employee       Employee     @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  assignedById   String?
+  assignedByName String?
+  assignedAt     DateTime     @default(now())
+  unassignedAt   DateTime?
+  isActive       Boolean      @default(true)
+  status         String       @default("ACTIVE") // ACTIVE, REASSIGNED, ENDED
+  reason         String?
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  @@index([buyerId, isActive])
+  @@index([employeeId, isActive])
+  @@map("buyer_employee_assignments")
+}
+
+model BuyerFollowUp {
+  id                  String        @id @default(cuid())
+  buyerId             String?
+  buyer               BuyerProfile? @relation(fields: [buyerId], references: [id], onDelete: Cascade)
+  leadId              String?
+  lead                SalesLead?    @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  employeeId          String
+  employee            Employee      @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  activityType        String        @default("CALL") // CALL, MEETING, REMINDER, VISIT, QUOTATION
+  subject             String?
+  scheduledAt         DateTime      @default(now())
+  nextFollowUpDate    DateTime?
+  expectedOrderDate   DateTime?
+  completedAt         DateTime?
+  status              String        @default("PENDING") // PENDING, COMPLETED, OVERDUE, RESCHEDULED, CANCELLED
+  discussionNotes     String
+  buyerRequirements   String?
+  interestedVarieties String?
+  priceDiscussion     String?
+  outcome             String?
+  lostReason          String?
+  reminderSent        Boolean       @default(false)
+  createdAt           DateTime      @default(now())
+  updatedAt           DateTime      @updatedAt
+
+  @@index([buyerId])
+  @@index([leadId])
+  @@index([employeeId])
+  @@index([status])
+  @@index([scheduledAt])
+  @@map("buyer_followups")
+}
+
+model SalesOrderRequest {
+  id                   String         @id @default(cuid())
+  requestNumber        String         @unique // e.g. REQ/SF/2026/001
+  buyerId              String
+  buyer                BuyerProfile   @relation(fields: [buyerId], references: [id], onDelete: Cascade)
+  employeeId           String
+  employee             Employee       @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  fruitName            String
+  variety              String?
+  quantity             Decimal        @db.Decimal(12, 2)
+  boxes                Int?           @default(0)
+  unit                 String         @default("BOX") // BOX, KG, TON, CRATE
+  expectedRate         Decimal        @db.Decimal(12, 2)
+  estimatedTotal       Decimal        @db.Decimal(14, 2)
+  deliveryLocation     String?
+  expectedDeliveryDate DateTime?
+  notes                String?
+  status               String         @default("PENDING_APPROVAL") // PENDING_APPROVAL, CHANGES_REQUESTED, APPROVED, CONVERTED_TO_INVOICE, REJECTED, CANCELLED
+  reviewedById         String?
+  reviewedByName       String?
+  reviewedAt           DateTime?
+  reviewComments       String?
+  linkedInvoiceId      String?
+  linkedInvoice        Invoice?       @relation(fields: [linkedInvoiceId], references: [id], onDelete: SetNull)
+  linkedPoId           String?
+  linkedPo             PurchaseOrder? @relation(fields: [linkedPoId], references: [id], onDelete: SetNull)
+  notifications        SalesNotification[]
+  createdAt            DateTime       @default(now())
+  updatedAt            DateTime       @updatedAt
+
+  @@index([buyerId])
+  @@index([employeeId])
+  @@index([status])
+  @@index([linkedInvoiceId])
+  @@map("sales_order_requests")
+}
+
+model SalesPerformanceRecord {
+  id                 String    @id @default(cuid())
+  employeeId         String
+  employee           Employee  @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  monthYear          String    // e.g. "2026-12"
+  activityType       String    // UNIQUE_BUYER_REG, FIRST_PURCHASE, REPEAT_PURCHASE, FOLLOWUP_COMPLETED, TARGET_ACHIEVED, BUYER_RETENTION, MANUAL_ADJUSTMENT
+  points             Int
+  sourceType         String?   // BUYER, INVOICE, FOLLOWUP, TARGET, ADMIN
+  sourceId           String?
+  referenceKey       String?   @unique // Prevents duplicate points per transaction/activity
+  reason             String
+  status             String    @default("VERIFIED") // VERIFIED, PENDING_INCENTIVE_APPROVAL, INCENTIVE_APPROVED
+  incentiveAmount    Decimal?  @default(0) @db.Decimal(12, 2)
+  approvedById       String?
+  approvedAt         DateTime?
+  linkedWageRecordId String?
+  createdById        String?
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+
+  @@index([employeeId, monthYear])
+  @@index([activityType])
+  @@map("sales_performance_records")
+}
+
+model SalesScoringConfig {
+  id                        String   @id @default(cuid())
+  uniqueBuyerPoints         Int      @default(15)
+  firstPurchasePoints       Int      @default(50)
+  repeatPurchasePoints      Int      @default(25)
+  followUpCompletedPoints   Int      @default(5)
+  targetAchievedPoints      Int      @default(100)
+  buyerRetentionPoints      Int      @default(30)
+  inactivityDaysThreshold   Int      @default(30)
+  followUpReminderHours     Int      @default(24)
+  defaultMonthlySalesTarget Decimal  @default(500000) @db.Decimal(14, 2)
+  defaultMonthlyBoxesTarget Int      @default(300)
+  incentivePerPoint         Decimal  @default(0) @db.Decimal(10, 2)
+  incentivesEnabled         Boolean  @default(false)
+  updatedById               String?
+  updatedAt                 DateTime @updatedAt
+
+  @@map("sales_scoring_configs")
+}
+
+model SalesNotification {
+  id             String             @id @default(cuid())
+  userId         String?
+  recipientRole  String?            // ADMIN, SALES_EMPLOYEE, BUYER
+  employeeId     String?
+  employee       Employee?          @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  buyerId        String?
+  buyer          BuyerProfile?      @relation(fields: [buyerId], references: [id], onDelete: Cascade)
+  leadId         String?
+  lead           SalesLead?         @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  orderRequestId String?
+  orderRequest   SalesOrderRequest? @relation(fields: [orderRequestId], references: [id], onDelete: Cascade)
+  category       String             @default("GENERAL") // ASSIGNMENT, FOLLOWUP_REMINDER, OVERDUE_FOLLOWUP, ORDER_REQUEST, PAYMENT_UPDATE, TARGET_PROGRESS, BUYER_REG
+  title          String
+  message        String
+  linkUrl        String?
+  isRead         Boolean            @default(false)
+  createdAt      DateTime           @default(now())
+
+  @@index([userId, isRead])
+  @@index([employeeId])
+  @@index([recipientRole])
+  @@map("sales_notifications")
 }

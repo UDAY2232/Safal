@@ -18,7 +18,7 @@ import { upload } from '../middleware/upload.js';
 const router = Router();
 
 router.use(authenticateToken);
-router.use(requireRole('ADMIN', 'ACCOUNTANT', 'EMPLOYEE'));
+router.use(requireRole('ADMIN', 'ACCOUNTANT', 'EMPLOYEE', 'SALES_EMPLOYEE'));
 
 router.get('/', getExpenses);
 router.get('/:id', getExpenseById);

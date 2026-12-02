@@ -7,7 +7,7 @@ export interface AuthenticatedUser {
   id: string;
   email: string;
   name: string;
-  role: 'ADMIN' | 'ACCOUNTANT' | 'EMPLOYEE' | 'VENDOR' | 'BUYER';
+  role: 'ADMIN' | 'ACCOUNTANT' | 'EMPLOYEE' | 'SALES_EMPLOYEE' | 'VENDOR' | 'BUYER';
   department?: string | null;
   designation?: string | null;
   accountantProfile?: {
@@ -28,6 +28,9 @@ export interface AuthenticatedUser {
     wageType?: string;
     baseWageRate?: number;
     status?: string;
+    isSalesEmployee?: boolean;
+    canViewBuyerFinancials?: boolean;
+    canCreateOrderRequests?: boolean;
   } | null;
   vendorProfile?: {
     id: string;
@@ -116,7 +119,7 @@ export async function authenticateToken(req: AuthRequest, res: Response, next: N
       id: user.id,
       email: user.email,
       name: user.name,
-      role: user.role as 'ADMIN' | 'ACCOUNTANT' | 'EMPLOYEE' | 'VENDOR' | 'BUYER',
+      role: user.role as 'ADMIN' | 'ACCOUNTANT' | 'EMPLOYEE' | 'SALES_EMPLOYEE' | 'VENDOR' | 'BUYER',
       department: user.department,
       designation: user.designation,
       accountantProfile: user.accountantProfile,
@@ -130,6 +133,9 @@ export async function authenticateToken(req: AuthRequest, res: Response, next: N
             wageType: user.employee.wageType,
             baseWageRate: Number(user.employee.baseWageRate || 0),
             status: user.employee.status,
+            isSalesEmployee: Boolean(user.employee.isSalesEmployee),
+            canViewBuyerFinancials: Boolean(user.employee.canViewBuyerFinancials),
+            canCreateOrderRequests: Boolean(user.employee.canCreateOrderRequests),
           }
         : null,
       vendorProfile: user.vendorProfile

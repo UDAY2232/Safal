@@ -1,7 +1,7 @@
 import { Response, NextFunction } from 'express';
 import { AuthRequest } from './auth.js';
 
-export function requireRole(...allowedRoles: Array<'ADMIN' | 'ACCOUNTANT' | 'EMPLOYEE' | 'VENDOR' | 'BUYER'>) {
+export function requireRole(...allowedRoles: Array<'ADMIN' | 'ACCOUNTANT' | 'EMPLOYEE' | 'SALES_EMPLOYEE' | 'VENDOR' | 'BUYER'>) {
   return (req: AuthRequest, res: Response, next: NextFunction) => {
     if (!req.user) {
       return res.status(401).json({ error: 'Unauthenticated' });

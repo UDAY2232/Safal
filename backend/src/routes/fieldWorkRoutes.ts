@@ -41,7 +41,7 @@ const router = Router();
 
 // Protect all field work routes with authenticated token & staff roles
 router.use(authenticateToken);
-router.use(requireRole('ADMIN', 'ACCOUNTANT', 'EMPLOYEE'));
+router.use(requireRole('ADMIN', 'ACCOUNTANT', 'EMPLOYEE', 'SALES_EMPLOYEE'));
 
 // Dashboards
 router.get('/dashboard/employee', getEmployeeFieldDashboard);

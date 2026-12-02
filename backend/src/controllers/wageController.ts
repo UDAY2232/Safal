@@ -282,6 +282,19 @@ export async function recordWagePayment(req: AuthRequest, res: Response) {
       }),
     ]);
 
+    const payCat = /cash/i.test(String(paymentMethod)) ? 'Cash Payment' : `Online Payment (${paymentMethod})`;
+    if (wageRecord.employee.userId) {
+      await prisma.notification.create({
+        data: {
+          userId: wageRecord.employee.userId,
+          title: `Salary Credited (${wageRecord.payPeriod})`,
+          message: `₹${payAmount.toLocaleString('en-IN')} salary credited via ${payCat}. Ref: ${transactionRef} · Receipt: ${receiptNumber}`,
+          type: 'SUCCESS',
+          linkUrl: '/dashboard',
+        },
+      });
+    }
+
     await createAuditLog({
       userId: req.user?.id,
       userName: req.user?.name || 'User',
@@ -289,7 +302,7 @@ export async function recordWagePayment(req: AuthRequest, res: Response) {
       action: 'WAGE_PAYMENT_RECORDED',
       entityType: 'WAGES',
       entityId: payment.id,
-      details: `Paid ₹${payAmount} to ${wageRecord.employee.fullName} for ${wageRecord.payPeriod} (Ref: ${transactionRef}, Rcpt: ${receiptNumber})`,
+      details: `Paid ₹${payAmount} to ${wageRecord.employee.fullName} for ${wageRecord.payPeriod} (${payCat}, Ref: ${transactionRef}, Rcpt: ${receiptNumber})`,
       ipAddress: req.ip,
     });
 
@@ -348,6 +361,13 @@ export async function getMySalary(req: AuthRequest, res: Response) {
     const balanceRemaining = records.reduce((sum, r) => sum + Number(r.balanceRemaining || 0), 0);
     const latestRecord = records[0] || null;
 
+    const latestPaymentRecord = records.flatMap((r) => r.payments.map((p) => ({ ...p, payPeriod: r.payPeriod }))).sort(
+      (a, b) => new Date(b.paymentDate).getTime() - new Date(a.paymentDate).getTime()
+    )[0] || null;
+
+    const classifyPayCategory = (method?: string | null) =>
+      /cash/i.test(String(method || '')) ? 'CASH' : 'ONLINE';
+
     return res.json({
       hasProfile: true,
       mySalary: {
@@ -370,6 +390,18 @@ export async function getMySalary(req: AuthRequest, res: Response) {
         balanceRemaining,
         latestPeriod: latestRecord?.payPeriod || null,
         latestStatus: latestRecord?.status || null,
+        latestPayment: latestPaymentRecord
+          ? {
+              id: latestPaymentRecord.id,
+              amount: Number(latestPaymentRecord.amount),
+              paymentDate: latestPaymentRecord.paymentDate,
+              paymentMethod: latestPaymentRecord.paymentMethod,
+              paymentCategory: classifyPayCategory(latestPaymentRecord.paymentMethod),
+              transactionRef: latestPaymentRecord.transactionRef,
+              receiptNumber: latestPaymentRecord.receiptNumber,
+              payPeriod: latestPaymentRecord.payPeriod,
+            }
+          : null,
         records: records.map((r) => ({
           id: r.id,
           payPeriod: r.payPeriod,
@@ -388,6 +420,7 @@ export async function getMySalary(req: AuthRequest, res: Response) {
             amount: Number(p.amount),
             paymentDate: p.paymentDate,
             paymentMethod: p.paymentMethod,
+            paymentCategory: classifyPayCategory(p.paymentMethod),
             transactionRef: p.transactionRef,
             receiptNumber: p.receiptNumber,
             notes: p.notes,

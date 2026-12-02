@@ -278,6 +278,19 @@ export async function clearBillPayment(req: AuthRequest, res: Response) {
         }),
       ]);
 
+      const payCat = /cash/i.test(String(paymentMethod)) ? 'Cash Payment' : `Online Payment (${paymentMethod})`;
+      if (wage.employee.userId) {
+        await prisma.notification.create({
+          data: {
+            userId: wage.employee.userId,
+            title: `Salary Credited (${wage.payPeriod})`,
+            message: `₹${payAmount.toLocaleString('en-IN')} salary credited via ${payCat}. Ref: ${transactionRef} · Receipt: ${receiptNumber}`,
+            type: 'SUCCESS',
+            linkUrl: '/dashboard',
+          },
+        });
+      }
+
       await createAuditLog({
         userId: req.user?.id,
         userName: req.user?.name || 'User',
@@ -285,7 +298,7 @@ export async function clearBillPayment(req: AuthRequest, res: Response) {
         action: 'WAGE_BILL_CLEARED',
         entityType: 'WAGES',
         entityId: recordId,
-        details: `Salary bill for ${wage.employee.fullName} (${wage.payPeriod}) settled for ₹${payAmount} (Status: ${newStatus}, Ref: ${transactionRef})`,
+        details: `Salary bill for ${wage.employee.fullName} (${wage.payPeriod}) settled for ₹${payAmount} (${payCat}, Status: ${newStatus}, Ref: ${transactionRef})`,
         ipAddress: req.ip,
       });
 

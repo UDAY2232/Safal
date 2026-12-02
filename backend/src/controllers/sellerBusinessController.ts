@@ -10,6 +10,7 @@ import {
   generateNextInvoiceNumber,
   generateNextPaymentRef,
 } from './buyerController.js';
+import { syncSalesAttributionOnVerifiedTransaction } from './salesTeamController.js';
 
 // Helper to resolve current employee for logged-in user
 async function getEmployeeForUser(userId: string) {
@@ -925,6 +926,16 @@ export async function createSellerOrder(req: AuthRequest, res: Response) {
         awardedById: userId,
       },
     });
+
+    if (matchedBuyer) {
+      await syncSalesAttributionOnVerifiedTransaction({
+        buyerId: matchedBuyer.id,
+        invoiceId: resolvedInvoiceId,
+        invoiceNumber: order.orderNumber,
+        amount: effectiveOrderValue,
+        actorName: req.user?.name,
+      });
+    }
 
     await createAuditLog({
       userId: req.user?.id,

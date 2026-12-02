@@ -29,6 +29,7 @@ import {
 } from 'lucide-react';
 import { api } from '../services/api';
 import { AttendancePunchWidget } from '../components/AttendancePunchWidget';
+import { EmployeeAttendanceCalendar } from '../components/EmployeeAttendanceCalendar';
 import { PhotoLightboxModal } from '../components/PhotoLightboxModal';
 import { resolvePhotoUrl } from '../utils/imageUtils';
 
@@ -42,13 +43,48 @@ export const AttendancePage: React.FC<AttendancePageProps> = ({ user }) => {
 
   // Navigation tab for Employee vs Admin
   const [activeTab, setActiveTab] = useState<'my' | 'admin'>(isAdmin ? 'admin' : 'my');
-  // Admin sub-tabs: 'roster' | 'deductions' | 'geofences' | 'policy'
-  const [adminSubTab, setAdminSubTab] = useState<'roster' | 'deductions' | 'geofences' | 'policy'>('roster');
+  // Admin sub-tabs: 'roster' | 'monthly' | 'holidays' | 'deductions' | 'geofences' | 'policy'
+  const [adminSubTab, setAdminSubTab] = useState<'roster' | 'monthly' | 'holidays' | 'deductions' | 'geofences' | 'policy'>('roster');
 
   // Month selector for Employee Summary & Admin Penalty Reports
   const now = new Date();
   const currentMonthDefault = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
   const [selectedMonth, setSelectedMonth] = useState<string>(currentMonthDefault);
+
+  // Exact Calendar Month Cycle (e.g. Dec 1 to Dec 31 = 31 days; Nov 1 to Nov 30 = 30 days)
+  const pad2 = (n: number) => String(n).padStart(2, '0');
+  const buildOneToOneCycle = (year: number, monthIndex0: number) => {
+    const startDt = new Date(year, monthIndex0, 1);
+    const endDt = new Date(year, monthIndex0 + 1, 0);
+    const start = `${startDt.getFullYear()}-${pad2(startDt.getMonth() + 1)}-01`;
+    const end = `${endDt.getFullYear()}-${pad2(endDt.getMonth() + 1)}-${pad2(endDt.getDate())}`;
+    return { start, end };
+  };
+  const defaultCycle = buildOneToOneCycle(now.getFullYear(), now.getMonth());
+  const [reportStartDate, setReportStartDate] = useState<string>(defaultCycle.start);
+  const [reportEndDate, setReportEndDate] = useState<string>(defaultCycle.end);
+  const [reportDept, setReportDept] = useState<string>('All');
+  const [reportWageType, setReportWageType] = useState<string>('All');
+  const [reportRole, setReportRole] = useState<string>('All');
+  const [monthlyReportData, setMonthlyReportData] = useState<any>(null);
+  const [monthlyReportLoading, setMonthlyReportLoading] = useState(false);
+
+  // Declared Holidays State (Admin can assign to specific employee(s) or all employees)
+  const [holidays, setHolidays] = useState<any[]>([]);
+  const [holidaysLoading, setHolidaysLoading] = useState(false);
+  const [allEmployeesList, setAllEmployeesList] = useState<any[]>([]);
+  const [holidayForm, setHolidayForm] = useState({
+    date: new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date()),
+    endDate: '',
+    name: '',
+    type: 'COMPANY_HOLIDAY',
+    description: '',
+    appliesToAll: false,
+    employeeIds: [] as string[],
+    department: '',
+  });
+  const [holidaySubmitting, setHolidaySubmitting] = useState(false);
+  const [holidayFeedback, setHolidayFeedback] = useState<string | null>(null);
 
   // Employee history & summary state
   const [employeeSummary, setEmployeeSummary] = useState<any>(null);
@@ -195,6 +231,88 @@ export const AttendancePage: React.FC<AttendancePageProps> = ({ user }) => {
     }
   }, [selectedDate, selectedDept, selectedMonth]);
 
+  const fetchMonthlyAttendanceReport = async () => {
+    if (!isAdmin) return;
+    try {
+      setMonthlyReportLoading(true);
+      const res = await api.getAdminMonthlyAttendanceReport({
+        startDate: reportStartDate,
+        endDate: reportEndDate,
+        department: reportDept,
+        wageType: reportWageType,
+        role: reportRole,
+      });
+      setMonthlyReportData(res);
+    } catch (err: any) {
+      console.error('Failed to load monthly attendance report:', err);
+    } finally {
+      setMonthlyReportLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (isAdmin && adminSubTab === 'monthly') {
+      fetchMonthlyAttendanceReport();
+    }
+  }, [isAdmin, adminSubTab, reportStartDate, reportEndDate, reportDept, reportWageType, reportRole]);
+
+  const fetchHolidays = async () => {
+    try {
+      setHolidaysLoading(true);
+      const [res, empRes] = await Promise.all([
+        api.getAttendanceHolidays(),
+        isAdmin ? api.getEmployees() : Promise.resolve({ employees: [] }),
+      ]);
+      setHolidays(res?.holidays || []);
+      if (empRes?.employees) setAllEmployeesList(empRes.employees);
+    } catch (err) {
+      console.error('Failed to load holidays:', err);
+    } finally {
+      setHolidaysLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    fetchHolidays();
+  }, []);
+
+  const handleCreateHoliday = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!holidayForm.date || !holidayForm.name.trim()) return;
+    if (!holidayForm.appliesToAll && holidayForm.employeeIds.length === 0) {
+      setHolidayFeedback('Please select at least one employee or choose All Employees.');
+      return;
+    }
+    try {
+      setHolidaySubmitting(true);
+      setHolidayFeedback(null);
+      const res = await api.createAttendanceHoliday(holidayForm);
+      setHolidayFeedback(res?.message || 'Holiday declared!');
+      setHolidayForm((f) => ({ ...f, name: '', description: '', endDate: '', employeeIds: [] }));
+      await fetchHolidays();
+      if (adminSubTab === 'monthly') fetchMonthlyAttendanceReport();
+      fetchAdminRoster();
+      fetchEmployeeSummary();
+    } catch (err: any) {
+      setHolidayFeedback(err?.message || 'Failed to save holiday');
+    } finally {
+      setHolidaySubmitting(false);
+    }
+  };
+
+  const handleDeleteHoliday = async (id: string) => {
+    if (!window.confirm('Remove this declared holiday?')) return;
+    try {
+      await api.deleteAttendanceHoliday(id);
+      await fetchHolidays();
+      if (adminSubTab === 'monthly') fetchMonthlyAttendanceReport();
+      fetchAdminRoster();
+      fetchEmployeeSummary();
+    } catch (err) {
+      console.error('Failed to remove holiday:', err);
+    }
+  };
+
   const formatTime = (timeStr?: string) => {
     if (!timeStr) return '--:--';
     return new Date(timeStr).toLocaleTimeString('en-IN', {
@@ -231,6 +349,12 @@ export const AttendancePage: React.FC<AttendancePageProps> = ({ user }) => {
         return (
           <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold bg-blue-100 text-blue-800 border border-blue-300">
             Half Day
+          </span>
+        );
+      case 'HOLIDAY':
+        return (
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold bg-emerald-50 text-emerald-800 border border-emerald-200">
+            <Calendar size={12} className="text-emerald-600" /> Declared Holiday
           </span>
         );
       case 'ABSENT':
@@ -596,7 +720,9 @@ export const AttendancePage: React.FC<AttendancePageProps> = ({ user }) => {
                 <div className="text-2xl font-black text-gray-900 mt-1">
                   {employeeSummary?.attendanceSummary?.totalWorkingDaysInMonth ?? '--'}
                 </div>
-                <div className="text-[10px] text-gray-500 mt-0.5">Excludes Sundays</div>
+                <div className="text-[10px] text-gray-500 mt-0.5">
+                  Sundays Included · {employeeSummary?.attendanceSummary?.holidaysCount ?? 0} Holiday(s)
+                </div>
               </div>
 
               <div className="bg-emerald-50 p-4 rounded-xl border border-emerald-200 shadow-sm">
@@ -644,6 +770,14 @@ export const AttendancePage: React.FC<AttendancePageProps> = ({ user }) => {
               </div>
             </div>
           </div>
+
+          {/* Employee Visual Attendance Calendar (SAFAL ✓ Present / ❌ Absent / Holiday) */}
+          <EmployeeAttendanceCalendar
+            monthYear={selectedMonth}
+            records={employeeSummary?.records || []}
+            holidays={employeeSummary?.holidays || []}
+            onMonthChange={setSelectedMonth}
+          />
 
           {/* Section 2: Salary Deduction & Payroll Ledger Cards */}
           <div>
@@ -890,6 +1024,28 @@ export const AttendancePage: React.FC<AttendancePageProps> = ({ user }) => {
                 }`}
               >
                 <Users size={14} /> Daily Attendance Roster
+              </button>
+
+              <button
+                onClick={() => setAdminSubTab('monthly')}
+                className={`px-3.5 py-2 rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer ${
+                  adminSubTab === 'monthly'
+                    ? 'bg-[#087A3E] text-white shadow-xs'
+                    : 'text-gray-600 hover:bg-gray-100'
+                }`}
+              >
+                <Download size={14} /> Monthly Report (1-to-1)
+              </button>
+
+              <button
+                onClick={() => setAdminSubTab('holidays')}
+                className={`px-3.5 py-2 rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer ${
+                  adminSubTab === 'holidays'
+                    ? 'bg-[#087A3E] text-white shadow-xs'
+                    : 'text-gray-600 hover:bg-gray-100'
+                }`}
+              >
+                <Calendar size={14} /> Holidays ({holidays.length})
               </button>
 
               <button
@@ -1196,6 +1352,442 @@ export const AttendancePage: React.FC<AttendancePageProps> = ({ user }) => {
                             </tr>
                           );
                         })
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* SUBTAB 2: MONTHLY REPORT (1-TO-1 CYCLE & ALL EMPLOYEE TYPES) */}
+          {adminSubTab === 'monthly' && (
+            <div className="space-y-4">
+              <div className="bg-white p-5 rounded-2xl border border-gray-200 shadow-sm space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h3 className="text-base font-bold text-gray-900">
+                      All-Types Employee Monthly Attendance Report (1st to 1st / Custom Range)
+                    </h3>
+                    <p className="text-xs text-gray-500">
+                      Download complete attendance summaries &amp; day-by-day logs across all departments, wage types, and staff roles (e.g., Dec 1 to Jan 1).
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <a
+                      href={api.getAdminMonthlyAttendanceReportDownloadUrl({
+                        startDate: reportStartDate,
+                        endDate: reportEndDate,
+                        department: reportDept,
+                        wageType: reportWageType,
+                        role: reportRole,
+                        format: 'csv',
+                      })}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="px-3.5 py-2 rounded-xl bg-[#087A3E] hover:bg-[#065d30] text-white text-xs font-bold flex items-center gap-1.5 transition"
+                    >
+                      <Download size={14} /> Download Excel / CSV
+                    </a>
+                    <a
+                      href={api.getAdminMonthlyAttendanceReportDownloadUrl({
+                        startDate: reportStartDate,
+                        endDate: reportEndDate,
+                        department: reportDept,
+                        wageType: reportWageType,
+                        role: reportRole,
+                        format: 'pdf',
+                      })}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="px-3.5 py-2 rounded-xl bg-gray-900 hover:bg-gray-800 text-white text-xs font-bold flex items-center gap-1.5 transition"
+                    >
+                      <FileText size={14} /> Download PDF
+                    </a>
+                  </div>
+                </div>
+
+                {/* Quick 1-to-1 Cycle Presets */}
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-[11px] font-bold text-gray-500 uppercase">Quick 1-to-1 Cycle:</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const c = buildOneToOneCycle(now.getFullYear(), now.getMonth());
+                      setReportStartDate(c.start);
+                      setReportEndDate(c.end);
+                    }}
+                    className="px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-200 text-xs font-semibold cursor-pointer"
+                  >
+                    This Month (1st → 1st)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const c = buildOneToOneCycle(now.getFullYear(), now.getMonth() - 1);
+                      setReportStartDate(c.start);
+                      setReportEndDate(c.end);
+                    }}
+                    className="px-2.5 py-1 rounded-lg bg-gray-100 hover:bg-gray-200 text-gray-800 text-xs font-semibold cursor-pointer"
+                  >
+                    Previous Month (1st → 1st)
+                  </button>
+                  <div className="flex items-center gap-1.5 ml-auto text-xs">
+                    <span className="font-semibold text-gray-600">Pick Start Month (1st → 1st):</span>
+                    <input
+                      type="month"
+                      onChange={(e) => {
+                        if (!e.target.value) return;
+                        const [yStr, mStr] = e.target.value.split('-');
+                        const c = buildOneToOneCycle(Number(yStr), Number(mStr) - 1);
+                        setReportStartDate(c.start);
+                        setReportEndDate(c.end);
+                      }}
+                      className="px-2.5 py-1 border border-gray-300 rounded-lg text-xs font-semibold bg-white"
+                    />
+                  </div>
+                </div>
+
+                {/* Exact Date Range & All-Employee-Type Filters */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 pt-1">
+                  <div>
+                    <label className="block text-[11px] font-bold text-gray-600 mb-1">From Date (1st)</label>
+                    <input
+                      type="date"
+                      value={reportStartDate}
+                      onChange={(e) => setReportStartDate(e.target.value)}
+                      className="w-full px-3 py-1.5 border border-gray-300 rounded-lg text-xs font-semibold"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-gray-600 mb-1">To Date (1st)</label>
+                    <input
+                      type="date"
+                      value={reportEndDate}
+                      onChange={(e) => setReportEndDate(e.target.value)}
+                      className="w-full px-3 py-1.5 border border-gray-300 rounded-lg text-xs font-semibold"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-gray-600 mb-1">Department / Employee Type</label>
+                    <select
+                      value={reportDept}
+                      onChange={(e) => setReportDept(e.target.value)}
+                      className="w-full px-3 py-1.5 border border-gray-300 rounded-lg text-xs font-semibold bg-white"
+                    >
+                      <option value="All">All Employee Types</option>
+                      <option value="Sales">Sales &amp; Field Sales</option>
+                      <option value="Procurement">Procurement</option>
+                      <option value="Logistics">Logistics</option>
+                      <option value="Operations">Operations</option>
+                      <option value="Accounts">Accounts &amp; Finance</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-gray-600 mb-1">Wage Type</label>
+                    <select
+                      value={reportWageType}
+                      onChange={(e) => setReportWageType(e.target.value)}
+                      className="w-full px-3 py-1.5 border border-gray-300 rounded-lg text-xs font-semibold bg-white"
+                    >
+                      <option value="All">All Wage Types</option>
+                      <option value="MONTHLY">MONTHLY</option>
+                      <option value="DAILY">DAILY</option>
+                      <option value="HOURLY">HOURLY</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-gray-600 mb-1">System Role</label>
+                    <select
+                      value={reportRole}
+                      onChange={(e) => setReportRole(e.target.value)}
+                      className="w-full px-3 py-1.5 border border-gray-300 rounded-lg text-xs font-semibold bg-white"
+                    >
+                      <option value="All">All Staff Roles</option>
+                      <option value="SALES_EMPLOYEE">SALES_EMPLOYEE</option>
+                      <option value="EMPLOYEE">EMPLOYEE</option>
+                      <option value="ACCOUNTANT">ACCOUNTANT</option>
+                      <option value="ADMIN">ADMIN</option>
+                    </select>
+                  </div>
+                </div>
+              </div>
+
+              {/* KPI Strip */}
+              <div className="grid grid-cols-2 sm:grid-cols-6 gap-3">
+                <div className="bg-white p-3.5 rounded-xl border border-gray-200 text-center">
+                  <div className="text-[10px] font-bold text-gray-500 uppercase">Employees</div>
+                  <div className="text-lg font-black text-gray-900 mt-0.5">{monthlyReportData?.summary?.totalEmployees ?? 0}</div>
+                </div>
+                <div className="bg-white p-3.5 rounded-xl border border-gray-200 text-center">
+                  <div className="text-[10px] font-bold text-gray-500 uppercase">Working Days</div>
+                  <div className="text-lg font-black text-gray-900 mt-0.5">{monthlyReportData?.summary?.workingDays ?? 0}</div>
+                </div>
+                <div className="bg-emerald-50 p-3.5 rounded-xl border border-emerald-200 text-center">
+                  <div className="text-[10px] font-bold text-emerald-800 uppercase">Present Logs</div>
+                  <div className="text-lg font-black text-emerald-900 mt-0.5">{monthlyReportData?.summary?.totalPresentLogs ?? 0}</div>
+                </div>
+                <div className="bg-white p-3.5 rounded-xl border border-gray-200 text-center">
+                  <div className="text-[10px] font-bold text-gray-500 uppercase">On-Time</div>
+                  <div className="text-lg font-black text-emerald-700 mt-0.5">{monthlyReportData?.summary?.totalOnTimeLogs ?? 0}</div>
+                </div>
+                <div className="bg-amber-50 p-3.5 rounded-xl border border-amber-200 text-center">
+                  <div className="text-[10px] font-bold text-amber-800 uppercase">Total Late</div>
+                  <div className="text-lg font-black text-amber-900 mt-0.5">{monthlyReportData?.summary?.totalLateLogs ?? 0}</div>
+                </div>
+                <div className="bg-white p-3.5 rounded-xl border border-gray-200 text-center">
+                  <div className="text-[10px] font-bold text-gray-500 uppercase">Worked Hours</div>
+                  <div className="text-lg font-black text-gray-900 mt-0.5">{monthlyReportData?.summary?.totalWorkedHours ?? 0}h</div>
+                </div>
+              </div>
+
+              {/* Preview Table */}
+              <div className="bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden">
+                <div className="p-4 border-b border-gray-100 flex items-center justify-between">
+                  <div>
+                    <h4 className="text-sm font-bold text-gray-900">
+                      Employee Attendance Register · {reportStartDate} to {reportEndDate}
+                    </h4>
+                    <p className="text-xs text-gray-500">All employee types included (Sundays counted as working days; Admin-declared holidays excluded).</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={fetchMonthlyAttendanceReport}
+                    className="px-3 py-1.5 border border-gray-200 rounded-lg text-xs font-semibold hover:bg-gray-50 flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <RefreshCw size={12} className={monthlyReportLoading ? 'animate-spin' : ''} /> Refresh
+                  </button>
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-[#087A3E] text-white uppercase tracking-wider text-[11px]">
+                      <tr>
+                        <th className="py-3 px-4">Employee</th>
+                        <th className="py-3 px-3">Type / Role</th>
+                        <th className="py-3 px-3">Wage</th>
+                        <th className="py-3 px-3 text-right">Present / Work</th>
+                        <th className="py-3 px-3 text-right">On-Time</th>
+                        <th className="py-3 px-3 text-right">Late</th>
+                        <th className="py-3 px-3 text-right">Absent</th>
+                        <th className="py-3 px-3 text-right">Hours</th>
+                        <th className="py-3 px-4 text-right">Deductions</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-gray-100">
+                      {monthlyReportLoading ? (
+                        <tr><td colSpan={9} className="py-10 text-center text-gray-400">Generating report preview...</td></tr>
+                      ) : !(monthlyReportData?.employees?.length) ? (
+                        <tr><td colSpan={9} className="py-10 text-center text-gray-400">No staff records match selected filters.</td></tr>
+                      ) : (
+                        monthlyReportData.employees.map((emp: any) => (
+                          <tr key={emp.id} className="hover:bg-emerald-50/30">
+                            <td className="py-2.5 px-4">
+                              <div className="font-bold text-gray-900">{emp.fullName}</div>
+                              <div className="text-[11px] font-mono text-gray-500">{emp.employeeCode} · {emp.designation}</div>
+                            </td>
+                            <td className="py-2.5 px-3">
+                              <div className="font-semibold text-gray-800">{emp.department}</div>
+                              <div className="text-[10px] text-gray-500 font-mono">{emp.role}</div>
+                            </td>
+                            <td className="py-2.5 px-3 font-mono text-[11px] font-semibold text-gray-700">{emp.wageType}</td>
+                            <td className="py-2.5 px-3 text-right font-mono font-bold text-emerald-800">
+                              {emp.presentDays} / {emp.workingDays} ({emp.attendancePct}%)
+                            </td>
+                            <td className="py-2.5 px-3 text-right font-mono text-emerald-700">{emp.onTimeDays}</td>
+                            <td className="py-2.5 px-3 text-right font-mono text-amber-700">{emp.lateDays}</td>
+                            <td className="py-2.5 px-3 text-right font-mono text-gray-600">{emp.absentDays}</td>
+                            <td className="py-2.5 px-3 text-right font-mono text-gray-800">{emp.totalWorkedHours}h</td>
+                            <td className="py-2.5 px-4 text-right font-mono font-bold text-rose-700">₹{emp.approvedDeductionAmount}</td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* SUBTAB 3: HOLIDAYS CALENDAR (SUNDAYS INCLUDED UNLESS DECLARED HOLIDAY) */}
+          {adminSubTab === 'holidays' && (
+            <div className="space-y-4">
+              <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-4 text-xs text-emerald-950 flex items-center justify-between gap-3">
+                <div>
+                  <strong>SAFAL Working Days Rule:</strong> Sundays are included as regular operational working days by default. Only custom holidays declared by Admin below are excluded from working days and absent calculations.
+                </div>
+              </div>
+
+              {isStrictAdmin && (
+                <form onSubmit={handleCreateHoliday} className="bg-white p-5 rounded-2xl border border-gray-200 shadow-sm space-y-4">
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-sm font-bold text-gray-900">Declare New Holiday</h3>
+                    {holidayFeedback && (
+                      <span className="text-xs font-bold text-emerald-700">{holidayFeedback}</span>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 text-xs">
+                    <div>
+                      <label className="block font-bold text-gray-600 mb-1">Holiday Date *</label>
+                      <input
+                        type="date"
+                        required
+                        value={holidayForm.date}
+                        onChange={(e) => setHolidayForm({ ...holidayForm, date: e.target.value })}
+                        className="w-full px-3 py-1.5 border border-gray-300 rounded-lg font-semibold"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-bold text-gray-600 mb-1">End Date (Optional range)</label>
+                      <input
+                        type="date"
+                        value={holidayForm.endDate}
+                        onChange={(e) => setHolidayForm({ ...holidayForm, endDate: e.target.value })}
+                        className="w-full px-3 py-1.5 border border-gray-300 rounded-lg font-semibold"
+                      />
+                    </div>
+                    <div className="lg:col-span-2">
+                      <label className="block font-bold text-gray-600 mb-1">Holiday Name *</label>
+                      <input
+                        type="text"
+                        required
+                        placeholder="e.g. Sankranti Festival / Personal Off / Sunday Holiday"
+                        value={holidayForm.name}
+                        onChange={(e) => setHolidayForm({ ...holidayForm, name: e.target.value })}
+                        className="w-full px-3 py-1.5 border border-gray-300 rounded-lg font-semibold"
+                      />
+                    </div>
+                    <div className="flex items-end">
+                      <button
+                        type="submit"
+                        disabled={holidaySubmitting}
+                        className="w-full px-4 py-2 rounded-xl bg-[#087A3E] hover:bg-[#065d30] text-white font-bold text-xs cursor-pointer"
+                      >
+                        {holidaySubmitting ? 'Saving...' : '+ Declare Holiday'}
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Select Specific Employee Names OR All Employees */}
+                  <div className="pt-2 border-t border-gray-100 space-y-2 text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-bold text-gray-700">
+                        Select Employees to Grant This Holiday *
+                      </span>
+                      <label className="inline-flex items-center gap-2 font-bold text-emerald-900 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={holidayForm.appliesToAll}
+                          onChange={(e) =>
+                            setHolidayForm({
+                              ...holidayForm,
+                              appliesToAll: e.target.checked,
+                              employeeIds: e.target.checked ? [] : holidayForm.employeeIds,
+                            })
+                          }
+                          className="rounded border-gray-300 text-[#087A3E]"
+                        />
+                        Apply to ALL Employees
+                      </label>
+                    </div>
+
+                    {!holidayForm.appliesToAll && (
+                      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2 max-h-44 overflow-y-auto p-2.5 rounded-xl bg-gray-50 border border-gray-200">
+                        {allEmployeesList.map((emp: any) => {
+                          const checked = holidayForm.employeeIds.includes(emp.id);
+                          return (
+                            <label
+                              key={emp.id}
+                              className={`flex items-center gap-2 px-2.5 py-1.5 rounded-lg border cursor-pointer transition ${
+                                checked
+                                  ? 'bg-emerald-50 border-emerald-500 text-emerald-950 font-bold'
+                                  : 'bg-white border-gray-200 text-gray-700 hover:bg-gray-50'
+                              }`}
+                            >
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={(e) =>
+                                  setHolidayForm((prev) => ({
+                                    ...prev,
+                                    employeeIds: e.target.checked
+                                      ? [...prev.employeeIds, emp.id]
+                                      : prev.employeeIds.filter((id) => id !== emp.id),
+                                  }))
+                                }
+                              />
+                              <span className="truncate">
+                                {emp.fullName} <span className="text-[10px] font-mono text-gray-500">({emp.employeeId})</span>
+                              </span>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                </form>
+              )}
+
+              <div className="bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden">
+                <div className="p-4 border-b border-gray-100 flex items-center justify-between">
+                  <h4 className="text-sm font-bold text-gray-900">Declared Company Holidays ({holidays.length})</h4>
+                  <button
+                    type="button"
+                    onClick={fetchHolidays}
+                    className="px-3 py-1.5 border border-gray-200 rounded-lg text-xs font-semibold hover:bg-gray-50 flex items-center gap-1 cursor-pointer"
+                  >
+                    <RefreshCw size={12} className={holidaysLoading ? 'animate-spin' : ''} /> Refresh
+                  </button>
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-[#087A3E] text-white uppercase tracking-wider text-[11px]">
+                      <tr>
+                        <th className="py-3 px-4">Date &amp; Day</th>
+                        <th className="py-3 px-3">Holiday Name</th>
+                        <th className="py-3 px-3">Type</th>
+                        <th className="py-3 px-3">Applies To</th>
+                        <th className="py-3 px-3">Declared By</th>
+                        {isStrictAdmin && <th className="py-3 px-4 text-center">Action</th>}
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-gray-100">
+                      {holidays.length === 0 ? (
+                        <tr>
+                          <td colSpan={6} className="py-8 text-center text-gray-400">
+                            No custom holidays declared. All calendar days (including Sundays) are counted as working days.
+                          </td>
+                        </tr>
+                      ) : (
+                        holidays.map((h: any) => (
+                          <tr key={h.id} className="hover:bg-emerald-50/30">
+                            <td className="py-2.5 px-4 font-mono font-bold text-gray-900">{formatDate(h.date)}</td>
+                            <td className="py-2.5 px-3 font-bold text-emerald-900">{h.name}</td>
+                            <td className="py-2.5 px-3 font-mono text-[11px]">{h.type}</td>
+                            <td className="py-2.5 px-3">
+                              {h.appliesToAll ? (
+                                <span className="font-bold text-emerald-800">All Employees</span>
+                              ) : h.employee ? (
+                                <span className="font-bold text-gray-900">
+                                  {h.employee.fullName} <span className="text-[10px] font-mono text-gray-500">({h.employee.employeeId})</span>
+                                </span>
+                              ) : (
+                                h.department || 'Selected'
+                              )}
+                            </td>
+                            <td className="py-2.5 px-3 text-gray-600">{h.createdByName || 'Admin'}</td>
+                            {isStrictAdmin && (
+                              <td className="py-2.5 px-4 text-center">
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteHoliday(h.id)}
+                                  className="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 font-bold text-[11px] cursor-pointer"
+                                >
+                                  Remove
+                                </button>
+                              </td>
+                            )}
+                          </tr>
+                        ))
                       )}
                     </tbody>
                   </table>

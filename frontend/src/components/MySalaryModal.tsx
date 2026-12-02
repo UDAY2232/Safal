@@ -95,13 +95,15 @@ export const MySalaryModal: React.FC<MySalaryModalProps> = ({ salaryData, onClos
 
             <div className="bg-emerald-50/70 border border-emerald-200 rounded-xl p-3.5">
               <span className="text-[11px] font-bold text-emerald-800 uppercase tracking-wide block">
-                Total Paid / Cleared
+                {salaryData.totalPaid > 0 ? 'Salary Credited' : 'Total Paid / Cleared'}
               </span>
               <p className="text-xl sm:text-2xl font-black text-emerald-800 mt-1">
                 {formatCurrency(salaryData.totalPaid)}
               </p>
-              <span className="text-[11px] text-emerald-700 font-medium">
-                Direct Bank Disbursements
+              <span className="text-[11px] text-emerald-700 font-semibold">
+                {salaryData.latestPayment
+                  ? `${salaryData.latestPayment.paymentCategory === 'CASH' ? 'Cash Payment' : 'Online Payment'} (${salaryData.latestPayment.paymentMethod})`
+                  : 'Awaiting Salary Credit'}
               </span>
             </div>
 
@@ -211,15 +213,22 @@ export const MySalaryModal: React.FC<MySalaryModalProps> = ({ salaryData, onClos
                             <td className="py-3 px-3 text-[11px] text-gray-600">
                               {latestPayment ? (
                                 <div>
+                                  <span className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-bold mb-0.5 ${
+                                    /cash/i.test(String(latestPayment.paymentMethod))
+                                      ? 'bg-amber-100 text-amber-900'
+                                      : 'bg-emerald-100 text-emerald-900'
+                                  }`}>
+                                    {/cash/i.test(String(latestPayment.paymentMethod)) ? 'Cash Payment' : 'Online Payment'}
+                                  </span>
                                   <span className="font-bold text-gray-800 block">
-                                    Ref: {latestPayment.transactionRef || 'NEFT/RTGS'}
+                                    {latestPayment.paymentMethod} · Ref: {latestPayment.transactionRef || 'N/A'}
                                   </span>
                                   <span className="text-gray-400 text-[10px] block">
-                                    {new Date(latestPayment.paymentDate).toLocaleDateString('en-IN')}
+                                    Credited: {new Date(latestPayment.paymentDate).toLocaleDateString('en-IN')}
                                   </span>
                                 </div>
                               ) : (
-                                <span className="text-gray-400 italic">Pending Bank Transfer</span>
+                                <span className="text-gray-400 italic">Pending Disbursement</span>
                               )}
                             </td>
                           </tr>

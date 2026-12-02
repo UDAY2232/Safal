@@ -566,5 +566,90 @@ export const api = {
     const qs = params ? '?' + new URLSearchParams(params).toString() : '';
     return request<any>(`/buyers/admin/analytics${qs}`);
   },
+  getAdminMonthlyAttendanceReport: (params: Record<string, string>) => {
+    const qs = '?' + new URLSearchParams(params).toString();
+    return request<any>(`/attendance/admin/monthly-report${qs}`);
+  },
+  getAdminMonthlyAttendanceReportDownloadUrl: (params: Record<string, string>) => {
+    const token = localStorage.getItem('safal_token') || '';
+    const qs = new URLSearchParams({ ...params, token }).toString();
+    return `${API_BASE}/attendance/admin/monthly-report?${qs}`;
+  },
+  getAttendanceHolidays: (month?: string) =>
+    request<any>(`/attendance/holidays${month ? `?month=${encodeURIComponent(month)}` : ''}`),
+  createAttendanceHoliday: (data: any) =>
+    request<any>('/attendance/admin/holidays', { method: 'POST', body: JSON.stringify(data) }),
+  deleteAttendanceHoliday: (id: string) =>
+    request<any>(`/attendance/admin/holidays/${id}`, { method: 'DELETE' }),
+
+  // ==========================================
+  // SALES EMPLOYEE BRM & ADMIN SALES TEAM APIS
+  // ==========================================
+  getSalesEmployeeDashboard: (params?: Record<string, string>) => {
+    const qs = params ? '?' + new URLSearchParams(params).toString() : '';
+    return request<any>(`/sales-team/me/dashboard${qs}`);
+  },
+  getMySalesBuyersAndLeads: () => request<any>('/sales-team/me/buyers'),
+  registerSalesLead: (data: any) =>
+    request<any>('/sales-team/me/leads', { method: 'POST', body: JSON.stringify(data) }),
+  updateMySalesLeadStatus: (id: string, data: any) =>
+    request<any>(`/sales-team/me/leads/${id}/status`, { method: 'PATCH', body: JSON.stringify(data) }),
+  getAssignedBuyerDetailForEmployee: (id: string) => request<any>(`/sales-team/me/buyers/${id}`),
+  getMySalesFollowUps: (params?: Record<string, string>) => {
+    const qs = params ? '?' + new URLSearchParams(params).toString() : '';
+    return request<any>(`/sales-team/me/followups${qs}`);
+  },
+  createMySalesFollowUp: (data: any) =>
+    request<any>('/sales-team/me/followups', { method: 'POST', body: JSON.stringify(data) }),
+  updateMySalesFollowUp: (id: string, data: any) =>
+    request<any>(`/sales-team/me/followups/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
+  getMySalesOrderRequests: () => request<any>('/sales-team/me/order-requests'),
+  createMySalesOrderRequest: (data: any) =>
+    request<any>('/sales-team/me/order-requests', { method: 'POST', body: JSON.stringify(data) }),
+  getMySalesPerformance: (params?: Record<string, string>) => {
+    const qs = params ? '?' + new URLSearchParams(params).toString() : '';
+    return request<any>(`/sales-team/me/performance${qs}`);
+  },
+  getMySalesNotifications: () => request<any>('/sales-team/me/notifications'),
+  markMySalesNotificationsRead: () =>
+    request<any>('/sales-team/me/notifications/read', { method: 'PATCH' }),
+
+  // Admin Sales Team Management
+  getAdminSalesOverview: (params?: Record<string, string>) => {
+    const qs = params ? '?' + new URLSearchParams(params).toString() : '';
+    return request<any>(`/sales-team/admin/overview${qs}`);
+  },
+  createSalesEmployeeAdmin: (data: any) =>
+    request<any>('/sales-team/admin/employees', { method: 'POST', body: JSON.stringify(data) }),
+  updateSalesEmployeePermissionsAdmin: (id: string, data: any) =>
+    request<any>(`/sales-team/admin/employees/${id}/permissions`, {
+      method: 'PATCH',
+      body: JSON.stringify(data),
+    }),
+  getBuyerAssignmentsAdmin: () => request<any>('/sales-team/admin/assignments'),
+  assignBuyerToEmployeeAdmin: (data: any) =>
+    request<any>('/sales-team/admin/assignments', { method: 'POST', body: JSON.stringify(data) }),
+  convertLeadToBuyerAdmin: (id: string, data: any = {}) =>
+    request<any>(`/sales-team/admin/leads/${id}/convert-to-buyer`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+  reviewSalesOrderRequestAdmin: (id: string, data: any) =>
+    request<any>(`/sales-team/admin/order-requests/${id}/review`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+  updateSalesScoringConfigAdmin: (data: any) =>
+    request<any>('/sales-team/admin/scoring-config', { method: 'PUT', body: JSON.stringify(data) }),
+  adjustSalesPerformancePointsAdmin: (data: any) =>
+    request<any>('/sales-team/admin/performance/adjust', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+  approvePerformanceIncentiveAdmin: (id: string, data: any = {}) =>
+    request<any>(`/sales-team/admin/performance/${id}/approve-incentive`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
 };
 

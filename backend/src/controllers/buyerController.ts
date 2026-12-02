@@ -5,6 +5,7 @@ import { AuthRequest } from '../middleware/auth.js';
 import { createAuditLog } from '../services/auditService.js';
 import { notifyLiveSync } from '../services/liveSyncService.js';
 import { generateInvoicePDF } from '../services/pdfService.js';
+import { syncSalesAttributionOnVerifiedTransaction } from './salesTeamController.js';
 
 function round2(val: number): number {
   return Math.round((Number(val || 0) + Number.EPSILON) * 100) / 100;
@@ -1695,6 +1696,14 @@ export async function recordBuyerSaleAdmin(req: AuthRequest, res: Response) {
 
     notifyLiveSync({ type: 'BUYER_UPDATED', entityId: buyer.id });
 
+    await syncSalesAttributionOnVerifiedTransaction({
+      buyerId: buyer.id,
+      invoiceId: created.invoice.id,
+      invoiceNumber: created.invoice.invoiceNumber,
+      amount: grandTotal,
+      actorName: req.user?.name,
+    });
+
     return res.status(201).json({
       message: `Sale bill ${created.invoice.invoiceNumber} created and synced to buyer portal!`,
       invoice: created.invoice,
@@ -1818,6 +1827,15 @@ export async function recordBuyerPaymentAdmin(req: AuthRequest, res: Response) {
     });
 
     notifyLiveSync({ type: 'BUYER_UPDATED', entityId: buyer.id });
+
+    await syncSalesAttributionOnVerifiedTransaction({
+      buyerId: buyer.id,
+      invoiceId: payment.invoiceId,
+      invoiceNumber: payment.invoice?.invoiceNumber,
+      amount,
+      isPaymentOnly: true,
+      actorName: req.user?.name,
+    });
 
     return res.status(201).json({
       message: `Payment ${payment.paymentRef} of ₹${amount.toLocaleString('en-IN')} recorded!`,

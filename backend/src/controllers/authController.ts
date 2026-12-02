@@ -196,6 +196,9 @@ export async function login(req: Request, res: Response) {
               wageType: user.employee.wageType,
               baseWageRate: Number(user.employee.baseWageRate || 0),
               status: user.employee.status,
+              isSalesEmployee: Boolean(user.employee.isSalesEmployee),
+              canViewBuyerFinancials: Boolean(user.employee.canViewBuyerFinancials),
+              canCreateOrderRequests: Boolean(user.employee.canCreateOrderRequests),
             }
           : null,
         vendorProfile: user.vendorProfile
@@ -298,6 +301,9 @@ export async function getCurrentUser(req: AuthRequest, res: Response) {
               wageType: user.employee.wageType,
               baseWageRate: Number(user.employee.baseWageRate || 0),
               status: user.employee.status,
+              isSalesEmployee: Boolean(user.employee.isSalesEmployee),
+              canViewBuyerFinancials: Boolean(user.employee.canViewBuyerFinancials),
+              canCreateOrderRequests: Boolean(user.employee.canCreateOrderRequests),
             }
           : null,
         vendorProfile: user.vendorProfile

@@ -1,6 +1,7 @@
 import { Response } from 'express';
 import fs from 'fs';
 import path from 'path';
+import PDFDocument from 'pdfkit';
 import { prisma } from '../config/db.js';
 import { AuthRequest } from '../middleware/auth.js';
 import { createAuditLog } from '../services/auditService.js';
@@ -591,6 +592,17 @@ export async function getTodayStatus(req: AuthRequest, res: Response) {
     });
 
     const policy = await prisma.attendancePolicyConfig.findFirst();
+    const todayHolidays = await prisma.attendanceHoliday.findMany({
+      where: { date: today },
+      include: { employee: { select: { id: true, employeeId: true, fullName: true } } },
+    });
+    const todayHoliday =
+      todayHolidays.find(
+        (h) =>
+          h.appliesToAll ||
+          (user?.employee?.id && h.employeeId === user.employee.id) ||
+          (!h.employeeId && h.department && user?.employee?.department?.toLowerCase().includes(h.department.toLowerCase()))
+      ) || null;
 
     return res.json({
       record: record || null,
@@ -598,6 +610,7 @@ export async function getTodayStatus(req: AuthRequest, res: Response) {
       isClockedOut: !!record?.clockOutTime,
       shiftConfig,
       workplaces,
+      todayHoliday,
       officialOfficeLocation: OFFICIAL_OFFICE_LOCATION,
       policy: policy || {
         gracePeriodMinutes: 59,
@@ -749,13 +762,22 @@ export async function getEmployeeAttendanceSummary(req: AuthRequest, res: Respon
       },
     });
 
-    // Calculate working days in month (excluding Sundays) up to today
+    // Sundays are INCLUDED as working days; only Admin-declared holidays (All, Employee-specific, or Dept) are excluded
     const totalDaysInMonth = new Date(year, monthIndex + 1, 0).getDate();
-    let totalWorkingDaysInMonth = 0;
-    for (let d = 1; d <= totalDaysInMonth; d++) {
-      const dayOfWeek = new Date(year, monthIndex, d).getDay();
-      if (dayOfWeek !== 0) totalWorkingDaysInMonth++; // Not Sunday
-    }
+    const rawMonthHolidays = await prisma.attendanceHoliday.findMany({
+      where: { date: { gte: startDate, lte: endDate } },
+      include: { employee: { select: { id: true, employeeId: true, fullName: true } } },
+      orderBy: { date: 'asc' },
+    });
+    const monthHolidays = rawMonthHolidays.filter(
+      (h) =>
+        h.appliesToAll ||
+        (employee?.id && h.employeeId === employee.id) ||
+        (!h.employeeId && h.department && employee?.department?.toLowerCase().includes(h.department.toLowerCase()))
+    );
+    const uniqueHolidayDays = new Set(monthHolidays.map((h) => new Date(h.date).toISOString().slice(0, 10)));
+    const holidaysCount = uniqueHolidayDays.size;
+    const totalWorkingDaysInMonth = Math.max(0, totalDaysInMonth - holidaysCount);
 
     const presentDays = records.length;
     const onTimeArrivals = records.filter((r) => r.status === 'PRESENT').length;
@@ -800,6 +822,8 @@ export async function getEmployeeAttendanceSummary(req: AuthRequest, res: Respon
       },
       shift,
       attendanceSummary: {
+        totalDaysInMonth,
+        holidaysCount,
         totalWorkingDaysInMonth,
         presentDays,
         onTimeArrivals,
@@ -808,6 +832,7 @@ export async function getEmployeeAttendanceSummary(req: AuthRequest, res: Respon
         totalLateMinutes,
         totalLateHours,
       },
+      holidays: monthHolidays,
       deductionSummary: {
         baseWageRate,
         totalPenaltyAccrued,
@@ -1323,12 +1348,25 @@ export async function getAllAttendanceRecords(req: AuthRequest, res: Response) {
       }
     }
 
+    const dayHolidays = await prisma.attendanceHoliday.findMany({
+      where: { date: targetDate },
+      include: { employee: { select: { id: true, employeeId: true, fullName: true } } },
+    });
+    const dayHoliday = dayHolidays.find((h) => h.appliesToAll) || dayHolidays[0] || null;
+
     const roster = employees.map((emp) => {
       const record = records.find(
         (r) => r.employeeId === emp.id || (r.userId && emp.userId && r.userId === emp.userId)
       );
 
-      let displayStatus = 'NOT_YET_CLOCKED_IN';
+      const empHoliday = dayHolidays.find(
+        (h) =>
+          h.appliesToAll ||
+          h.employeeId === emp.id ||
+          (!h.employeeId && h.department && emp.department.toLowerCase().includes(h.department.toLowerCase()))
+      );
+
+      let displayStatus = empHoliday ? 'HOLIDAY' : 'NOT_YET_CLOCKED_IN';
       if (record) {
         displayStatus = record.status;
       }
@@ -1364,6 +1402,7 @@ export async function getAllAttendanceRecords(req: AuthRequest, res: Response) {
 
     return res.json({
       date: targetDate,
+      holidayInfo: dayHoliday || null,
       summary: {
         totalStaff,
         presentCount,
@@ -1517,5 +1556,680 @@ export async function updateAttendancePolicy(req: AuthRequest, res: Response) {
     return res.json({ message: 'Attendance policy updated successfully', policy });
   } catch (error: any) {
     return res.status(500).json({ message: 'Failed to update attendance policy', error: error.message });
+  }
+}
+
+function escapeCsvCell(val: unknown): string {
+  return `"${String(val ?? '').replace(/"/g, '""')}"`;
+}
+
+function resolveReportDateRange(query: any): { startStr: string; endStr: string; startDate: Date; endDate: Date } {
+  const { startDate: qStart, endDate: qEnd, month } = query;
+  if (typeof qStart === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(qStart) && typeof qEnd === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(qEnd)) {
+    const startDate = new Date(`${qStart}T00:00:00.000Z`);
+    let endDate = new Date(`${qEnd}T23:59:59.999Z`);
+    let resolvedEndStr = qEnd;
+
+    // If Admin picks exact 1-to-1 monthly boundary (e.g. 2026-12-01 to 2027-01-01 or 2026-11-01 to 2026-12-01),
+    // follow exact calendar days of that month (31 days for Dec, 30 days for Nov, 28/29 for Feb) instead of 32!
+    const [sY, sM, sD] = qStart.split('-').map(Number);
+    const [eY, eM, eD] = qEnd.split('-').map(Number);
+    const expectedNextMonth = new Date(Date.UTC(sY, sM, 1));
+    if (sD === 1 && eD === 1 && eY === expectedNextMonth.getUTCFullYear() && eM === expectedNextMonth.getUTCMonth() + 1) {
+      endDate = new Date(Date.UTC(sY, sM, 0, 23, 59, 59, 999));
+      resolvedEndStr = endDate.toISOString().slice(0, 10);
+    }
+
+    return { startStr: qStart, endStr: resolvedEndStr, startDate, endDate };
+  }
+
+  // Follow exact calendar month days (e.g. Dec = 31 days, Nov = 30 days, Feb = 28/29 days)
+  const nowIst = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
+  const [curY, curM] = nowIst.split('-').map(Number);
+  let y = curY;
+  let m = curM;
+  if (typeof month === 'string' && /^\d{4}-\d{2}$/.test(month)) {
+    const parts = month.split('-').map(Number);
+    y = parts[0];
+    m = parts[1];
+  }
+
+  const startDate = new Date(Date.UTC(y, m - 1, 1));
+  const endDate = new Date(Date.UTC(y, m, 0, 23, 59, 59, 999));
+  const startStr = startDate.toISOString().slice(0, 10);
+  const endStr = endDate.toISOString().slice(0, 10);
+  return { startStr, endStr, startDate, endDate };
+}
+
+/**
+ * GET /api/attendance/admin/monthly-report
+ * Downloadable & previewable All-Employee-Types Monthly Attendance Report supporting 1-to-1 cycles (e.g. Dec 1 to Jan 1)
+ */
+export async function getAdminMonthlyAttendanceReport(req: AuthRequest, res: Response) {
+  try {
+    const { department = 'All', wageType = 'All', role = 'All', employeeId = 'All', format = 'json' } = req.query as Record<string, string>;
+    const { startStr, endStr, startDate, endDate } = resolveReportDateRange(req.query);
+
+    if (endDate < startDate) {
+      return res.status(400).json({ message: 'End date must be on or after start date' });
+    }
+
+    // Sundays are INCLUDED as working days; only Admin-declared holidays in range are excluded
+    let calendarDays = 0;
+    const cursor = new Date(Date.UTC(startDate.getUTCFullYear(), startDate.getUTCMonth(), startDate.getUTCDate()));
+    const endDayUtc = new Date(Date.UTC(endDate.getUTCFullYear(), endDate.getUTCMonth(), endDate.getUTCDate()));
+    while (cursor <= endDayUtc) {
+      calendarDays++;
+      cursor.setUTCDate(cursor.getUTCDate() + 1);
+    }
+
+    const empWhere: any = {};
+    if (department && department !== 'All') {
+      empWhere.department = { contains: department, mode: 'insensitive' };
+    }
+    if (wageType && wageType !== 'All') {
+      empWhere.wageType = wageType as any;
+    }
+    if (employeeId && employeeId !== 'All') {
+      empWhere.id = employeeId;
+    }
+
+    const [employees, extraStaffUsers, records, deductions, holidaysInRange] = await Promise.all([
+      prisma.employee.findMany({
+        where: empWhere,
+        include: {
+          user: { select: { id: true, email: true, role: true, isActive: true, name: true } },
+        },
+        orderBy: [{ department: 'asc' }, { employeeId: 'asc' }],
+      }),
+      department === 'All' && wageType === 'All' && employeeId === 'All'
+        ? prisma.user.findMany({
+            where: {
+              role: { in: ['ADMIN', 'ACCOUNTANT', 'EMPLOYEE', 'SALES_EMPLOYEE'] },
+              isActive: true,
+              employee: null,
+            },
+            select: { id: true, email: true, name: true, role: true, department: true, designation: true },
+          })
+        : Promise.resolve([]),
+      prisma.attendanceRecord.findMany({
+        where: {
+          date: { gte: startDate, lte: endDate },
+        },
+        include: {
+          workplaceLocation: { select: { name: true } },
+          payrollDeduction: true,
+        },
+        orderBy: [{ date: 'asc' }, { clockInTime: 'asc' }],
+      }),
+      prisma.attendanceSalaryDeduction.findMany({
+        where: {
+          date: { gte: startDate, lte: endDate },
+        },
+      }),
+      prisma.attendanceHoliday.findMany({
+        where: { date: { gte: startDate, lte: endDate } },
+        orderBy: { date: 'asc' },
+      }),
+    ]);
+
+    const companyWideHolidayCount = holidaysInRange.filter((h) => h.appliesToAll).length;
+    const workingDays = Math.max(0, calendarDays - companyWideHolidayCount);
+
+    type StaffEntry = {
+      id: string;
+      employeeCode: string;
+      userId: string | null;
+      fullName: string;
+      email: string;
+      department: string;
+      designation: string;
+      role: string;
+      wageType: string;
+      status: string;
+    };
+
+    const staffList: StaffEntry[] = employees.map((e) => ({
+      id: e.id,
+      employeeCode: e.employeeId,
+      userId: e.userId || e.user?.id || null,
+      fullName: e.fullName,
+      email: e.email,
+      department: e.department,
+      designation: e.designation,
+      role: e.user?.role || (e.isSalesEmployee ? 'SALES_EMPLOYEE' : 'EMPLOYEE'),
+      wageType: e.wageType,
+      status: e.status,
+    }));
+
+    for (const u of extraStaffUsers) {
+      staffList.push({
+        id: `user:${u.id}`,
+        employeeCode: u.role === 'ADMIN' ? 'ADM' : u.role.slice(0, 3),
+        userId: u.id,
+        fullName: u.name,
+        email: u.email,
+        department: u.department || (u.role === 'ADMIN' ? 'Administration' : 'Operations'),
+        designation: u.designation || u.role,
+        role: u.role,
+        wageType: 'MONTHLY',
+        status: 'ACTIVE',
+      });
+    }
+
+    const filteredStaff =
+      role && role !== 'All'
+        ? staffList.filter((s) => s.role.toUpperCase() === role.toUpperCase())
+        : staffList;
+
+    const employeeRows = filteredStaff.map((staff) => {
+      const empRecords = records.filter(
+        (r) =>
+          (r.employeeId && r.employeeId === staff.id) ||
+          (staff.userId && r.userId === staff.userId)
+      );
+      const empDeductions = deductions.filter((d) => d.employeeId === staff.id);
+
+      const empHolidays = holidaysInRange.filter(
+        (h) =>
+          h.appliesToAll ||
+          h.employeeId === staff.id ||
+          (!h.employeeId && h.department && staff.department.toLowerCase().includes(h.department.toLowerCase()))
+      );
+      const uniqueEmpHolDates = new Set(empHolidays.map((h) => new Date(h.date).toISOString().slice(0, 10)));
+      const holidayDays = uniqueEmpHolDates.size;
+      const empWorkingDays = Math.max(0, calendarDays - holidayDays);
+
+      const presentDays = empRecords.length;
+      const onTimeDays = empRecords.filter((r) => r.status === 'PRESENT').length;
+      const lateDays = empRecords.filter((r) => r.status === 'LATE').length;
+      const halfDays = empRecords.filter((r) => r.status === 'HALF_DAY').length;
+      const absentDays = Math.max(0, empWorkingDays - presentDays);
+      const totalWorkedMinutes = empRecords.reduce((s, r) => s + (r.totalMinutes || 0), 0);
+      const totalWorkedHours = Math.round((totalWorkedMinutes / 60) * 10) / 10;
+      const totalLateMinutes = empRecords.reduce((s, r) => s + (r.lateMinutes || 0), 0);
+      const totalPenaltyAmount = Math.round(
+        empRecords.reduce((s, r) => s + Number(r.penaltyAmount || 0), 0) * 100
+      ) / 100;
+      const waivedAmount = Math.round(
+        empRecords
+          .filter((r) => r.penaltyWaived)
+          .reduce((s, r) => s + Number(r.penaltyAmount || 0), 0) * 100
+      ) / 100;
+      const approvedDeductionAmount = Math.round(
+        empDeductions
+          .filter((d) => d.status === 'APPROVED' || d.status === 'APPLIED_TO_PAYROLL')
+          .reduce((s, d) => s + Number(d.penaltyAmount || 0), 0) * 100
+      ) / 100;
+
+      const shift = getEmployeeShiftConfig({
+        email: staff.email,
+        fullName: staff.fullName,
+        employeeId: staff.employeeCode,
+      });
+
+      return {
+        ...staff,
+        shiftTiming: shift.displayTiming,
+        calendarDays,
+        holidayDays,
+        workingDays: empWorkingDays,
+        presentDays,
+        onTimeDays,
+        lateDays,
+        halfDays,
+        absentDays,
+        attendancePct: empWorkingDays > 0 ? Math.round((presentDays / empWorkingDays) * 1000) / 10 : 0,
+        totalWorkedHours,
+        totalLateMinutes,
+        totalPenaltyAmount,
+        waivedAmount,
+        approvedDeductionAmount,
+        records: empRecords.map((r) => ({
+          id: r.id,
+          date: new Date(r.date).toISOString().slice(0, 10),
+          clockInTime: r.clockInTime,
+          clockOutTime: r.clockOutTime,
+          status: r.status,
+          lateMinutes: r.lateMinutes,
+          totalMinutes: r.totalMinutes || 0,
+          penaltyAmount: Number(r.penaltyAmount || 0),
+          penaltyWaived: r.penaltyWaived,
+          locationStatus: r.locationStatus,
+          workplaceName: r.workplaceLocation?.name || r.workplaceName || 'SAFAL Office',
+        })),
+      };
+    });
+
+    const dailyRecords = employeeRows.flatMap((emp) =>
+      emp.records.map((r) => ({
+        date: r.date,
+        employeeCode: emp.employeeCode,
+        fullName: emp.fullName,
+        department: emp.department,
+        designation: emp.designation,
+        role: emp.role,
+        wageType: emp.wageType,
+        status: r.status,
+        clockInTime: r.clockInTime
+          ? new Date(r.clockInTime).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hour12: true })
+          : '--',
+        clockOutTime: r.clockOutTime
+          ? new Date(r.clockOutTime).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hour12: true })
+          : '--',
+        workedHours: Math.round(((r.totalMinutes || 0) / 60) * 10) / 10,
+        lateMinutes: r.lateMinutes,
+        penaltyAmount: r.penaltyAmount,
+        penaltyWaived: r.penaltyWaived ? 'YES' : 'NO',
+        locationStatus: r.locationStatus,
+        workplaceName: r.workplaceName,
+      }))
+    );
+
+    const summary = {
+      startDate: startStr,
+      endDate: endStr,
+      calendarDays,
+      holidaysCount: holidaysInRange.length,
+      workingDays,
+      sundaysIncluded: true,
+      totalEmployees: employeeRows.length,
+      totalPresentLogs: employeeRows.reduce((s, e) => s + e.presentDays, 0),
+      totalOnTimeLogs: employeeRows.reduce((s, e) => s + e.onTimeDays, 0),
+      totalLateLogs: employeeRows.reduce((s, e) => s + e.lateDays, 0),
+      totalWorkedHours: Math.round(employeeRows.reduce((s, e) => s + e.totalWorkedHours, 0) * 10) / 10,
+      totalPenalties: Math.round(employeeRows.reduce((s, e) => s + e.totalPenaltyAmount, 0) * 100) / 100,
+      totalApprovedDeductions: Math.round(employeeRows.reduce((s, e) => s + e.approvedDeductionAmount, 0) * 100) / 100,
+    };
+
+    if (format === 'csv') {
+      const lines: string[] = [];
+      lines.push([`SAFAL EXPORT AND IMPORT PVT LTD - Attendance Report (${startStr} to ${endStr})`, `Dept: ${department}`, `WageType: ${wageType}`, `Role: ${role}`].map(escapeCsvCell).join(','));
+      lines.push('');
+      lines.push(['EMPLOYEE MONTHLY SUMMARY'].map(escapeCsvCell).join(','));
+      lines.push([
+        'Employee Code',
+        'Full Name',
+        'Department',
+        'Designation',
+        'Role',
+        'Wage Type',
+        'Shift Timing',
+        'Working Days',
+        'Present Days',
+        'On-Time Days',
+        'Late Days',
+        'Half Days',
+        'Absent Days',
+        'Attendance %',
+        'Worked Hours',
+        'Late Minutes',
+        'Penalty Generated (INR)',
+        'Waived (INR)',
+        'Approved Deduction (INR)',
+      ].map(escapeCsvCell).join(','));
+
+      for (const e of employeeRows) {
+        lines.push([
+          e.employeeCode,
+          e.fullName,
+          e.department,
+          e.designation,
+          e.role,
+          e.wageType,
+          e.shiftTiming,
+          e.workingDays,
+          e.presentDays,
+          e.onTimeDays,
+          e.lateDays,
+          e.halfDays,
+          e.absentDays,
+          `${e.attendancePct}%`,
+          e.totalWorkedHours,
+          e.totalLateMinutes,
+          e.totalPenaltyAmount,
+          e.waivedAmount,
+          e.approvedDeductionAmount,
+        ].map(escapeCsvCell).join(','));
+      }
+
+      lines.push('');
+      lines.push(['DAY-BY-DAY ATTENDANCE REGISTER'].map(escapeCsvCell).join(','));
+      lines.push([
+        'Date',
+        'Employee Code',
+        'Full Name',
+        'Department',
+        'Role',
+        'Wage Type',
+        'Status',
+        'Clock In (IST)',
+        'Clock Out (IST)',
+        'Worked Hours',
+        'Late Mins',
+        'Penalty (INR)',
+        'Waived',
+        'Location Status',
+        'Workplace',
+      ].map(escapeCsvCell).join(','));
+
+      for (const d of dailyRecords) {
+        lines.push([
+          d.date,
+          d.employeeCode,
+          d.fullName,
+          d.department,
+          d.role,
+          d.wageType,
+          d.status,
+          d.clockInTime,
+          d.clockOutTime,
+          d.workedHours,
+          d.lateMinutes,
+          d.penaltyAmount,
+          d.penaltyWaived,
+          d.locationStatus,
+          d.workplaceName,
+        ].map(escapeCsvCell).join(','));
+      }
+
+      const csvBody = '\uFEFF' + lines.join('\r\n');
+      res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+      res.setHeader('Content-Disposition', `attachment; filename="SAFAL_Attendance_${startStr}_to_${endStr}.csv"`);
+      return res.send(csvBody);
+    }
+
+    if (format === 'pdf') {
+      const doc = new PDFDocument({ margin: 32, size: 'A4', layout: 'landscape' });
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Disposition', `attachment; filename="SAFAL_Attendance_${startStr}_to_${endStr}.pdf"`);
+      doc.pipe(res);
+
+      doc.rect(0, 0, 842, 66).fill('#064D2B');
+      doc.fillColor('#FFFFFF').fontSize(15).font('Helvetica-Bold').text('SAFAL EXPORT AND IMPORT PVT LTD', 32, 16);
+      doc.fontSize(10).font('Helvetica').fillColor('#A7F3D0').text(`All-Employee Monthly Attendance Report (${startStr} to ${endStr}) · Filter: ${department} / ${wageType} / ${role}`, 32, 37);
+
+      doc.fillColor('#111827').fontSize(9).font('Helvetica-Bold');
+      doc.text(
+        `Employees: ${summary.totalEmployees}   |   Working Days: ${summary.workingDays}   |   Present Logs: ${summary.totalPresentLogs}   |   On-Time: ${summary.totalOnTimeLogs}   |   Late: ${summary.totalLateLogs}   |   Worked Hours: ${summary.totalWorkedHours}h   |   Approved Deductions: Rs. ${summary.totalApprovedDeductions}`,
+        32,
+        78
+      );
+
+      let y = 104;
+      const drawHeader = () => {
+        doc.rect(32, y, 778, 20).fill('#087A3E');
+        doc.fillColor('#FFFFFF').fontSize(8).font('Helvetica-Bold');
+        doc.text('Code', 36, y + 6, { width: 52 });
+        doc.text('Employee Name', 90, y + 6, { width: 130 });
+        doc.text('Department / Type', 222, y + 6, { width: 115 });
+        doc.text('Wage', 340, y + 6, { width: 50 });
+        doc.text('Present', 392, y + 6, { width: 45, align: 'right' });
+        doc.text('On-Time', 440, y + 6, { width: 48, align: 'right' });
+        doc.text('Late', 492, y + 6, { width: 40, align: 'right' });
+        doc.text('Absent', 535, y + 6, { width: 45, align: 'right' });
+        doc.text('Att %', 582, y + 6, { width: 45, align: 'right' });
+        doc.text('Hours', 630, y + 6, { width: 50, align: 'right' });
+        doc.text('Penalty(Rs)', 685, y + 6, { width: 58, align: 'right' });
+        doc.text('Approved(Rs)', 745, y + 6, { width: 60, align: 'right' });
+        y += 22;
+      };
+      drawHeader();
+
+      for (const e of employeeRows) {
+        if (y > 540) {
+          doc.addPage({ margin: 32, size: 'A4', layout: 'landscape' });
+          y = 40;
+          drawHeader();
+        }
+        doc.fillColor('#111827').fontSize(8).font('Helvetica');
+        doc.text(e.employeeCode, 36, y + 3, { width: 52 });
+        doc.text(e.fullName, 90, y + 3, { width: 130 });
+        doc.text(`${e.department} (${e.role})`, 222, y + 3, { width: 115 });
+        doc.text(e.wageType, 340, y + 3, { width: 50 });
+        doc.text(String(e.presentDays), 392, y + 3, { width: 45, align: 'right' });
+        doc.text(String(e.onTimeDays), 440, y + 3, { width: 48, align: 'right' });
+        doc.text(String(e.lateDays), 492, y + 3, { width: 40, align: 'right' });
+        doc.text(String(e.absentDays), 535, y + 3, { width: 45, align: 'right' });
+        doc.text(`${e.attendancePct}%`, 582, y + 3, { width: 45, align: 'right' });
+        doc.text(`${e.totalWorkedHours}h`, 630, y + 3, { width: 50, align: 'right' });
+        doc.text(String(e.totalPenaltyAmount), 685, y + 3, { width: 58, align: 'right' });
+        doc.text(String(e.approvedDeductionAmount), 745, y + 3, { width: 60, align: 'right' });
+        doc.moveTo(32, y + 17).lineTo(810, y + 17).strokeColor('#E5E7EB').stroke();
+        y += 18;
+      }
+
+      doc.end();
+      return;
+    }
+
+    return res.json({
+      summary,
+      filters: { department, wageType, role, employeeId },
+      holidays: holidaysInRange,
+      employees: employeeRows,
+      dailyRecords,
+    });
+  } catch (error: any) {
+    console.error('getAdminMonthlyAttendanceReport error:', error);
+    return res.status(500).json({ message: 'Failed to generate monthly attendance report', error: error.message });
+  }
+}
+
+/**
+ * GET /api/attendance/holidays
+ * List declared SAFAL holidays (Sundays are working days by default unless Admin declares a holiday)
+ */
+export async function getHolidays(req: AuthRequest, res: Response) {
+  try {
+    const { month } = req.query as Record<string, string>;
+    const where: any = {};
+    if (month && /^\d{4}-\d{2}$/.test(month)) {
+      const [y, m] = month.split('-').map(Number);
+      where.date = {
+        gte: new Date(Date.UTC(y, m - 1, 1)),
+        lte: new Date(Date.UTC(y, m, 0, 23, 59, 59, 999)),
+      };
+    }
+    const holidays = await prisma.attendanceHoliday.findMany({
+      where,
+      include: {
+        employee: { select: { id: true, employeeId: true, fullName: true, department: true } },
+      },
+      orderBy: [{ date: 'asc' }, { createdAt: 'desc' }],
+    });
+    return res.json({ holidays, sundaysIncludedByDefault: true });
+  } catch (error: any) {
+    return res.status(500).json({ message: 'Failed to load holidays', error: error.message });
+  }
+}
+
+/**
+ * POST /api/attendance/admin/holidays
+ * Declare custom holiday for specific employee(s), department, or all employees
+ */
+export async function createHoliday(req: AuthRequest, res: Response) {
+  try {
+    const {
+      date,
+      endDate,
+      name,
+      type = 'COMPANY_HOLIDAY',
+      description,
+      appliesToAll = false,
+      employeeIds,
+      employeeId,
+      department,
+    } = req.body;
+    if (!date || !name?.trim()) {
+      return res.status(400).json({ message: 'Holiday date and name are required' });
+    }
+
+    const startDt = new Date(`${String(date).slice(0, 10)}T00:00:00.000Z`);
+    const endDt = endDate ? new Date(`${String(endDate).slice(0, 10)}T00:00:00.000Z`) : startDt;
+    if (isNaN(startDt.getTime()) || isNaN(endDt.getTime()) || endDt < startDt) {
+      return res.status(400).json({ message: 'Valid holiday date range is required' });
+    }
+
+    const targetEmployeeIds: string[] = Array.isArray(employeeIds)
+      ? employeeIds.filter(Boolean)
+      : employeeId
+      ? [String(employeeId)]
+      : [];
+
+    if (!appliesToAll && targetEmployeeIds.length === 0 && !department?.trim()) {
+      return res.status(400).json({ message: 'Please select at least one employee or choose All Employees' });
+    }
+
+    const createdList: any[] = [];
+    const cur = new Date(startDt);
+    let safetyDays = 0;
+    while (cur <= endDt && safetyDays < 31) {
+      safetyDays++;
+      const curDate = new Date(cur);
+
+      if (appliesToAll) {
+        const existingAll = await prisma.attendanceHoliday.findFirst({
+          where: { date: curDate, appliesToAll: true },
+        });
+        const row = existingAll
+          ? await prisma.attendanceHoliday.update({
+              where: { id: existingAll.id },
+              data: {
+                name: name.trim(),
+                type: String(type).toUpperCase(),
+                description: description?.trim() || null,
+                createdById: req.user?.id || null,
+                createdByName: req.user?.name || 'Admin',
+              },
+              include: { employee: { select: { id: true, employeeId: true, fullName: true, department: true } } },
+            })
+          : await prisma.attendanceHoliday.create({
+              data: {
+                date: curDate,
+                name: name.trim(),
+                type: String(type).toUpperCase(),
+                description: description?.trim() || null,
+                appliesToAll: true,
+                employeeId: null,
+                department: null,
+                createdById: req.user?.id || null,
+                createdByName: req.user?.name || 'Admin',
+              },
+              include: { employee: { select: { id: true, employeeId: true, fullName: true, department: true } } },
+            });
+        createdList.push(row);
+      } else if (targetEmployeeIds.length > 0) {
+        for (const empId of targetEmployeeIds) {
+          const existingEmp = await prisma.attendanceHoliday.findFirst({
+            where: { date: curDate, employeeId: empId },
+          });
+          const row = existingEmp
+            ? await prisma.attendanceHoliday.update({
+                where: { id: existingEmp.id },
+                data: {
+                  name: name.trim(),
+                  type: String(type).toUpperCase(),
+                  description: description?.trim() || null,
+                  createdById: req.user?.id || null,
+                  createdByName: req.user?.name || 'Admin',
+                },
+                include: { employee: { select: { id: true, employeeId: true, fullName: true, department: true } } },
+              })
+            : await prisma.attendanceHoliday.create({
+                data: {
+                  date: curDate,
+                  name: name.trim(),
+                  type: String(type).toUpperCase(),
+                  description: description?.trim() || null,
+                  appliesToAll: false,
+                  employeeId: empId,
+                  department: null,
+                  createdById: req.user?.id || null,
+                  createdByName: req.user?.name || 'Admin',
+                },
+                include: { employee: { select: { id: true, employeeId: true, fullName: true, department: true } } },
+              });
+          createdList.push(row);
+        }
+      } else if (department?.trim()) {
+        const existingDept = await prisma.attendanceHoliday.findFirst({
+          where: { date: curDate, appliesToAll: false, department: department.trim(), employeeId: null },
+        });
+        const row = existingDept
+          ? await prisma.attendanceHoliday.update({
+              where: { id: existingDept.id },
+              data: {
+                name: name.trim(),
+                type: String(type).toUpperCase(),
+                description: description?.trim() || null,
+                createdById: req.user?.id || null,
+                createdByName: req.user?.name || 'Admin',
+              },
+            })
+          : await prisma.attendanceHoliday.create({
+              data: {
+                date: curDate,
+                name: name.trim(),
+                type: String(type).toUpperCase(),
+                description: description?.trim() || null,
+                appliesToAll: false,
+                employeeId: null,
+                department: department.trim(),
+                createdById: req.user?.id || null,
+                createdByName: req.user?.name || 'Admin',
+              },
+            });
+        createdList.push(row);
+      }
+
+      cur.setUTCDate(cur.getUTCDate() + 1);
+    }
+
+    await createAuditLog({
+      userId: req.user?.id,
+      userName: req.user?.name || 'Admin',
+      userRole: req.user?.role || 'ADMIN',
+      action: 'HOLIDAY_DECLARED',
+      entityType: 'ATTENDANCE_HOLIDAY',
+      entityId: createdList[0]?.id,
+      details: `Declared ${createdList.length} holiday entry(ies): "${name.trim()}" from ${date}${endDate ? ` to ${endDate}` : ''}`,
+      ipAddress: req.ip,
+    });
+
+    return res.status(201).json({
+      message: `${createdList.length} holiday(s) declared successfully.`,
+      holidays: createdList,
+    });
+  } catch (error: any) {
+    return res.status(500).json({ message: 'Failed to declare holiday', error: error.message });
+  }
+}
+
+/**
+ * DELETE /api/attendance/admin/holidays/:id
+ * Remove a declared holiday
+ */
+export async function deleteHoliday(req: AuthRequest, res: Response) {
+  try {
+    const existing = await prisma.attendanceHoliday.findUnique({ where: { id: req.params.id } });
+    if (!existing) return res.status(404).json({ message: 'Holiday not found' });
+
+    await prisma.attendanceHoliday.delete({ where: { id: req.params.id } });
+
+    await createAuditLog({
+      userId: req.user?.id,
+      userName: req.user?.name || 'Admin',
+      userRole: req.user?.role || 'ADMIN',
+      action: 'HOLIDAY_REMOVED',
+      entityType: 'ATTENDANCE_HOLIDAY',
+      entityId: existing.id,
+      details: `Removed declared holiday "${existing.name}" (${new Date(existing.date).toISOString().slice(0, 10)})`,
+      ipAddress: req.ip,
+    });
+
+    return res.json({ message: 'Holiday removed successfully' });
+  } catch (error: any) {
+    return res.status(500).json({ message: 'Failed to remove holiday', error: error.message });
   }
 }

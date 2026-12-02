@@ -10,6 +10,7 @@ import {
   generateNextInvoiceNumber,
   generateNextPaymentRef,
 } from './buyerController.js';
+import { syncSalesAttributionOnVerifiedTransaction } from './salesTeamController.js';
 
 export async function getInvoices(req: AuthRequest, res: Response) {
   try {
@@ -230,6 +231,13 @@ export async function createInvoice(req: AuthRequest, res: Response) {
         },
       });
       notifyLiveSync({ type: 'BUYER_UPDATED', entityId: resolvedBuyer.id });
+      await syncSalesAttributionOnVerifiedTransaction({
+        buyerId: resolvedBuyer.id,
+        invoiceId: invoice.id,
+        invoiceNumber: invoice.invoiceNumber,
+        amount: grandTotal,
+        actorName: req.user?.name,
+      });
     }
 
     if (req.user) {
@@ -341,6 +349,14 @@ export async function recordInvoicePayment(req: AuthRequest, res: Response) {
 
     if (invoice.buyerId) {
       notifyLiveSync({ type: 'BUYER_UPDATED', entityId: invoice.buyerId });
+      await syncSalesAttributionOnVerifiedTransaction({
+        buyerId: invoice.buyerId,
+        invoiceId: invoice.id,
+        invoiceNumber: invoice.invoiceNumber,
+        amount: addition,
+        isPaymentOnly: true,
+        actorName: req.user?.name,
+      });
     }
 
     if (req.user) {
