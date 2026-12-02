@@ -775,7 +775,7 @@ export const LiveTrackingPage: React.FC<LiveTrackingPageProps> = ({
             </div>
 
             <div className="p-3.5 rounded-xl bg-gray-50 border border-gray-200 space-y-2.5">
-              <div className="flex items-center justify-between text-xs border-b border-gray-200 pb-2">
+              <div className={`flex items-center justify-between text-xs ${isAdmin ? 'border-b border-gray-200 pb-2' : ''}`}>
                 <span className="font-bold text-gray-700">Driver Name &amp; Phone:</span>
                 <span className="font-black text-gray-900 font-mono flex items-center gap-1">
                   <Phone size={12} className="text-[#0C831F]" />
@@ -783,54 +783,54 @@ export const LiveTrackingPage: React.FC<LiveTrackingPageProps> = ({
                 </span>
               </div>
 
-              <div>
-                <label className="block text-[10px] font-bold text-gray-500 uppercase mb-1">
-                  Driver Mobile Live Tracking Link (No login required)
-                </label>
-                {drawerTrip.trackingTokens?.[0]?.token ? (
-                  <div className="flex flex-col gap-2">
-                    <div className="p-2 rounded-lg bg-white border border-gray-300 font-mono text-[10px] text-gray-700 break-all select-all">
-                      {buildDriverTrackingUrl(drawerTrip.trackingTokens[0].token)}
-                    </div>
+              {isAdmin && (
+                <div>
+                  <label className="block text-[10px] font-bold text-gray-500 uppercase mb-1">
+                    Driver Mobile Live Tracking Link (No login required)
+                  </label>
+                  {drawerTrip.trackingTokens?.[0]?.token ? (
+                    <div className="flex flex-col gap-2">
+                      <div className="p-2 rounded-lg bg-white border border-gray-300 font-mono text-[10px] text-gray-700 break-all select-all">
+                        {buildDriverTrackingUrl(drawerTrip.trackingTokens[0].token)}
+                      </div>
 
-                    <div className="flex items-center gap-1.5 flex-wrap">
-                      <button
-                        type="button"
-                        onClick={() => handleCopyLink(drawerTrip.trackingTokens[0].token)}
-                        className="px-2.5 py-1.5 rounded-lg bg-[#0C831F] hover:bg-[#096b19] text-white font-bold text-[11px] inline-flex items-center gap-1 shadow-xs cursor-pointer"
-                      >
-                        {copiedToken ? <Check size={12} /> : <Copy size={12} />}
-                        {copiedToken ? 'Copied' : 'Copy Link'}
-                      </button>
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <button
+                          type="button"
+                          onClick={() => handleCopyLink(drawerTrip.trackingTokens[0].token)}
+                          className="px-2.5 py-1.5 rounded-lg bg-[#0C831F] hover:bg-[#096b19] text-white font-bold text-[11px] inline-flex items-center gap-1 shadow-xs cursor-pointer"
+                        >
+                          {copiedToken ? <Check size={12} /> : <Copy size={12} />}
+                          {copiedToken ? 'Copied' : 'Copy Link'}
+                        </button>
 
-                      <button
-                        type="button"
-                        onClick={() =>
-                          handleShareWhatsApp(
-                            drawerTrip.trackingTokens[0].token,
-                            drawerTrip.driverPhone,
-                            drawerTrip.vehicleNumber,
-                            drawerTrip.tripNumber,
-                            drawerTrip.originName,
-                            drawerTrip.destName
-                          )
-                        }
-                        className="px-2.5 py-1.5 rounded-lg bg-[#25D366] hover:bg-[#1EBE5D] text-gray-950 font-black text-[11px] inline-flex items-center gap-1 shadow-xs cursor-pointer"
-                      >
-                        <Share2 size={12} /> Share WhatsApp
-                      </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleShareWhatsApp(
+                              drawerTrip.trackingTokens[0].token,
+                              drawerTrip.driverPhone,
+                              drawerTrip.vehicleNumber,
+                              drawerTrip.tripNumber,
+                              drawerTrip.originName,
+                              drawerTrip.destName
+                            )
+                          }
+                          className="px-2.5 py-1.5 rounded-lg bg-[#25D366] hover:bg-[#1EBE5D] text-gray-950 font-black text-[11px] inline-flex items-center gap-1 shadow-xs cursor-pointer"
+                        >
+                          <Share2 size={12} /> Share WhatsApp
+                        </button>
 
-                      <a
-                        href={`/track/${drawerTrip.trackingTokens[0].token}`}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="px-2.5 py-1.5 rounded-lg bg-gray-100 hover:bg-gray-200 text-gray-700 font-bold text-[11px] inline-flex items-center gap-1"
-                        title="Open Driver Page on this environment for testing"
-                      >
-                        <ExternalLink size={12} /> Open Test
-                      </a>
+                        <a
+                          href={`/track/${drawerTrip.trackingTokens[0].token}`}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="px-2.5 py-1.5 rounded-lg bg-gray-100 hover:bg-gray-200 text-gray-700 font-bold text-[11px] inline-flex items-center gap-1"
+                          title="Open Driver Page on this environment for testing"
+                        >
+                          <ExternalLink size={12} /> Open Test
+                        </a>
 
-                      {isAdmin && (
                         <button
                           type="button"
                           onClick={() => handleRegenerateToken(drawerTrip.id)}
@@ -838,13 +838,11 @@ export const LiveTrackingPage: React.FC<LiveTrackingPageProps> = ({
                         >
                           Regenerate
                         </button>
-                      )}
+                      </div>
                     </div>
-                  </div>
-                ) : (
-                  <div className="flex items-center justify-between">
-                    <span className="text-gray-400 text-xs">No active driver tracking link</span>
-                    {isAdmin && (
+                  ) : (
+                    <div className="flex items-center justify-between">
+                      <span className="text-gray-400 text-xs">No active driver tracking link</span>
                       <button
                         type="button"
                         onClick={() => handleRegenerateToken(drawerTrip.id)}
@@ -852,10 +850,10 @@ export const LiveTrackingPage: React.FC<LiveTrackingPageProps> = ({
                       >
                         Generate Link
                       </button>
-                    )}
-                  </div>
-                )}
-              </div>
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
 
             {drawerTrip.purchaseOrder && (

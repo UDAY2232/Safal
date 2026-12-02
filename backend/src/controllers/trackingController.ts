@@ -344,10 +344,11 @@ export async function getActiveTrips(req: AuthRequest, res: Response) {
 
       return {
         ...t,
+        trackingTokens: user?.role === 'VENDOR' ? [] : t.trackingTokens,
         condition: liveCondition,
         remainingKm,
         remainingMin,
-        activeToken: t.trackingTokens[0]?.token || null,
+        activeToken: user?.role === 'VENDOR' ? null : (t.trackingTokens[0]?.token || null),
         routeGeometry: t.routeGeometry ? JSON.parse(t.routeGeometry) : null,
       };
     });
@@ -419,6 +420,7 @@ export async function getTripById(req: AuthRequest, res: Response) {
 
     return res.json({
       ...trip,
+      trackingTokens: user?.role === 'VENDOR' ? [] : trip.trackingTokens,
       routeGeometry: trip.routeGeometry ? JSON.parse(trip.routeGeometry) : null,
     });
   } catch (error: any) {
