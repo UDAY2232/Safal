@@ -391,7 +391,9 @@ export const DriverMobileTrackingPage: React.FC<DriverMobileTrackingPageProps> =
         <div className="mt-5 p-3.5 rounded-lg bg-white border border-[#CFD8DC] text-xs text-[#546E7A] max-w-sm w-full text-left">
           <div className="font-semibold text-[#263238] mb-1">Assistance Required?</div>
           <div>Contact SAFAL Dispatch Control Desk:</div>
-          <div className="text-[#075B3B] font-bold text-sm mt-0.5">+91 7780904070</div>
+          <a href="tel:+919346790251" className="text-[#075B3B] font-bold text-sm mt-0.5 inline-block hover:underline">
+            +91 93467 90251
+          </a>
         </div>
       </div>
     );
@@ -979,8 +981,8 @@ export const DriverMobileTrackingPage: React.FC<DriverMobileTrackingPageProps> =
           <div className="flex items-center gap-1.5">
             <Phone size={13} className="text-[#075B3B]" />
             <span>SAFAL 24x7 Logistics Control Desk:</span>
-            <a href="tel:+917780904070" className="text-[#075B3B] font-bold hover:underline">
-              +91 7780904070
+            <a href="tel:+919346790251" className="text-[#075B3B] font-bold hover:underline">
+              +91 93467 90251
             </a>
           </div>
           <div className="text-[10px] text-[#546E7A]">
