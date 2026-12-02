@@ -10,6 +10,66 @@ function round2(val: number): number {
   return Math.round((Number(val || 0) + Number.EPSILON) * 100) / 100;
 }
 
+export const BUYER_SAFAL_CHARGE_PERCENT = 3;
+
+/**
+ * Applies the internal SAFAL buyer charge (default 3%) directly into each line item's unit rate & amount
+ * so that qty * rate === amount and sum(items.amount) === subtotal hold cleanly with zero separate 3% line visible to the buyer.
+ */
+export function computeBuyerItemsWithSafalCharge(
+  rawItems: any[],
+  chargePercent: number = BUYER_SAFAL_CHARGE_PERCENT
+) {
+  const factor = 1 + Number(chargePercent || 0) / 100;
+  let baseSubtotal = 0;
+  let billedSubtotal = 0;
+
+  const parsedItems = rawItems.map((it: any) => {
+    const quantity = Number(it.quantity || 0);
+    const baseRate = Number(it.rate || 0);
+    if (quantity <= 0 || baseRate < 0) {
+      throw new Error('All items must have positive quantity and valid rate');
+    }
+    const baseAmount = round2(quantity * baseRate);
+    const billedRate = round2(baseRate * factor);
+    const billedAmount = round2(quantity * billedRate);
+
+    baseSubtotal = round2(baseSubtotal + baseAmount);
+    billedSubtotal = round2(billedSubtotal + billedAmount);
+
+    const { fruitName, variety } = extractFruitAndVariety(
+      it.description || it.fruitName || 'Fresh Fruits',
+      it.fruitName,
+      it.variety
+    );
+    const description = it.description?.trim() || `${fruitName}${variety ? ` (${variety})` : ''}`;
+
+    return {
+      description,
+      fruitName,
+      variety,
+      hsnCode: it.hsnCode || '08081000',
+      quantity,
+      unit: String(it.unit || 'BOX').toUpperCase(),
+      weightKg: it.weightKg ? Number(it.weightKg) : null,
+      baseRate,
+      baseAmount,
+      rate: billedRate,
+      amount: billedAmount,
+    };
+  });
+
+  const safalMarkupAmount = round2(billedSubtotal - baseSubtotal);
+
+  return {
+    parsedItems,
+    baseSubtotal,
+    safalMarkupRate: Number(chargePercent || 0),
+    safalMarkupAmount,
+    billedSubtotal,
+  };
+}
+
 export function extractFruitAndVariety(
   description: string,
   explicitFruit?: string | null,
@@ -116,6 +176,9 @@ export interface NormalizedTransaction {
   totalBoxes: number;
   totalWeightKg: number;
   subtotal: number;
+  baseSubtotal?: number | null;
+  safalMarkupRate?: number;
+  safalMarkupAmount?: number;
   taxRate: number;
   taxAmount: number;
   freightShipping: number;
@@ -160,6 +223,7 @@ export interface LedgerFilter {
   fruit?: string;
   paymentStatus?: string;
   billNumber?: string;
+  includeInternal?: boolean;
 }
 
 /**
@@ -280,6 +344,13 @@ export async function buildBuyerLedger(buyerId: string, filter?: LedgerFilter) {
       totalBoxes: items.reduce((s, i) => s + (i.boxes || i.quantity), 0),
       totalWeightKg: items.reduce((s, i) => s + i.weightKg, 0),
       subtotal: round2(Number(inv.subtotal || 0)),
+      ...(filter?.includeInternal
+        ? {
+            baseSubtotal: inv.baseSubtotal !== null && inv.baseSubtotal !== undefined ? round2(Number(inv.baseSubtotal)) : round2(Number(inv.subtotal || 0)),
+            safalMarkupRate: Number(inv.safalMarkupRate || 0),
+            safalMarkupAmount: round2(Number(inv.safalMarkupAmount || 0)),
+          }
+        : {}),
       taxRate: Number(inv.taxRate || 0),
       taxAmount: round2(Number(inv.taxAmount || 0)),
       freightShipping: round2(Number(inv.freightShipping || 0)),
@@ -793,7 +864,16 @@ export async function getMyBuyerBillById(req: AuthRequest, res: Response) {
       return res.status(404).json({ error: 'Bill / Invoice not found or unauthorized' });
     }
 
-    return res.json({ bill: invoice });
+    // Never expose internal SAFAL markup breakdown to Buyer accounts
+    const {
+      baseSubtotal: _bs,
+      safalMarkupRate: _mr,
+      safalMarkupAmount: _ma,
+      ...buyerSafeInvoice
+    } = invoice as any;
+    buyerSafeInvoice.items = (invoice.items || []).map(({ baseRate: _br, baseAmount: _ba, ...rest }: any) => rest);
+
+    return res.json({ bill: buyerSafeInvoice });
   } catch (err: any) {
     return res.status(500).json({ error: err.message || 'Failed to load invoice details' });
   }
@@ -1044,6 +1124,7 @@ export async function getBuyerDetailAdmin(req: AuthRequest, res: Response) {
     const ledger = await buildBuyerLedger(req.params.id, {
       fromDate: fromDate as string | undefined,
       toDate: toDate as string | undefined,
+      includeInternal: true,
     });
     if (!ledger) return res.status(404).json({ error: 'Buyer not found' });
 
@@ -1506,30 +1587,13 @@ export async function recordBuyerSaleAdmin(req: AuthRequest, res: Response) {
     const buyer = await prisma.buyerProfile.findUnique({ where: { id: buyerId } });
     if (!buyer) return res.status(404).json({ error: 'Selected buyer not found' });
 
-    const parsedItems = items.map((it: any) => {
-      const quantity = Number(it.quantity || 0);
-      const rate = Number(it.rate || 0);
-      if (quantity <= 0 || rate < 0) {
-        throw new Error('All items must have positive quantity and valid rate');
-      }
-      const fruitName = String(it.fruitName || it.description || 'Fresh Fruits').trim();
-      const variety = String(it.variety || 'Grade A').trim();
-      const description = it.description?.trim() || `${fruitName}${variety ? ` (${variety})` : ''}`;
-      const amount = round2(quantity * rate);
-      return {
-        description,
-        fruitName,
-        variety,
-        hsnCode: it.hsnCode || '08081000',
-        quantity,
-        unit: String(it.unit || 'BOX').toUpperCase(),
-        weightKg: it.weightKg ? Number(it.weightKg) : null,
-        rate,
-        amount,
-      };
-    });
-
-    const subtotal = round2(parsedItems.reduce((s, i) => s + i.amount, 0));
+    const {
+      parsedItems,
+      baseSubtotal,
+      safalMarkupRate,
+      safalMarkupAmount,
+      billedSubtotal: subtotal,
+    } = computeBuyerItemsWithSafalCharge(items, BUYER_SAFAL_CHARGE_PERCENT);
     const numTaxRate = Number(taxRate || 0);
     const taxAmount = round2((subtotal * numTaxRate) / 100);
     const freight = round2(Number(freightShipping || 0));
@@ -1560,6 +1624,9 @@ export async function recordBuyerSaleAdmin(req: AuthRequest, res: Response) {
           invoiceDate: invDateObj,
           dueDate: dueDateObj,
           linkedPoNumber: linkedPoNumber?.trim() || null,
+          baseSubtotal,
+          safalMarkupRate,
+          safalMarkupAmount,
           subtotal,
           taxRate: numTaxRate,
           taxAmount,
@@ -1622,7 +1689,7 @@ export async function recordBuyerSaleAdmin(req: AuthRequest, res: Response) {
       action: 'BUYER_SALE_RECORDED',
       entityType: 'INVOICE',
       entityId: created.invoice.id,
-      details: `Recorded sale ${created.invoice.invoiceNumber} for ${buyer.buyerCode} (${buyer.businessName}) · Total: ₹${grandTotal} · Paid: ₹${paid}`,
+      details: `Recorded sale ${created.invoice.invoiceNumber} for ${buyer.buyerCode} (${buyer.businessName}) · Base: ₹${baseSubtotal} | +${safalMarkupRate}% SAFAL Charge: ₹${safalMarkupAmount} | Buyer Total: ₹${grandTotal} · Paid: ₹${paid}`,
       ipAddress: req.ip,
     });
 
@@ -1776,6 +1843,7 @@ export async function getAllBuyerTransactionsAdmin(req: AuthRequest, res: Respon
         fromDate: fromDate as string | undefined,
         toDate: toDate as string | undefined,
         paymentStatus: paymentStatus as string | undefined,
+        includeInternal: true,
       });
       if (!ledger) continue;
       for (const tx of ledger.transactions) {

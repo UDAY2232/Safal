@@ -4,6 +4,8 @@ import { AuthRequest } from '../middleware/auth.js';
 import { createAuditLog } from '../services/auditService.js';
 import { notifyLiveSync } from '../services/liveSyncService.js';
 import {
+  BUYER_SAFAL_CHARGE_PERCENT,
+  computeBuyerItemsWithSafalCharge,
   extractFruitAndVariety,
   generateNextInvoiceNumber,
   generateNextPaymentRef,
@@ -150,35 +152,28 @@ export async function createInvoice(req: AuthRequest, res: Response) {
     // Auto-generate collision-safe invoice number (e.g. INV/SF/2026/001)
     const invoiceNumber = await generateNextInvoiceNumber(prisma);
 
-    // Calculate line item totals
-    let subtotal = 0;
-    const parsedItems = items.map((item: any) => {
-      const qty = Number(item.quantity || 1);
-      const rate = Number(item.rate || 0);
-      const lineAmount = qty * rate;
-      subtotal += lineAmount;
-      const { fruitName, variety } = extractFruitAndVariety(
-        item.description || item.fruitName || 'Fruit Consignment Item',
-        item.fruitName,
-        item.variety
-      );
-      return {
-        description: item.description || `${fruitName}${variety ? ` (${variety})` : ''}`,
-        fruitName,
-        variety,
-        hsnCode: item.hsnCode || '08081000',
-        quantity: qty,
-        unit: item.unit || 'BOX',
-        weightKg: item.weightKg ? Number(item.weightKg) : null,
-        rate: rate,
-        amount: lineAmount,
-      };
-    });
+    // Calculate line item totals (automatically bake 3% SAFAL charge into registered Buyer invoices)
+    const chargePercent = resolvedBuyer ? BUYER_SAFAL_CHARGE_PERCENT : 0;
+    const {
+      parsedItems,
+      baseSubtotal,
+      safalMarkupRate,
+      safalMarkupAmount,
+      billedSubtotal: subtotal,
+    } = computeBuyerItemsWithSafalCharge(
+      items.map((item: any) => ({
+        ...item,
+        description: item.description || item.fruitName || 'Fruit Consignment Item',
+        quantity: Number(item.quantity || 1),
+        rate: Number(item.rate || 0),
+      })),
+      chargePercent
+    );
 
     const parsedTaxRate = Number(taxRate || 0);
-    const taxAmount = (subtotal * parsedTaxRate) / 100;
+    const taxAmount = Math.round(((subtotal * parsedTaxRate) / 100 + Number.EPSILON) * 100) / 100;
     const parsedFreight = Number(freightShipping || 0);
-    const grandTotal = subtotal + taxAmount + parsedFreight;
+    const grandTotal = Math.round((subtotal + taxAmount + parsedFreight + Number.EPSILON) * 100) / 100;
 
     const invDate = invoiceDate ? new Date(invoiceDate) : new Date();
     const dDate = dueDate ? new Date(dueDate) : new Date(Date.now() + 15 * 86400000);
@@ -198,6 +193,9 @@ export async function createInvoice(req: AuthRequest, res: Response) {
         invoiceDate: invDate,
         dueDate: dDate,
         linkedPoNumber,
+        baseSubtotal: resolvedBuyer ? baseSubtotal : null,
+        safalMarkupRate,
+        safalMarkupAmount,
         subtotal,
         taxRate: parsedTaxRate,
         taxAmount,

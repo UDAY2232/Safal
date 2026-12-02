@@ -4,6 +4,8 @@ import { AuthRequest } from '../middleware/auth.js';
 import { createAuditLog } from '../services/auditService.js';
 import { notifyLiveSync } from '../services/liveSyncService.js';
 import {
+  BUYER_SAFAL_CHARGE_PERCENT,
+  computeBuyerItemsWithSafalCharge,
   extractFruitAndVariety,
   generateNextInvoiceNumber,
   generateNextPaymentRef,
@@ -738,35 +740,47 @@ export async function createSellerOrder(req: AuthRequest, res: Response) {
           },
         });
 
+    let effectiveOrderValue = numOrderValue;
+    let effectiveDue = numDue;
+    let computedItemsForOrder: any[] | undefined = items && Array.isArray(items) && items.length > 0 ? items : undefined;
+
     let resolvedInvoiceId = linkedInvoiceId || null;
     if (matchedBuyer && !resolvedInvoiceId) {
       const invNumber = await generateNextInvoiceNumber(prisma);
-      const invItems =
+      const rawInvItems =
         items && Array.isArray(items) && items.length > 0
-          ? items.map((item: any) => {
-              const { fruitName, variety } = extractFruitAndVariety(item.fruitName, item.fruitName, item.variety);
-              return {
-                description: item.fruitName,
-                fruitName,
-                variety,
-                quantity: Number(item.quantity) || 1,
-                unit: item.unit || 'BOX',
-                weightKg: item.weightKg ? Number(item.weightKg) : null,
-                rate: Number(item.rate) || 0,
-                amount: Number(item.amount) || Number(item.quantity || 1) * Number(item.rate || 0),
-              };
-            })
+          ? items.map((item: any) => ({
+              description: item.fruitName,
+              fruitName: item.fruitName,
+              variety: item.variety,
+              quantity: Number(item.quantity) || 1,
+              unit: item.unit || 'BOX',
+              weightKg: item.weightKg ? Number(item.weightKg) : null,
+              rate: Number(item.rate) || Number(item.amount || 0) / Math.max(1, Number(item.quantity || 1)),
+            }))
           : [
               {
                 description: fruitNames || 'Assorted Fresh Fruits',
-                ...extractFruitAndVariety(fruitNames || 'Assorted Fresh Fruits'),
                 quantity: Number(totalQuantityKg) || 1,
                 unit: 'KG',
                 weightKg: Number(totalQuantityKg) || 1,
                 rate: numOrderValue / Math.max(1, Number(totalQuantityKg) || 1),
-                amount: numOrderValue,
               },
             ];
+
+      const {
+        parsedItems: billedItems,
+        baseSubtotal,
+        safalMarkupRate,
+        safalMarkupAmount,
+        billedSubtotal,
+      } = computeBuyerItemsWithSafalCharge(rawInvItems, BUYER_SAFAL_CHARGE_PERCENT);
+
+      effectiveOrderValue = billedSubtotal;
+      effectiveDue = Math.max(0, effectiveOrderValue - numPaid);
+      if (computedItemsForOrder) {
+        computedItemsForOrder = billedItems;
+      }
 
       const invDate = orderDate ? new Date(orderDate) : new Date();
       const createdInv = await prisma.invoice.create({
@@ -782,19 +796,22 @@ export async function createSellerOrder(req: AuthRequest, res: Response) {
           invoiceDate: invDate,
           dueDate: new Date(invDate.getTime() + 15 * 86400000),
           linkedPoNumber: orderNumber,
-          subtotal: numOrderValue,
+          baseSubtotal,
+          safalMarkupRate,
+          safalMarkupAmount,
+          subtotal: effectiveOrderValue,
           taxRate: 0,
           taxAmount: 0,
           freightShipping: 0,
-          grandTotal: numOrderValue,
+          grandTotal: effectiveOrderValue,
           amountPaid: numPaid,
-          balanceDue: numDue,
-          status: numDue <= 0.01 ? 'PAID' : numPaid > 0 ? 'PARTIALLY_PAID' : 'PENDING',
+          balanceDue: effectiveDue,
+          status: effectiveDue <= 0.01 ? 'PAID' : numPaid > 0 ? 'PARTIALLY_PAID' : 'PENDING',
           paymentTerms: 'Net 15 Days',
           notes: notes || `Field Order #${orderNumber}`,
           createdById: userId || null,
           createdByName: req.user?.name || 'Field Staff',
-          items: { create: invItems },
+          items: { create: billedItems },
         },
       });
       resolvedInvoiceId = createdInv.id;
@@ -811,19 +828,19 @@ export async function createSellerOrder(req: AuthRequest, res: Response) {
         orderDate: orderDate ? new Date(orderDate) : new Date(),
         fruitNames: fruitNames || (items && items.length > 0 ? items.map((i: any) => i.fruitName).join(', ') : 'Assorted Fresh Fruits'),
         totalQuantityKg: Number(totalQuantityKg) || 1,
-        orderValue: numOrderValue,
+        orderValue: effectiveOrderValue,
         paidAmount: numPaid,
-        dueAmount: numDue,
-        paymentStatus: numDue === 0 ? 'PAID' : numPaid > 0 ? 'PARTIAL' : 'PENDING',
+        dueAmount: effectiveDue,
+        paymentStatus: effectiveDue <= 0.01 ? 'PAID' : numPaid > 0 ? 'PARTIAL' : 'PENDING',
         orderStatus: orderStatus || 'COMPLETED',
         linkedPoId: linkedPoId || null,
         linkedInvoiceId: resolvedInvoiceId,
         isVerified: true,
         verifiedById: userId || null,
         notes: notes || null,
-        items: items && Array.isArray(items) && items.length > 0
+        items: computedItemsForOrder
           ? {
-              create: items.map((item: any) => {
+              create: computedItemsForOrder.map((item: any) => {
                 const { fruitName, variety } = extractFruitAndVariety(item.fruitName, item.fruitName, item.variety);
                 return {
                   fruitName,
@@ -863,7 +880,7 @@ export async function createSellerOrder(req: AuthRequest, res: Response) {
         data: {
           userId: matchedBuyer.userId,
           title: `New Purchase Recorded (${order.orderNumber})`,
-          message: `Order #${order.orderNumber} worth ₹${numOrderValue.toLocaleString('en-IN')} has been recorded. Outstanding: ₹${numDue.toLocaleString('en-IN')}.`,
+          message: `Order #${order.orderNumber} worth ₹${effectiveOrderValue.toLocaleString('en-IN')} has been recorded. Outstanding: ₹${effectiveDue.toLocaleString('en-IN')}.`,
           type: 'INFO',
           linkUrl: '/buyer/purchases',
         },

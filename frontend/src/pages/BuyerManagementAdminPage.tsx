@@ -1268,7 +1268,14 @@ export const BuyerManagementAdminPage: React.FC<BuyerManagementAdminPageProps> =
                       <td className="px-3 py-2.5 text-gray-600 whitespace-nowrap">{fmtDate(t.date)}</td>
                       <td className="px-3 py-2.5 max-w-[180px] truncate">{t.fruitsSummary}</td>
                       <td className="px-3 py-2.5 text-right">{t.totalBoxes}</td>
-                      <td className="px-3 py-2.5 text-right font-bold">{fmtCurrency(t.totalAmount)}</td>
+                      <td className="px-3 py-2.5 text-right">
+                        <div className="font-bold">{fmtCurrency(t.totalAmount)}</div>
+                        {Number(t.safalMarkupAmount || 0) > 0 && (
+                          <div className="text-[10px] text-emerald-800 whitespace-nowrap">
+                            Base {fmtCurrency(t.baseSubtotal)} + 3% ({fmtCurrency(t.safalMarkupAmount)})
+                          </div>
+                        )}
+                      </td>
                       <td className="px-3 py-2.5 text-right text-emerald-700 font-semibold">{fmtCurrency(t.amountPaid)}</td>
                       <td className="px-3 py-2.5 text-right text-red-700 font-bold">{fmtCurrency(t.outstandingBalance)}</td>
                       <td className="px-3 py-2.5">
@@ -1395,7 +1402,14 @@ export const BuyerManagementAdminPage: React.FC<BuyerManagementAdminPageProps> =
                       <td className="px-3 py-2.5 font-semibold text-gray-800">{inv.buyer?.businessName || inv.partyName}</td>
                       <td className="px-3 py-2.5 text-gray-600">{fmtDate(inv.invoiceDate)}</td>
                       <td className="px-3 py-2.5 text-gray-600">{fmtDate(inv.dueDate)}</td>
-                      <td className="px-3 py-2.5 text-right font-bold">{fmtCurrency(inv.grandTotal)}</td>
+                      <td className="px-3 py-2.5 text-right">
+                        <div className="font-bold">{fmtCurrency(inv.grandTotal)}</div>
+                        {Number(inv.safalMarkupAmount || 0) > 0 && (
+                          <div className="text-[10px] text-emerald-800 whitespace-nowrap">
+                            Base {fmtCurrency(inv.baseSubtotal)} + 3% ({fmtCurrency(inv.safalMarkupAmount)})
+                          </div>
+                        )}
+                      </td>
                       <td className="px-3 py-2.5 text-right text-emerald-700 font-semibold">{fmtCurrency(inv.amountPaid)}</td>
                       <td className="px-3 py-2.5 text-right text-red-700 font-bold">{fmtCurrency(inv.balanceDue)}</td>
                       <td className="px-3 py-2.5">
@@ -2544,7 +2558,7 @@ export const BuyerManagementAdminPage: React.FC<BuyerManagementAdminPageProps> =
                     <option value="CRATE">CRATE</option>
                     <option value="TON">TON</option>
                   </select>
-                  <input required type="number" step="0.01" placeholder="Rate ₹" value={it.rate} onChange={(e) => {
+                  <input required type="number" step="0.01" placeholder="Base Rate ₹" value={it.rate} onChange={(e) => {
                     const arr = [...saleForm.items]; arr[idx].rate = e.target.value; setSaleForm({ ...saleForm, items: arr });
                   }} className="col-span-2 border border-gray-300 rounded px-2 py-1 bg-white" />
                   {saleForm.items.length > 1 && (
@@ -2555,6 +2569,44 @@ export const BuyerManagementAdminPage: React.FC<BuyerManagementAdminPageProps> =
                 </div>
               ))}
             </div>
+
+            {(() => {
+              const r2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
+              const baseSub = r2(saleForm.items.reduce((s, it) => s + Number(it.quantity || 0) * Number(it.rate || 0), 0));
+              const billedSub = r2(
+                saleForm.items.reduce((s, it) => {
+                  const qty = Number(it.quantity || 0);
+                  const billedRate = r2(Number(it.rate || 0) * 1.03);
+                  return s + r2(qty * billedRate);
+                }, 0)
+              );
+              const safalCharge = r2(billedSub - baseSub);
+              const taxAmt = r2((billedSub * Number(saleForm.taxRate || 0)) / 100);
+              const freight = r2(Number(saleForm.freightShipping || 0));
+              const buyerGrandTotal = r2(billedSub + taxAmt + freight);
+              return (
+                <div className="bg-amber-50/70 border border-amber-200 rounded-lg p-3 space-y-1 text-xs">
+                  <div className="flex justify-between text-gray-700">
+                    <span>Base Order Value (Entered Rate):</span>
+                    <strong>{fmtCurrency(baseSub)}</strong>
+                  </div>
+                  <div className="flex justify-between text-[#064D2B] font-semibold">
+                    <span>+ 3% SAFAL Buyer Charge (Baked into unit rate, hidden from Buyer):</span>
+                    <span>+{fmtCurrency(safalCharge)}</span>
+                  </div>
+                  {taxAmt > 0 && (
+                    <div className="flex justify-between text-gray-600">
+                      <span>GST ({saleForm.taxRate}% on Buyer Subtotal):</span>
+                      <span>{fmtCurrency(taxAmt)}</span>
+                    </div>
+                  )}
+                  <div className="flex justify-between text-sm font-extrabold text-gray-900 border-t border-amber-200 pt-1">
+                    <span>Final Buyer Bill Total (Shown directly to Buyer):</span>
+                    <span>{fmtCurrency(buyerGrandTotal)}</span>
+                  </div>
+                </div>
+              );
+            })()}
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div>
