@@ -429,6 +429,8 @@ export const api = {
     request<any>(`/tracking/trips/${id}/regenerate-token`, { method: 'POST' }),
   verifyTruckTripDelivery: (id: string, proofId?: string) =>
     request<any>(`/tracking/trips/${id}/verify-delivery`, { method: 'POST', body: JSON.stringify({ proofId }) }),
+  removeTruckTripFromMap: (id: string) =>
+    request<any>(`/tracking/trips/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   searchTrackingLocations: (query: string) =>
     request<any[]>(`/tracking/search-locations?q=${encodeURIComponent(query)}`),
   calculateTrackingRoute: (data: { originLat: number; originLng: number; destLat: number; destLng: number }) =>

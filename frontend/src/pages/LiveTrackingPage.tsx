@@ -19,6 +19,7 @@ import {
   X,
   ChevronRight,
   Check,
+  Trash2,
 } from 'lucide-react';
 import { api } from '../services/api';
 import { MapboxTruckMap, TripMapItem } from '../components/tracking/MapboxTruckMap';
@@ -40,8 +41,10 @@ export const LiveTrackingPage: React.FC<LiveTrackingPageProps> = ({
 }) => {
   const { user } = useAuth();
   const isAdmin = user?.role === 'ADMIN' || user?.role === 'ACCOUNTANT';
+  const isStrictAdmin = user?.role === 'ADMIN';
 
   const [trips, setTrips] = useState<TripMapItem[]>([]);
+  const [deletingTripId, setDeletingTripId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [selectedTripId, setSelectedTripId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
@@ -138,11 +141,15 @@ export const LiveTrackingPage: React.FC<LiveTrackingPageProps> = ({
         detail?.type === 'TRUCK_GPS_UPDATE' ||
         detail?.type === 'TRUCK_STATUS_UPDATE' ||
         detail?.type === 'TRUCK_TRIP_CREATED' ||
+        detail?.type === 'TRUCK_TRIP_REMOVED' ||
         detail?.type === 'DELIVERY_PROOF_SUBMITTED' ||
         detail?.type === 'PO_UPDATED'
       ) {
         loadTrips();
-        if (selectedTripId && detail.entityId === selectedTripId) {
+        if (detail?.type === 'TRUCK_TRIP_REMOVED' && selectedTripId === detail?.entityId) {
+          setSelectedTripId(null);
+          setDrawerTrip(null);
+        } else if (selectedTripId && detail.entityId === selectedTripId) {
           loadTripDrawer(selectedTripId);
         }
       }
@@ -151,6 +158,38 @@ export const LiveTrackingPage: React.FC<LiveTrackingPageProps> = ({
     window.addEventListener('safal_live_sync', handleSync);
     return () => window.removeEventListener('safal_live_sync', handleSync);
   }, [selectedTripId]);
+
+  const handleDeleteTripFromMap = async (
+    trip: { id: string; vehicleNumber?: string; tripNumber?: string },
+    e?: React.MouseEvent
+  ) => {
+    if (e) e.stopPropagation();
+    const label = `${trip.vehicleNumber || 'Truck'}${trip.tripNumber ? ` (${trip.tripNumber})` : ''}`;
+    if (
+      !window.confirm(
+        `Delete ${label} from Live Maps?\n\nNote: Purchase Orders, Vendor records, and financial data will remain safely preserved in ERP.`
+      )
+    ) {
+      return;
+    }
+    try {
+      setDeletingTripId(trip.id);
+      await api.removeTruckTripFromMap(trip.id);
+      setTrips((prev) => prev.filter((item) => item.id !== trip.id));
+      if (selectedTripId === trip.id) {
+        setSelectedTripId(null);
+        setDrawerTrip(null);
+      }
+      window.dispatchEvent(
+        new CustomEvent('safal_live_sync', { detail: { type: 'TRUCK_TRIP_REMOVED', entityId: trip.id } })
+      );
+      onNotify(`${label} removed from Live Maps (ERP records preserved).`);
+    } catch (err: any) {
+      onNotify(err.message || 'Failed to remove trip from Live Maps');
+    } finally {
+      setDeletingTripId(null);
+    }
+  };
 
   const loadTripDrawer = async (id: string) => {
     try {
@@ -429,7 +468,7 @@ export const LiveTrackingPage: React.FC<LiveTrackingPageProps> = ({
 
   const totalActive = trips.filter((t) => t.status !== 'COMPLETED' && t.status !== 'CANCELLED').length;
   const assignedCount = trips.filter((t) => ['ASSIGNED', 'ACCEPTED', 'VEHICLE_CONFIRMED', 'LOADING'].includes(t.status)).length;
-  const liveGpsCount = trips.filter((t) => t.status === 'IN_TRANSIT' && t.lastPingAt).length;
+  const liveGpsCount = trips.filter((t) => t.status !== 'COMPLETED' && t.status !== 'CANCELLED' && Boolean(t.lastPingAt)).length;
   const arrivedCount = trips.filter((t) => t.status === 'ARRIVED').length;
   const completedToday = trips.filter((t) => t.status === 'COMPLETED').length;
 
@@ -554,7 +593,7 @@ export const LiveTrackingPage: React.FC<LiveTrackingPageProps> = ({
                 <div className="flex items-center gap-2 overflow-x-auto pb-0.5">
                   {trips.map((t: any) => {
                     const isFocused = t.id === activeMapTripId;
-                    const isLive = t.status === 'IN_TRANSIT' && t.lastPingAt;
+                    const isLive = t.status !== 'COMPLETED' && Boolean(t.lastPingAt);
                     const poBadge = t.purchaseOrder?.poNumber || t.tripNumber;
                     return (
                       <button
@@ -636,7 +675,16 @@ export const LiveTrackingPage: React.FC<LiveTrackingPageProps> = ({
             ) : (
               filteredTrips.map((t) => {
                 const isSelected = t.id === selectedTripId;
+                const hasLiveGps =
+                  Boolean(t.lastPingAt) ||
+                  ['ACCEPTED', 'VEHICLE_CONFIRMED', 'LOADING', 'IN_TRANSIT', 'DELAYED', 'ARRIVED', 'COMPLETED'].includes(t.status);
                 const hasStarted = ['IN_TRANSIT', 'DELAYED', 'ARRIVED', 'COMPLETED'].includes(t.status);
+                const originDisplay =
+                  hasLiveGps
+                    ? t.originName && t.originName !== 'Driver Start Point'
+                      ? t.originName
+                      : 'Driver GPS'
+                    : 'Awaiting Start';
                 return (
                   <div
                     key={t.id}
@@ -681,27 +729,40 @@ export const LiveTrackingPage: React.FC<LiveTrackingPageProps> = ({
 
                     <div className="flex items-center justify-between text-[11px] text-gray-700 bg-gray-50 px-2.5 py-1.5 rounded-lg">
                       <span className="truncate font-semibold">
-                        {hasStarted ? t.originName : 'Awaiting Start'} ➔ {t.destName}
+                        {originDisplay} ➔ {t.destName}
                       </span>
                       <span className="font-mono text-[#0C831F] font-black shrink-0 ml-1">
-                        {hasStarted && t.remainingKm !== null && t.remainingKm !== undefined ? `${t.remainingKm} km` : '--'}
+                        {hasLiveGps && t.remainingKm !== null && t.remainingKm !== undefined ? `${t.remainingKm} km` : '--'}
                       </span>
                     </div>
 
                     <div className="flex items-center justify-between text-[10px] text-gray-500 pt-0.5 border-t border-gray-100">
                       <span className="flex items-center gap-1">
                         <Gauge size={11} className="text-[#0C831F]" />
-                        {hasStarted ? `${Math.round(t.currentSpeed || 0)} km/h` : 'Not Started'}
+                        {hasStarted ? `${Math.round(t.currentSpeed || 0)} km/h` : hasLiveGps ? 'GPS Active' : 'Not Started'}
                       </span>
                       <span className="flex items-center gap-1 font-mono text-gray-700 font-bold">
                         <MapPin size={11} className="text-[#FC8019]" />
-                        {hasStarted && t.remainingKm !== null && t.remainingKm !== undefined
+                        {hasLiveGps && t.remainingKm !== null && t.remainingKm !== undefined
                           ? `${t.remainingKm} km left`
                           : 'Waiting GPS'}
                       </span>
-                      <span className="text-[#FC8019] font-extrabold flex items-center gap-0.5">
-                        Inspect <ChevronRight size={12} />
-                      </span>
+                      <div className="flex items-center gap-2">
+                        {isStrictAdmin && (
+                          <button
+                            type="button"
+                            onClick={(e) => handleDeleteTripFromMap(t, e)}
+                            disabled={deletingTripId === t.id}
+                            className="p-1 rounded-lg text-rose-600 hover:bg-rose-50 hover:text-rose-700 transition cursor-pointer disabled:opacity-40"
+                            title="Delete from Live Maps (keeps ERP records)"
+                          >
+                            <Trash2 size={12} />
+                          </button>
+                        )}
+                        <span className="text-[#FC8019] font-extrabold flex items-center gap-0.5">
+                          Inspect <ChevronRight size={12} />
+                        </span>
+                      </div>
                     </div>
                   </div>
                 );
@@ -727,21 +788,40 @@ export const LiveTrackingPage: React.FC<LiveTrackingPageProps> = ({
                   </span>
                 </h3>
                 <p className="text-xs text-gray-500 truncate">
-                  {['IN_TRANSIT', 'DELAYED', 'ARRIVED', 'COMPLETED'].includes(drawerTrip.status) ? drawerTrip.originName : 'Waiting Driver Start'} ➔ {drawerTrip.destName}
+                  {drawerTrip.lastPingAt || ['ACCEPTED', 'VEHICLE_CONFIRMED', 'LOADING', 'IN_TRANSIT', 'DELAYED', 'ARRIVED', 'COMPLETED'].includes(drawerTrip.status)
+                    ? drawerTrip.originName && drawerTrip.originName !== 'Driver Start Point'
+                      ? drawerTrip.originName
+                      : 'Driver GPS Location'
+                    : 'Waiting Driver Start'}{' '}
+                  ➔ {drawerTrip.destName}
                 </p>
               </div>
             </div>
 
-            <button
-              type="button"
-              onClick={() => {
-                setDrawerTrip(null);
-                setSelectedTripId(null);
-              }}
-              className="p-1.5 rounded-lg bg-gray-100 hover:bg-gray-200 text-gray-700 transition cursor-pointer"
-            >
-              <X size={18} />
-            </button>
+            <div className="flex items-center gap-1.5">
+              {isStrictAdmin && (
+                <button
+                  type="button"
+                  onClick={() => handleDeleteTripFromMap(drawerTrip)}
+                  disabled={deletingTripId === drawerTrip.id}
+                  className="px-2.5 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-bold text-[11px] inline-flex items-center gap-1 transition cursor-pointer disabled:opacity-40"
+                  title="Remove this trip from Live Maps (ERP records remain safe)"
+                >
+                  <Trash2 size={13} />
+                  <span>{deletingTripId === drawerTrip.id ? 'Removing...' : 'Remove from Map'}</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setDrawerTrip(null);
+                  setSelectedTripId(null);
+                }}
+                className="p-1.5 rounded-lg bg-gray-100 hover:bg-gray-200 text-gray-700 transition cursor-pointer"
+              >
+                <X size={18} />
+              </button>
+            </div>
           </div>
 
           <div className="flex-1 overflow-y-auto p-4 space-y-4 text-xs">

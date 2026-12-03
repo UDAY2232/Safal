@@ -175,6 +175,7 @@ export const MapboxTruckMap: React.FC<MapboxTruckMapProps> = ({
   const destMarkersRef = useRef<Map<string, mapboxgl.Marker>>(new Map());
   const hasFittedInitialBoundsRef = useRef(false);
   const lastFittedTripIdRef = useRef<string | null>(null);
+  const lastFittedHadGpsRef = useRef(false);
   const smoothedBearingRef = useRef<Map<string, number>>(new Map());
 
   const [mapLoaded, setMapLoaded] = useState(false);
@@ -290,12 +291,23 @@ export const MapboxTruckMap: React.FC<MapboxTruckMapProps> = ({
 
     if (!activeTrip) return;
 
-    // STRICT RULE: Only show live corridor route once driver has actually started the trip!
-    const driverStarted = ['IN_TRANSIT', 'DELAYED', 'ARRIVED', 'COMPLETED'].includes(activeTrip.status);
-    if (!driverStarted) return;
+    // Show route as soon as driver has accepted/shared GPS OR started transit
+    const hasLiveOrStartedGps =
+      ['ACCEPTED', 'VEHICLE_CONFIRMED', 'LOADING', 'IN_TRANSIT', 'DELAYED', 'ARRIVED', 'COMPLETED'].includes(activeTrip.status) ||
+      (hasValidCoord(activeTrip.currentLat, activeTrip.currentLng) && Boolean(activeTrip.lastPingAt));
+    if (!hasLiveOrStartedGps) return;
 
-    const rawCoords: [number, number][] = activeTrip.routeGeometry?.coordinates;
-    if (!rawCoords || !Array.isArray(rawCoords) || rawCoords.length < 2) return;
+    const storedCoords: [number, number][] | undefined = activeTrip.routeGeometry?.coordinates;
+    const rawCoords: [number, number][] | null =
+      storedCoords && Array.isArray(storedCoords) && storedCoords.length >= 2
+        ? storedCoords
+        : hasValidCoord(activeTrip.currentLat, activeTrip.currentLng) && hasValidCoord(activeTrip.destLat, activeTrip.destLng)
+        ? [
+            [Number(activeTrip.currentLng), Number(activeTrip.currentLat)],
+            [Number(activeTrip.destLng), Number(activeTrip.destLat)],
+          ]
+        : null;
+    if (!rawCoords) return;
 
     // Split route at driver's real current GPS position
     let splitIdx = 0;
@@ -328,13 +340,18 @@ export const MapboxTruckMap: React.FC<MapboxTruckMapProps> = ({
         : rawCoords;
 
     try {
+      const routeGeoJson: any =
+        activeTrip.routeGeometry && Array.isArray(activeTrip.routeGeometry.coordinates) && activeTrip.routeGeometry.coordinates.length >= 2
+          ? activeTrip.routeGeometry
+          : { type: 'LineString', coordinates: rawCoords };
+
       // 1. Clean White Casing Shadow Layer (Swiggy / Instamart map look)
       map.addSource('truck-route-source', {
         type: 'geojson',
         data: {
           type: 'Feature',
           properties: {},
-          geometry: activeTrip.routeGeometry,
+          geometry: routeGeoJson,
         },
       });
 
@@ -438,15 +455,16 @@ export const MapboxTruckMap: React.FC<MapboxTruckMapProps> = ({
     let hasPoints = false;
 
     trips.forEach((trip) => {
-      const driverStarted = ['IN_TRANSIT', 'DELAYED', 'ARRIVED', 'COMPLETED'].includes(trip.status);
       const hasRealGPS =
-        driverStarted &&
         trip.status !== 'COMPLETED' &&
         hasValidCoord(trip.currentLat, trip.currentLng) &&
         Boolean(trip.lastPingAt);
+      const hasLiveOrAcceptedGps =
+        hasRealGPS ||
+        ['ACCEPTED', 'VEHICLE_CONFIRMED', 'LOADING', 'IN_TRANSIT', 'DELAYED', 'ARRIVED', 'COMPLETED'].includes(trip.status);
       const isSelected = trip.id === selectedTripId;
 
-      // 1. Live Truck Marker — ONLY rendered after driver starts trip with real GPS
+      // 1. Live Truck Marker — rendered immediately once driver grants GPS / accepts trip or starts transit
       let truckMarker = markersRef.current.get(trip.id);
       if (hasRealGPS) {
         const targetLng = Number(trip.currentLng);
@@ -525,11 +543,25 @@ export const MapboxTruckMap: React.FC<MapboxTruckMapProps> = ({
         markersRef.current.delete(trip.id);
       }
 
-      // 2. Origin (Start Point) & Destination (Drop Hub) Pins
+      // 2. Origin (Start / Driver GPS Point) & Destination (Drop Hub) Pins
       if (isSelected || trips.length === 1) {
-        // Show Origin pin ONLY once trip has real valid origin coords (after driver started or explicitly set)
-        if (driverStarted && hasValidCoord(trip.originLat, trip.originLng)) {
-          bounds.extend([trip.originLng, trip.originLat]);
+        const originPinLat = hasValidCoord(trip.originLat, trip.originLng)
+          ? trip.originLat
+          : hasRealGPS
+          ? Number(trip.currentLat)
+          : 0;
+        const originPinLng = hasValidCoord(trip.originLat, trip.originLng)
+          ? trip.originLng
+          : hasRealGPS
+          ? Number(trip.currentLng)
+          : 0;
+        const originPinLabel =
+          trip.originName && trip.originName !== 'Driver Start Point'
+            ? trip.originName
+            : 'Driver Location';
+
+        if (hasLiveOrAcceptedGps && hasValidCoord(originPinLat, originPinLng)) {
+          bounds.extend([originPinLng, originPinLat]);
           hasPoints = true;
           let oMarker = originMarkersRef.current.get(trip.id);
           if (!oMarker) {
@@ -537,16 +569,16 @@ export const MapboxTruckMap: React.FC<MapboxTruckMapProps> = ({
             oEl.className = 'origin-pin flex flex-col items-center pointer-events-none';
             oEl.innerHTML = `
               <div style="background:#FFFFFF; color:#0F172A; font-size:10px; font-weight:800; padding:3px 9px; border-radius:9999px; border:1.5px solid #0C831F; box-shadow:0 3px 10px rgba(0,0,0,0.12); white-space:nowrap; margin-bottom:4px;">
-                <span style="color:#0C831F;">● Start:</span> ${trip.originName}
+                <span style="color:#0C831F;">● Start:</span> ${originPinLabel}
               </div>
               <div style="width:18px; height:18px; border-radius:50%; background:#0C831F; border:3px solid #FFFFFF; box-shadow:0 2px 6px rgba(0,0,0,0.22);"></div>
             `;
             oMarker = new mapboxgl.Marker({ element: oEl, anchor: 'bottom' })
-              .setLngLat([trip.originLng, trip.originLat])
+              .setLngLat([originPinLng, originPinLat])
               .addTo(map);
             originMarkersRef.current.set(trip.id, oMarker);
           } else {
-            oMarker.setLngLat([trip.originLng, trip.originLat]);
+            oMarker.setLngLat([originPinLng, originPinLat]);
           }
         } else {
           const existingOrigin = originMarkersRef.current.get(trip.id);
@@ -578,8 +610,8 @@ export const MapboxTruckMap: React.FC<MapboxTruckMapProps> = ({
           }
         }
 
-        // Include road geometry in bounds only after driver started
-        if (driverStarted && trip.routeGeometry?.coordinates && Array.isArray(trip.routeGeometry.coordinates)) {
+        // Include road geometry in bounds as soon as route exists
+        if (hasLiveOrAcceptedGps && trip.routeGeometry?.coordinates && Array.isArray(trip.routeGeometry.coordinates)) {
           trip.routeGeometry.coordinates.forEach(([rLng, rLat]: [number, number]) => {
             bounds.extend([rLng, rLat]);
           });
@@ -587,12 +619,22 @@ export const MapboxTruckMap: React.FC<MapboxTruckMapProps> = ({
       }
     });
 
+    const selectedTripObj = selectedTripId ? trips.find((t) => t.id === selectedTripId) : trips.length === 1 ? trips[0] : null;
+    const selectedHasGpsNow = Boolean(
+      selectedTripObj &&
+        hasValidCoord(selectedTripObj.currentLat, selectedTripObj.currentLng) &&
+        Boolean(selectedTripObj.lastPingAt)
+    );
+
     const shouldRefit =
       hasPoints &&
-      (!hasFittedInitialBoundsRef.current || (selectedTripId && lastFittedTripIdRef.current !== selectedTripId));
+      (!hasFittedInitialBoundsRef.current ||
+        (selectedTripId && lastFittedTripIdRef.current !== selectedTripId) ||
+        (selectedHasGpsNow && !lastFittedHadGpsRef.current));
     if (shouldRefit) {
       hasFittedInitialBoundsRef.current = true;
       lastFittedTripIdRef.current = selectedTripId || null;
+      lastFittedHadGpsRef.current = selectedHasGpsNow;
       map.fitBounds(bounds, {
         padding: { top: 55, bottom: 55, left: 55, right: 55 },
         maxZoom: 12,
@@ -750,20 +792,34 @@ export const MapboxTruckMap: React.FC<MapboxTruckMapProps> = ({
         </div>
       )}
 
-      {/* Clean Waiting Banner before driver taps START_TRIP */}
+      {/* Live / Waiting Status Banner */}
       {mapLoaded && (() => {
         const activeTrip = selectedTripId ? trips.find((t) => t.id === selectedTripId) : trips.length === 1 ? trips[0] : null;
-        const isAwaitingStart = activeTrip && !['IN_TRANSIT', 'DELAYED', 'ARRIVED', 'COMPLETED'].includes(activeTrip.status);
-        if (!isAwaitingStart) return null;
+        if (!activeTrip) return null;
+        const hasGps = hasValidCoord(activeTrip.currentLat, activeTrip.currentLng) && Boolean(activeTrip.lastPingAt);
+        const isPreTransit = !['IN_TRANSIT', 'DELAYED', 'ARRIVED', 'COMPLETED'].includes(activeTrip.status);
+        if (!isPreTransit) return null;
+
+        if (hasGps) {
+          return (
+            <div className="absolute top-14 left-1/2 -translate-x-1/2 z-20 pointer-events-none">
+              <div className="px-3.5 py-2 rounded-full bg-white/95 border border-emerald-300 text-gray-900 text-[11px] font-extrabold shadow-lg flex items-center gap-2 whitespace-nowrap">
+                <span className="w-2 h-2 rounded-full bg-[#0C831F] animate-pulse" />
+                Live Driver Location &amp; Route Active ({activeTrip.status.replace(/_/g, ' ')})
+              </div>
+            </div>
+          );
+        }
+
         return (
           <div className="absolute top-14 left-1/2 -translate-x-1/2 z-20 pointer-events-none">
             <div className="px-3.5 py-2 rounded-full bg-white/95 border border-orange-300 text-gray-900 text-[11px] font-extrabold shadow-lg flex items-center gap-2 whitespace-nowrap">
               <span className="w-2 h-2 rounded-full bg-[#FC8019] animate-pulse" />
               {activeTrip.status === 'ASSIGNED'
-                ? 'Vehicle Allotted — Waiting for Driver to Start Trip'
+                ? 'Vehicle Allotted — Waiting for Driver Location & Accept'
                 : activeTrip.status === 'ACCEPTED'
-                ? 'Driver Accepted — Waiting to Start Journey'
-                : `Vehicle Loading — Route starts once Driver taps Start Trip`}
+                ? 'Driver Accepted — Waiting for GPS Signal'
+                : 'Vehicle Loading — Waiting for GPS Signal'}
             </div>
           </div>
         );

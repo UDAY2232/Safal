@@ -16,6 +16,7 @@ import {
   driverPingGPS,
   driverUploadDeliveryProof,
   verifyDeliveryProof,
+  removeTripFromMap,
 } from '../controllers/trackingController.js';
 
 const router = Router();
@@ -38,6 +39,7 @@ router.post('/trips', authenticateToken, requireRole('ADMIN', 'ACCOUNTANT', 'EMP
 router.post('/trips/:id/revoke-token', authenticateToken, requireRole('ADMIN', 'ACCOUNTANT', 'EMPLOYEE'), revokeDriverToken);
 router.post('/trips/:id/regenerate-token', authenticateToken, requireRole('ADMIN', 'ACCOUNTANT', 'EMPLOYEE'), regenerateDriverToken);
 router.post('/trips/:id/verify-delivery', authenticateToken, requireRole('ADMIN', 'ACCOUNTANT', 'EMPLOYEE'), verifyDeliveryProof);
+router.delete('/trips/:id', authenticateToken, requireRole('ADMIN'), removeTripFromMap);
 
 // Mapbox utilities
 router.get('/search-locations', authenticateToken, requireRole('ADMIN', 'ACCOUNTANT', 'EMPLOYEE', 'VENDOR'), searchLocations);

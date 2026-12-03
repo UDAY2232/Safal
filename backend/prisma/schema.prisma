@@ -1066,6 +1066,7 @@ model TruckTrip {
   totalBoxes           Int?
   startedAt            DateTime?
   completedAt          DateTime?
+  hiddenFromMap        Boolean               @default(false)
   createdById          String?
   trackingTokens       DriverTrackingToken[]
   gpsHistory           TripGPSHistory[]
@@ -1078,6 +1079,7 @@ model TruckTrip {
   @@index([vendorProfileId])
   @@index([vehicleNumber])
   @@index([status])
+  @@index([hiddenFromMap])
   @@map("truck_trips")
 }
 

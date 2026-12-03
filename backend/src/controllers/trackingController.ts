@@ -3,6 +3,7 @@ import crypto from 'crypto';
 import { prisma } from '../config/db.js';
 import { AuthRequest } from '../middleware/auth.js';
 import { notifyLiveSync } from '../services/liveSyncService.js';
+import { createAuditLog } from '../services/auditService.js';
 import {
   geocodeLocation,
   getRoadRoute,
@@ -267,7 +268,9 @@ export async function createTruckTrip(req: AuthRequest, res: Response) {
 export async function getActiveTrips(req: AuthRequest, res: Response) {
   try {
     const user = req.user;
-    const whereClause: any = {};
+    const whereClause: any = {
+      hiddenFromMap: false,
+    };
 
     // Vendor can ONLY see trips associated with their vendor profile or their POs
     if (user?.role === 'VENDOR') {
@@ -319,39 +322,91 @@ export async function getActiveTrips(req: AuthRequest, res: Response) {
       orderBy: { createdAt: 'desc' },
     });
 
-    // Compute dynamic health status (DELAYED_GPS if ping is missing > 5 min during active transit)
+    // Compute dynamic health status & backfill road route for any trip with live driver GPS (e.g. ACCEPTED)
     const now = Date.now();
-    const enriched = trips.map((t) => {
-      let liveCondition = t.condition;
-      if (t.status === 'IN_TRANSIT') {
-        if (!t.lastPingAt || now - new Date(t.lastPingAt).getTime() > 5 * 60 * 1000) {
-          liveCondition = 'DELAYED_GPS';
+    const enriched = await Promise.all(
+      trips.map(async (t) => {
+        let routeGeomStr = t.routeGeometry;
+        let plannedKm = t.plannedDistanceKm ?? null;
+        let plannedMin = t.plannedDurationMin ?? null;
+        let originLat = t.originLat;
+        let originLng = t.originLng;
+        let originName = t.originName;
+
+        const hasLivePos =
+          t.currentLat !== null &&
+          t.currentLat !== undefined &&
+          t.currentLng !== null &&
+          t.currentLng !== undefined &&
+          !(t.currentLat === 0 && t.currentLng === 0);
+        const hasDest = t.destLat && t.destLng && !(t.destLat === 0 && t.destLng === 0);
+
+        if (hasLivePos && hasDest && (!routeGeomStr || (originLat === 0 && originLng === 0))) {
+          try {
+            const startLat = originLat !== 0 || originLng !== 0 ? originLat : t.currentLat!;
+            const startLng = originLat !== 0 || originLng !== 0 ? originLng : t.currentLng!;
+            const liveRoute = await getRoadRoute(
+              { lat: startLat, lng: startLng },
+              { lat: t.destLat, lng: t.destLng }
+            );
+            originLat = startLat;
+            originLng = startLng;
+            if (!originName || originName === 'Driver Start Point') {
+              originName = 'Driver GPS Location';
+            }
+            routeGeomStr = JSON.stringify(liveRoute.geometry);
+            plannedKm = liveRoute.distanceKm;
+            plannedMin = liveRoute.durationMin;
+            await prisma.truckTrip.update({
+              where: { id: t.id },
+              data: {
+                originLat,
+                originLng,
+                originName,
+                plannedDistanceKm: plannedKm,
+                plannedDurationMin: plannedMin,
+                routeGeometry: routeGeomStr,
+              },
+            });
+          } catch {}
         }
-      }
 
-      // Only compute live remaining distance/ETA when real GPS ping exists
-      let remainingKm: number | null = t.plannedDistanceKm ?? null;
-      let remainingMin: number | null = t.plannedDurationMin ?? null;
-      if (t.currentLat && t.currentLng && t.lastPingAt && t.destLat && t.destLng) {
-        const straightLineKm = calculateHaversineKm(t.currentLat, t.currentLng, t.destLat, t.destLng);
-        remainingKm = Math.round(straightLineKm * 1.25 * 10) / 10;
-        const currentSpeed = t.currentSpeed && t.currentSpeed > 10 ? t.currentSpeed : 45;
-        remainingMin = Math.round((remainingKm / currentSpeed) * 60);
-      } else if (t.status === 'ARRIVED' || t.status === 'COMPLETED') {
-        remainingKm = 0;
-        remainingMin = 0;
-      }
+        let liveCondition = t.condition;
+        if (t.status === 'IN_TRANSIT') {
+          if (!t.lastPingAt || now - new Date(t.lastPingAt).getTime() > 5 * 60 * 1000) {
+            liveCondition = 'DELAYED_GPS';
+          }
+        }
 
-      return {
-        ...t,
-        trackingTokens: user?.role === 'VENDOR' ? [] : t.trackingTokens,
-        condition: liveCondition,
-        remainingKm,
-        remainingMin,
-        activeToken: user?.role === 'VENDOR' ? null : (t.trackingTokens[0]?.token || null),
-        routeGeometry: t.routeGeometry ? JSON.parse(t.routeGeometry) : null,
-      };
-    });
+        // Compute live remaining distance/ETA whenever real GPS ping exists
+        let remainingKm: number | null = plannedKm;
+        let remainingMin: number | null = plannedMin;
+        if (t.currentLat && t.currentLng && t.lastPingAt && t.destLat && t.destLng) {
+          const straightLineKm = calculateHaversineKm(t.currentLat, t.currentLng, t.destLat, t.destLng);
+          remainingKm = Math.round(straightLineKm * 1.25 * 10) / 10;
+          const currentSpeed = t.currentSpeed && t.currentSpeed > 10 ? t.currentSpeed : 45;
+          remainingMin = Math.round((remainingKm / currentSpeed) * 60);
+        } else if (t.status === 'ARRIVED' || t.status === 'COMPLETED') {
+          remainingKm = 0;
+          remainingMin = 0;
+        }
+
+        return {
+          ...t,
+          originLat,
+          originLng,
+          originName,
+          plannedDistanceKm: plannedKm,
+          plannedDurationMin: plannedMin,
+          trackingTokens: user?.role === 'VENDOR' ? [] : t.trackingTokens,
+          condition: liveCondition,
+          remainingKm,
+          remainingMin,
+          activeToken: user?.role === 'VENDOR' ? null : (t.trackingTokens[0]?.token || null),
+          routeGeometry: routeGeomStr ? JSON.parse(routeGeomStr) : null,
+        };
+      })
+    );
 
     return res.json(enriched);
   } catch (error: any) {
@@ -426,6 +481,54 @@ export async function getTripById(req: AuthRequest, res: Response) {
   } catch (error: any) {
     console.error('getTripById error:', error);
     return res.status(500).json({ error: error.message });
+  }
+}
+
+/**
+ * Admin: Remove a trip from Live Maps without deleting underlying PO/Vendor/Financial records.
+ */
+export async function removeTripFromMap(req: AuthRequest, res: Response) {
+  try {
+    const { id } = req.params;
+    const trip = await prisma.truckTrip.findUnique({ where: { id } });
+    if (!trip) {
+      return res.status(404).json({ error: 'Truck trip not found' });
+    }
+
+    await prisma.truckTrip.update({
+      where: { id },
+      data: { hiddenFromMap: true },
+    });
+
+    await prisma.driverTrackingToken.updateMany({
+      where: { tripId: id, revoked: false },
+      data: { revoked: true, revokedAt: new Date() },
+    });
+
+    await createAuditLog({
+      userId: req.user?.id,
+      userName: req.user?.name || 'Admin',
+      userRole: req.user?.role || 'ADMIN',
+      action: 'TRIP_REMOVED_FROM_MAP',
+      entityType: 'TRUCK_TRIP',
+      entityId: id,
+      details: `Removed trip ${trip.tripNumber} (${trip.vehicleNumber}) from Live Maps; ERP records preserved.`,
+      ipAddress: req.ip,
+    });
+
+    notifyLiveSync({
+      type: 'TRUCK_TRIP_REMOVED',
+      entityId: id,
+      metadata: { tripNumber: trip.tripNumber, vehicleNumber: trip.vehicleNumber },
+    });
+
+    return res.json({
+      success: true,
+      message: `${trip.vehicleNumber} (${trip.tripNumber}) removed from Live Maps. ERP records remain preserved.`,
+    });
+  } catch (error: any) {
+    console.error('removeTripFromMap error:', error);
+    return res.status(500).json({ error: error.message || 'Failed to remove trip from Live Maps' });
   }
 }
 
@@ -702,22 +805,37 @@ export async function driverPostAction(req: Request, res: Response) {
     }
 
     let startRouteUpdates: any = {};
-    if (action === 'START_TRIP') {
-      const startLat = lat !== undefined && lat !== null && !isNaN(Number(lat)) ? Number(lat) : trip.currentLat!;
-      const startLng = lng !== undefined && lng !== null && !isNaN(Number(lng)) ? Number(lng) : trip.currentLng!;
+    const actionLatNum = lat !== undefined && lat !== null && !isNaN(Number(lat)) ? Number(lat) : trip.currentLat;
+    const actionLngNum = lng !== undefined && lng !== null && !isNaN(Number(lng)) ? Number(lng) : trip.currentLng;
+    const hasActionCoords =
+      actionLatNum !== null &&
+      actionLatNum !== undefined &&
+      actionLngNum !== null &&
+      actionLngNum !== undefined &&
+      !isNaN(actionLatNum) &&
+      !isNaN(actionLngNum) &&
+      !(actionLatNum === 0 && actionLngNum === 0);
 
-      // Compute exact highway road route FROM driver's START GPS location TO destination
+    const shouldInitRoute =
+      hasActionCoords &&
+      (action === 'START_TRIP' ||
+        action === 'ACCEPT_TRIP' ||
+        !trip.routeGeometry ||
+        (trip.originLat === 0 && trip.originLng === 0));
+
+    if (shouldInitRoute && actionLatNum !== null && actionLngNum !== null) {
+      // Compute exact road route FROM driver's GPS location TO destination right on Accept / Start
       const liveRoute = await getRoadRoute(
-        { lat: startLat, lng: startLng },
+        { lat: actionLatNum, lng: actionLngNum },
         { lat: trip.destLat, lng: trip.destLng }
       );
 
       startRouteUpdates = {
-        originLat: startLat,
-        originLng: startLng,
-        originName: trip.originName && trip.originName !== 'Driver Start Point' ? trip.originName : 'Driver Start Point',
-        currentLat: startLat,
-        currentLng: startLng,
+        originLat: action === 'START_TRIP' || (trip.originLat === 0 && trip.originLng === 0) ? actionLatNum : trip.originLat,
+        originLng: action === 'START_TRIP' || (trip.originLat === 0 && trip.originLng === 0) ? actionLngNum : trip.originLng,
+        originName: trip.originName && trip.originName !== 'Driver Start Point' ? trip.originName : 'Driver GPS Location',
+        currentLat: actionLatNum,
+        currentLng: actionLngNum,
         lastPingAt: new Date(),
         plannedDistanceKm: liveRoute.distanceKm,
         plannedDurationMin: liveRoute.durationMin,
@@ -727,8 +845,8 @@ export async function driverPostAction(req: Request, res: Response) {
       await prisma.tripGPSHistory.create({
         data: {
           tripId: trip.id,
-          lat: startLat,
-          lng: startLng,
+          lat: actionLatNum,
+          lng: actionLngNum,
           speed: 0,
           bearing: 0,
           accuracy: trip.currentAccuracy || 15,
@@ -872,6 +990,25 @@ export async function driverPingGPS(req: Request, res: Response) {
       },
     });
 
+    // Populate origin & road route on first GPS ping if not yet computed
+    let firstPingRouteData: any = {};
+    if ((!trip.routeGeometry || (trip.originLat === 0 && trip.originLng === 0)) && trip.destLat && trip.destLng) {
+      try {
+        const liveRoute = await getRoadRoute(
+          { lat: nLat, lng: nLng },
+          { lat: trip.destLat, lng: trip.destLng }
+        );
+        firstPingRouteData = {
+          originLat: trip.originLat === 0 && trip.originLng === 0 ? nLat : trip.originLat,
+          originLng: trip.originLat === 0 && trip.originLng === 0 ? nLng : trip.originLng,
+          originName: trip.originName && trip.originName !== 'Driver Start Point' ? trip.originName : 'Driver GPS Location',
+          plannedDistanceKm: liveRoute.distanceKm,
+          plannedDurationMin: liveRoute.durationMin,
+          routeGeometry: JSON.stringify(liveRoute.geometry),
+        };
+      } catch {}
+    }
+
     // Update current location on Trip
     const updatedTrip = await prisma.truckTrip.update({
       where: { id: trip.id },
@@ -884,6 +1021,7 @@ export async function driverPingGPS(req: Request, res: Response) {
         lastPingAt: new Date(),
         temperature: nTemp,
         condition: trip.condition === 'DELAYED_GPS' ? 'NORMAL' : trip.condition,
+        ...firstPingRouteData,
       },
     });
 

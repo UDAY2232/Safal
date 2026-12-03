@@ -2226,6 +2226,7 @@ export async function allotVendorPOVehicle(req: AuthRequest, res: Response) {
             vehicleNumber: vehiclePlate,
             driverName: resolvedDriverName,
             driverPhone: driver || existingTrip.driverPhone,
+            hiddenFromMap: false,
           },
           include: { trackingTokens: { where: { revoked: false }, orderBy: { createdAt: 'desc' }, take: 1 } },
         });

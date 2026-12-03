@@ -198,9 +198,14 @@ export const DriverMobileTrackingPage: React.FC<DriverMobileTrackingPageProps> =
     setIsTracking(false);
   };
 
-  // Auto-start tracking if trip is actively in transit
+  // Auto-start live GPS tracking as soon as driver accepts/consents through transit
   useEffect(() => {
-    if (trip && trip.status === 'IN_TRANSIT' && consentGiven && !isTracking) {
+    if (
+      trip &&
+      ['ACCEPTED', 'VEHICLE_CONFIRMED', 'LOADING', 'IN_TRANSIT', 'DELAYED'].includes(trip.status) &&
+      consentGiven &&
+      !isTracking
+    ) {
       startGPSWatcher();
     }
     return () => {
