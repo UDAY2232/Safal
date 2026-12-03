@@ -95,12 +95,13 @@ async function resolveGradedConsignmentItems(
       }));
   }
 
-  // Backfill any zero-rate Orange items submitted via items JSON from Admin official grade & count rates
+  // Enforce Admin official per-size & per-grade rates for Orange items submitted via items JSON
   return existingItems.map((it) => {
-    if (it.ratePerUnit > 0 || !String(it.fruitName || '').toLowerCase().includes('orange')) {
+    if (!String(it.fruitName || '').toLowerCase().includes('orange')) {
       return it;
     }
-    const resolvedRate = resolveOrangeRateFromSetting(rawOrange, it.varietyGrade, body.orangeCount);
+    const officialRate = resolveOrangeRateFromSetting(rawOrange, it.varietyGrade, body.orangeCount);
+    const resolvedRate = officialRate > 0 ? officialRate : it.ratePerUnit;
     return {
       ...it,
       ratePerUnit: resolvedRate,

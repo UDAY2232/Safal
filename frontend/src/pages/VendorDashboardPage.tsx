@@ -333,12 +333,11 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
   const [bananaBoxes, setBananaBoxes] = useState<string>('');
   const [bananaRate, setBananaRate] = useState<string>('550');
 
-  // 6. Orange (Grade A / Grade B / Grade C boxes + Size/Count options from pricingHelper)
-  const ORANGE_COUNTS = ORANGE_SIZE_COUNTS;
-  const [orangeCount, setOrangeCount] = useState<string>('54 Size - 120c');
-  const [orangeGradeABoxes, setOrangeGradeABoxes] = useState<string>('');
-  const [orangeGradeBBoxes, setOrangeGradeBBoxes] = useState<string>('');
-  const [orangeGradeCBoxes, setOrangeGradeCBoxes] = useState<string>('');
+  // 6. Orange (7-Size/Count × Grade A / Grade B / Grade C boxes matrix)
+  type OrangeMatrixRow = { gradeA: string; gradeB: string; gradeC: string };
+  const buildEmptyOrangeMatrix = (): Record<string, OrangeMatrixRow> =>
+    Object.fromEntries(ORANGE_SIZE_COUNTS.map((c) => [c, { gradeA: '', gradeB: '', gradeC: '' }]));
+  const [orangeMatrixBoxes, setOrangeMatrixBoxes] = useState<Record<string, OrangeMatrixRow>>(buildEmptyOrangeMatrix);
 
   // 7. Plum (Total box, Total amount)
   const [plumBoxes, setPlumBoxes] = useState<string>('');
@@ -398,16 +397,24 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
   const totalAppleBoxes = (Number(layer4LBoxes) || 0) + (Number(layer5LBoxes) || 0) + (Number(rollBoxes) || 0);
   const totalAppleAmount = apple4LAmount + apple5LAmount + appleRollAmount;
 
-  const effectiveOrangeGradeARate = getOrangeGradeRate(adminFruitRates.orange, 'Grade A', orangeCount);
-  const effectiveOrangeGradeBRate = getOrangeGradeRate(adminFruitRates.orange, 'Grade B', orangeCount);
-  const effectiveOrangeGradeCRate = getOrangeGradeRate(adminFruitRates.orange, 'Grade C', orangeCount);
-
-  const orangeGradeAAmount = (Number(orangeGradeABoxes) || 0) * effectiveOrangeGradeARate;
-  const orangeGradeBAmount = (Number(orangeGradeBBoxes) || 0) * effectiveOrangeGradeBRate;
-  const orangeGradeCAmount = (Number(orangeGradeCBoxes) || 0) * effectiveOrangeGradeCRate;
-  const totalOrangeBoxes =
-    (Number(orangeGradeABoxes) || 0) + (Number(orangeGradeBBoxes) || 0) + (Number(orangeGradeCBoxes) || 0);
-  const orangeTotalAmount = orangeGradeAAmount + orangeGradeBAmount + orangeGradeCAmount;
+  let orangeTotalGradeABoxes = 0;
+  let orangeTotalGradeBBoxes = 0;
+  let orangeTotalGradeCBoxes = 0;
+  let orangeTotalAmount = 0;
+  for (const sizeLabel of ORANGE_SIZE_COUNTS) {
+    const row = orangeMatrixBoxes[sizeLabel];
+    const bA = Number(row?.gradeA) || 0;
+    const bB = Number(row?.gradeB) || 0;
+    const bC = Number(row?.gradeC) || 0;
+    orangeTotalGradeABoxes += bA;
+    orangeTotalGradeBBoxes += bB;
+    orangeTotalGradeCBoxes += bC;
+    orangeTotalAmount +=
+      bA * getOrangeGradeRate(adminFruitRates.orange, 'Grade A', sizeLabel) +
+      bB * getOrangeGradeRate(adminFruitRates.orange, 'Grade B', sizeLabel) +
+      bC * getOrangeGradeRate(adminFruitRates.orange, 'Grade C', sizeLabel);
+  }
+  const totalOrangeBoxes = orangeTotalGradeABoxes + orangeTotalGradeBBoxes + orangeTotalGradeCBoxes;
 
   const pomegranateTotalAmount = (Number(pomegranateBoxes) || 0) * (Number(pomegranateRate) || 0);
   const watermelonTotalAmount = (Number(watermelonWeight) || 0) * (Number(watermelonRate) || 0);
@@ -850,7 +857,7 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
     } else if (fruit === 'Banana') {
       setBananaRate(String(adminFruitRates.banana || 550));
     } else if (fruit === 'Orange') {
-      if (!orangeCount) setOrangeCount('54 Size - 120c');
+      // Multi-size/count Orange matrix calculates dynamically from Admin Fixed Rates
     } else if (fruit === 'Plum') {
       setPlumRate(String(adminFruitRates.plum || 850));
     } else {
@@ -1235,31 +1242,43 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
           lineTotal: bBoxes * bRate,
         }]));
       } else if (isOrange) {
-        const bA = Number(orangeGradeABoxes) || 0;
-        const bB = Number(orangeGradeBBoxes) || 0;
-        const bC = Number(orangeGradeCBoxes) || 0;
-        const rA = effectiveOrangeGradeARate;
-        const rB = effectiveOrangeGradeBRate;
-        const rC = effectiveOrangeGradeCRate;
-        if (bA + bB + bC <= 0) {
-          setDispatchError('Please enter at least one orange box (Grade A, Grade B, or Grade C) loaded onto the vehicle.');
+        const orangeItems: Array<{
+          fruitName: string;
+          category: string;
+          varietyGrade: string;
+          quantity: number;
+          unit: string;
+          ratePerUnit: number;
+          lineTotal: number;
+        }> = [];
+        const gradeMeta = [
+          { key: 'gradeA' as const, label: 'Grade A' },
+          { key: 'gradeB' as const, label: 'Grade B' },
+          { key: 'gradeC' as const, label: 'Grade C' },
+        ];
+        for (const sizeLabel of ORANGE_SIZE_COUNTS) {
+          const row = orangeMatrixBoxes[sizeLabel];
+          for (const g of gradeMeta) {
+            const qty = Number(row?.[g.key]) || 0;
+            if (qty > 0) {
+              const rate = getOrangeGradeRate(adminFruitRates.orange, g.label, sizeLabel);
+              orangeItems.push({
+                fruitName: 'Orange',
+                category: 'Fresh Fruits',
+                varietyGrade: `${g.label} · ${sizeLabel}`,
+                quantity: qty,
+                unit: 'BOX',
+                ratePerUnit: rate,
+                lineTotal: qty * rate,
+              });
+            }
+          }
+        }
+        if (orangeItems.length === 0) {
+          setDispatchError('Please enter loaded box counts for at least one Orange size and grade.');
           setIsSubmittingDispatch(false);
           return;
         }
-        formData.append('orangeGradeABoxes', String(bA));
-        formData.append('orangeGradeARate', String(rA));
-        formData.append('orangeGradeBBoxes', String(bB));
-        formData.append('orangeGradeBRate', String(rB));
-        formData.append('orangeGradeCBoxes', String(bC));
-        formData.append('orangeGradeCRate', String(rC));
-        formData.append('orangeCount', orangeCount);
-
-        const countSuffix = orangeCount ? ` · ${orangeCount}` : '';
-        const orangeItems = [
-          { fruitName: 'Orange', category: 'Fresh Fruits', varietyGrade: `Grade A${countSuffix}`, quantity: bA, unit: 'BOX', ratePerUnit: rA, lineTotal: bA * rA },
-          { fruitName: 'Orange', category: 'Fresh Fruits', varietyGrade: `Grade B${countSuffix}`, quantity: bB, unit: 'BOX', ratePerUnit: rB, lineTotal: bB * rB },
-          { fruitName: 'Orange', category: 'Fresh Fruits', varietyGrade: `Grade C${countSuffix}`, quantity: bC, unit: 'BOX', ratePerUnit: rC, lineTotal: bC * rC },
-        ].filter((i) => i.quantity > 0);
         formData.append('items', JSON.stringify(orangeItems));
       } else if (isPlum) {
         const plBoxes = Number(plumBoxes) || 0;
@@ -1390,20 +1409,26 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
       setBananaBoxes(bIt && bIt.quantity ? String(bIt.quantity) : '');
       setBananaRate(adminFruitRates.banana ? String(adminFruitRates.banana) : '');
     } else if (fruit === 'Orange') {
-      const itA = po.items?.find((i: any) => i.varietyGrade?.toLowerCase().includes('grade a'));
-      const itB = po.items?.find((i: any) => i.varietyGrade?.toLowerCase().includes('grade b'));
-      const itC = po.items?.find((i: any) => i.varietyGrade?.toLowerCase().includes('grade c'));
-      const legacyIt = !itA && !itB && !itC ? po.items?.[0] : null;
-      setOrangeGradeABoxes(
-        itA && itA.quantity ? String(itA.quantity) : legacyIt && legacyIt.quantity ? String(legacyIt.quantity) : ''
-      );
-      setOrangeGradeBBoxes(itB && itB.quantity ? String(itB.quantity) : '');
-      setOrangeGradeCBoxes(itC && itC.quantity ? String(itC.quantity) : '');
-      const rawGrade = String(itA?.varietyGrade || itB?.varietyGrade || itC?.varietyGrade || legacyIt?.varietyGrade || '');
-      const sizeMatch = rawGrade.match(/(\d+\s*Size\s*-\s*\d+c)/i);
-      const countMatch = rawGrade.match(/Count\s+(\d+)/i);
-      if (sizeMatch?.[1]) setOrangeCount(sizeMatch[1]);
-      else if (countMatch?.[1]) setOrangeCount(countMatch[1]);
+      const nextMatrix = buildEmptyOrangeMatrix();
+      for (const it of po.items || []) {
+        const qty = Number(it.quantity) || 0;
+        if (qty <= 0) continue;
+        const vg = String(it.varietyGrade || '');
+        const lowerVg = vg.toLowerCase();
+        const tierKey: keyof OrangeMatrixRow = lowerVg.includes('grade c')
+          ? 'gradeC'
+          : lowerVg.includes('grade b')
+          ? 'gradeB'
+          : 'gradeA';
+        const compactVg = lowerVg.replace(/\s+/g, '');
+        const matchedSize =
+          ORANGE_SIZE_COUNTS.find((lbl) => compactVg.includes(lbl.toLowerCase().replace(/\s+/g, ''))) ||
+          ORANGE_SIZE_COUNTS.find((lbl) => lowerVg.includes(lbl.split(' ')[0])) ||
+          '54 Size - 120c';
+        const existing = Number(nextMatrix[matchedSize][tierKey]) || 0;
+        nextMatrix[matchedSize][tierKey] = String(existing + qty);
+      }
+      setOrangeMatrixBoxes(nextMatrix);
     } else if (fruit === 'Plum') {
       const plIt = po.items?.[0];
       setPlumBoxes(plIt && plIt.quantity ? String(plIt.quantity) : '');
@@ -4664,89 +4689,83 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
                     </div>
                   </div>
                 ) : isOrange ? (
-                  /* Orange Consignment Multi-Grade Sizing Form (Grade A / Grade B / Grade C) */
+                  /* Orange Consignment 7-Size/Count × Grade A / B / C Matrix */
                   <div className="p-2.5 sm:p-3.5 bg-white border border-orange-200 rounded-xl space-y-3 shadow-2xs">
-                    <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0 flex-1">
                         <span className="text-[10px] sm:text-xs uppercase font-extrabold text-orange-800 tracking-wider block">
-                          ORANGE GRADE &amp; COUNT BOX GRADING (GRADE A / GRADE B / GRADE C)
+                          ORANGE SIZE &amp; GRADE BOX MATRIX (A / B / C)
                         </span>
                         <p className="text-[10px] sm:text-[11px] text-gray-600 mt-0.5">
-                          Nagpur / Kinnow wholesale cartons. Select count and enter loaded box counts.
+                          Nagpur / Kinnow cartons. Enter loaded box counts for each size across Grade A, Grade B, and Grade C.
                         </p>
                       </div>
-                      <div className="flex items-center gap-2 shrink-0">
-                        <select
-                          value={orangeCount}
-                          onChange={(e) => setOrangeCount(e.target.value)}
-                          className="h-7 px-2 border border-orange-200 rounded-lg text-[11px] font-bold text-gray-900 bg-orange-50/40 focus:border-orange-500 focus:outline-none"
-                          title="Orange Carton Size / Count"
-                        >
-                          {ORANGE_COUNTS.map((c) => (
-                            <option key={c} value={c}>
-                              {c}
-                            </option>
-                          ))}
-                        </select>
-                        <span className="px-2 py-0.5 sm:px-2.5 sm:py-1 bg-orange-100 text-orange-900 rounded-lg text-[10px] sm:text-[11px] font-black flex-shrink-0">
-                          Orange
-                        </span>
-                      </div>
+                      <span className="px-2 py-0.5 sm:px-2.5 sm:py-1 bg-orange-100 text-orange-900 rounded-lg text-[10px] sm:text-[11px] font-black flex-shrink-0">
+                        Orange
+                      </span>
                     </div>
 
-                    {/* Multi-Grade Orange Matrix (2 Columns matching Apples: Grade and No. of Boxes) */}
-                    <div className="rounded-xl border border-orange-300 bg-white shadow-2xs overflow-hidden w-full divide-y divide-gray-100">
-                      <div className="bg-[#064D2B] text-white font-black text-[10px] sm:text-xs uppercase tracking-wider grid grid-cols-12 items-center px-4 py-2.5">
-                        <div className="col-span-7 sm:col-span-8 text-left">ORANGE GRADE</div>
-                        <div className="col-span-5 sm:col-span-4 text-center">NO. OF BOXES</div>
-                      </div>
-
-                      {[
-                        {
-                          title: 'Grade A',
-                          sub: 'Premium Export Quality',
-                          value: orangeGradeABoxes,
-                          onChange: setOrangeGradeABoxes,
-                        },
-                        {
-                          title: 'Grade B',
-                          sub: 'Standard Mandi Quality',
-                          value: orangeGradeBBoxes,
-                          onChange: setOrangeGradeBBoxes,
-                        },
-                        {
-                          title: 'Grade C',
-                          sub: 'Commercial / Economy',
-                          value: orangeGradeCBoxes,
-                          onChange: setOrangeGradeCBoxes,
-                        },
-                      ].map((row) => (
-                        <div key={row.title} className="grid grid-cols-12 items-center px-4 py-2.5 hover:bg-orange-50/30 transition">
-                          <div className="col-span-7 sm:col-span-8">
-                            <div className="font-extrabold text-gray-900 leading-tight text-xs sm:text-sm">{row.title}</div>
-                            <span className="text-[10px] text-gray-500 font-medium block">{row.sub}</span>
-                          </div>
-                          <div className="col-span-5 sm:col-span-4 flex justify-center">
-                            <input
-                              type="number"
-                              min="0"
-                              value={row.value}
-                              onChange={(e) => row.onChange(e.target.value)}
-                              placeholder="0"
-                              className="w-full max-w-[120px] h-8 px-2 border border-gray-300 rounded-lg text-xs sm:text-sm font-bold text-gray-900 bg-white text-center focus:border-orange-500 focus:outline-none shadow-2xs"
-                            />
-                          </div>
-                        </div>
-                      ))}
-
-                      <div className="grid grid-cols-12 items-center px-4 py-2.5 bg-orange-50/80 font-black border-t-2 border-orange-200 text-xs">
-                        <div className="col-span-7 sm:col-span-8 uppercase text-[10px] sm:text-xs text-gray-900 font-black">
-                          TOTAL ORANGE CONSIGNMENT
-                        </div>
-                        <div className="col-span-5 sm:col-span-4 text-center text-xs sm:text-sm font-black text-orange-900 whitespace-nowrap">
-                          {totalOrangeBoxes.toLocaleString('en-IN')} Boxes
-                        </div>
-                      </div>
+                    {/* 7-Row × 3-Grade Input Matrix (Zero per-box rates displayed to Vendor) */}
+                    <div className="rounded-xl border border-orange-300 bg-white shadow-2xs overflow-x-auto w-full">
+                      <table className="w-full text-xs border-collapse min-w-[380px]">
+                        <thead>
+                          <tr className="bg-[#064D2B] text-white font-black text-[10px] sm:text-xs uppercase tracking-wider">
+                            <th className="py-2.5 px-3 text-left">SIZE / COUNT</th>
+                            <th className="py-2.5 px-2 text-center">GRADE A</th>
+                            <th className="py-2.5 px-2 text-center">GRADE B</th>
+                            <th className="py-2.5 px-2 text-center">GRADE C</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-gray-100">
+                          {ORANGE_SIZE_COUNTS.map((sizeLabel) => {
+                            const row = orangeMatrixBoxes[sizeLabel] || { gradeA: '', gradeB: '', gradeC: '' };
+                            return (
+                              <tr key={sizeLabel} className="hover:bg-orange-50/30 transition">
+                                <td className="py-2 px-3 font-extrabold text-gray-900 text-xs sm:text-sm whitespace-nowrap">
+                                  {sizeLabel}
+                                </td>
+                                {(['gradeA', 'gradeB', 'gradeC'] as const).map((tierKey) => (
+                                  <td key={tierKey} className="py-1.5 px-1.5 sm:px-2 text-center">
+                                    <input
+                                      type="number"
+                                      min="0"
+                                      value={row[tierKey]}
+                                      onChange={(e) => {
+                                        const val = e.target.value;
+                                        setOrangeMatrixBoxes((prev) => ({
+                                          ...prev,
+                                          [sizeLabel]: {
+                                            ...(prev[sizeLabel] || { gradeA: '', gradeB: '', gradeC: '' }),
+                                            [tierKey]: val,
+                                          },
+                                        }));
+                                      }}
+                                      placeholder="0"
+                                      className="w-full max-w-[84px] mx-auto h-8 px-2 border border-gray-300 rounded-lg text-xs sm:text-sm font-bold text-gray-900 bg-white text-center focus:border-orange-500 focus:outline-none shadow-2xs"
+                                    />
+                                  </td>
+                                ))}
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                        <tfoot>
+                          <tr className="bg-orange-50/90 font-black border-t-2 border-orange-200 text-xs">
+                            <td className="py-2.5 px-3 uppercase text-[10px] sm:text-xs text-gray-900">
+                              TOTAL ({totalOrangeBoxes.toLocaleString('en-IN')} Boxes)
+                            </td>
+                            <td className="py-2.5 px-2 text-center font-mono text-orange-900">
+                              {orangeTotalGradeABoxes.toLocaleString('en-IN')}
+                            </td>
+                            <td className="py-2.5 px-2 text-center font-mono text-orange-900">
+                              {orangeTotalGradeBBoxes.toLocaleString('en-IN')}
+                            </td>
+                            <td className="py-2.5 px-2 text-center font-mono text-orange-900">
+                              {orangeTotalGradeCBoxes.toLocaleString('en-IN')}
+                            </td>
+                          </tr>
+                        </tfoot>
+                      </table>
                     </div>
 
                     {/* Prominent Total Orange Amount Summary Card */}
@@ -4755,7 +4774,7 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
                         <div>
                           <span className="text-xs font-black text-gray-900 block">Total Orange Value:</span>
                           <span className="text-[10px] text-gray-600 font-bold block">
-                            {totalOrangeBoxes.toLocaleString('en-IN')} Boxes ({orangeGradeABoxes || 0} Grade A, {orangeGradeBBoxes || 0} Grade B, {orangeGradeCBoxes || 0} Grade C · {orangeCount})
+                            {totalOrangeBoxes.toLocaleString('en-IN')} Boxes ({orangeTotalGradeABoxes} Grade A, {orangeTotalGradeBBoxes} Grade B, {orangeTotalGradeCBoxes} Grade C)
                           </span>
                         </div>
                         <div className="text-right">
