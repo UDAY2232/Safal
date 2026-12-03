@@ -66,6 +66,9 @@ export const PODetailModal: React.FC<PODetailModalProps> = ({
   const [editNotes, setEditNotes] = useState(order.notes || '');
   const [editGrandTotal, setEditGrandTotal] = useState(String(order.grandTotal || ''));
   const [editAdvanceAmount, setEditAdvanceAmount] = useState(String(order.advanceAmount || '0'));
+  const [editVehicleNumber, setEditVehicleNumber] = useState(order.dispatchVehicleNumber || '');
+  const [editTransporterName, setEditTransporterName] = useState(order.transporterName || '');
+  const [editDriverPhone, setEditDriverPhone] = useState(order.driverPhone || '');
   const [editError, setEditError] = useState('');
 
   // Closure dialog state (Admin PO closure with write-off or full settlement)
@@ -94,6 +97,15 @@ export const PODetailModal: React.FC<PODetailModalProps> = ({
   });
 
   useEffect(() => {
+    setEditSupplierName(order.supplierName || '');
+    setEditOrderPlace(order.orderPersonPlace || '');
+    setEditPoDate(order.poDate ? order.poDate.substring(0, 10) : '');
+    setEditNotes(order.notes || '');
+    setEditGrandTotal(String(order.grandTotal || ''));
+    setEditAdvanceAmount(String(order.advanceAmount || '0'));
+    setEditVehicleNumber(order.dispatchVehicleNumber || '');
+    setEditTransporterName(order.transporterName || '');
+    setEditDriverPhone(order.driverPhone || '');
     if (order.items) {
       setEditItems(
         order.items.map((it: any) => ({
@@ -229,7 +241,15 @@ export const PODetailModal: React.FC<PODetailModalProps> = ({
         payload.advanceAmount = Number(editAdvanceAmount);
         payload.pendingAmount = Math.max(0, Number(editGrandTotal) - Number(editAdvanceAmount));
       }
+      if (isAdmin) {
+        payload.dispatchVehicleNumber = editVehicleNumber.trim().toUpperCase();
+        payload.transporterName = editTransporterName.trim();
+        payload.driverPhone = editDriverPhone.trim();
+      }
       await api.updatePurchaseOrder(order.id, payload);
+      window.dispatchEvent(
+        new CustomEvent('safal_live_sync', { detail: { type: 'PO_UPDATED', entityId: order.id } })
+      );
       onNotify(`${isCD ? 'Customer Due' : 'Purchase Order'} ${order.poNumber} updated successfully!`);
       setIsEditing(false);
       onRefresh();
@@ -871,6 +891,52 @@ export const PODetailModal: React.FC<PODetailModalProps> = ({
                   />
                 </div>
               </div>
+
+              {isAdmin && (
+                <div className="p-3 bg-blue-50/70 border border-blue-200 rounded-xl space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-black text-blue-950 uppercase tracking-wide flex items-center gap-1.5">
+                      <Truck size={14} className="text-blue-700" />
+                      Vehicle &amp; Logistics Details (Admin Permission)
+                    </span>
+                    <span className="text-[10px] font-bold text-blue-700">
+                      Syncs across PO, Vendor Portal &amp; Live Tracking
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div>
+                      <label className="block text-gray-700 font-bold mb-1">Vehicle Registration No.</label>
+                      <input
+                        type="text"
+                        value={editVehicleNumber}
+                        onChange={(e) => setEditVehicleNumber(e.target.value.toUpperCase())}
+                        placeholder="e.g. RJ09GR3831"
+                        className="w-full h-9 px-3 border border-blue-300 rounded-xl text-xs font-mono font-bold text-gray-900 bg-white focus:outline-none focus:border-blue-600"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-gray-700 font-bold mb-1">Transporter / Agency</label>
+                      <input
+                        type="text"
+                        value={editTransporterName}
+                        onChange={(e) => setEditTransporterName(e.target.value)}
+                        placeholder="e.g. SAFAL Cold-Chain Express"
+                        className="w-full h-9 px-3 border border-blue-300 rounded-xl text-xs font-bold text-gray-900 bg-white focus:outline-none focus:border-blue-600"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-gray-700 font-bold mb-1">Driver Phone</label>
+                      <input
+                        type="text"
+                        value={editDriverPhone}
+                        onChange={(e) => setEditDriverPhone(e.target.value)}
+                        placeholder="e.g. 9399765337"
+                        className="w-full h-9 px-3 border border-blue-300 rounded-xl text-xs font-bold text-gray-900 bg-white focus:outline-none focus:border-blue-600"
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
 
               <div>
                 <label className="block text-gray-700 font-bold mb-1">Notes / Remarks</label>

@@ -2219,10 +2219,23 @@ export async function allotVendorPOVehicle(req: AuthRequest, res: Response) {
       });
 
       if (existingTrip) {
-        createdTrip = existingTrip;
-        if (existingTrip.trackingTokens[0]?.token) {
-          driverTrackingUrl = `${publicBaseUrl}/track/${existingTrip.trackingTokens[0].token}`;
+        createdTrip = await prisma.truckTrip.update({
+          where: { id: existingTrip.id },
+          data: {
+            vehicleNumber: vehiclePlate,
+            driverName: resolvedDriverName,
+            driverPhone: driver || existingTrip.driverPhone,
+          },
+          include: { trackingTokens: { where: { revoked: false }, orderBy: { createdAt: 'desc' }, take: 1 } },
+        });
+        if (createdTrip.trackingTokens[0]?.token) {
+          driverTrackingUrl = `${publicBaseUrl}/track/${createdTrip.trackingTokens[0].token}`;
         }
+        notifyLiveSync({
+          type: 'TRUCK_STATUS_UPDATE',
+          entityId: createdTrip.id,
+          metadata: { purchaseOrderId: po.id, vehicleNumber: vehiclePlate },
+        });
       } else {
         // Parse clean destination name from PO's deliveryAddress (e.g. "Shopian ➔ Warangal Regional Hub Receiving Desk")
         const rawDelivery = String(po.deliveryAddress || '');

@@ -2274,10 +2274,14 @@ export async function updatePurchaseOrder(req: AuthRequest, res: Response) {
       orderPersonPlace,
       notes,
       expectedDeliveryDate,
+      poDate,
       grandTotal,
       advanceAmount,
       pendingAmount,
       items,
+      dispatchVehicleNumber,
+      transporterName,
+      driverPhone,
     } = req.body;
 
     const po = await prisma.purchaseOrder.findFirst({
@@ -2295,11 +2299,26 @@ export async function updatePurchaseOrder(req: AuthRequest, res: Response) {
     }
 
     const isEmp = req.user?.role === 'EMPLOYEE';
-    const isAdminOrAcc = req.user?.role === 'ADMIN' || req.user?.role === 'ACCOUNTANT';
+    const isAdmin = req.user?.role === 'ADMIN';
+    const isAdminOrAcc = isAdmin || req.user?.role === 'ACCOUNTANT';
 
     // Employee can only edit their own order
     if (isEmp && po.createdById !== req.user?.id) {
       return res.status(403).json({ error: 'Access denied: You can only edit your own orders' });
+    }
+
+    const isVehicleAttempt =
+      (dispatchVehicleNumber !== undefined &&
+        String(dispatchVehicleNumber || '').trim().toUpperCase() !== String(po.dispatchVehicleNumber || '').trim().toUpperCase()) ||
+      (transporterName !== undefined &&
+        String(transporterName || '').trim() !== String(po.transporterName || '').trim()) ||
+      (driverPhone !== undefined &&
+        String(driverPhone || '').trim() !== String(po.driverPhone || '').trim());
+
+    if (!isAdmin && isVehicleAttempt) {
+      return res.status(403).json({
+        error: 'Access denied: Only Administrators can modify vehicle or logistics details.',
+      });
     }
 
     const effectiveBuyerName = (buyerName || supplierName || '').trim();
@@ -2368,6 +2387,70 @@ export async function updatePurchaseOrder(req: AuthRequest, res: Response) {
     if (orderPersonPlace !== undefined) updateData.orderPersonPlace = orderPersonPlace ? String(orderPersonPlace).trim() : null;
     if (notes !== undefined) updateData.notes = notes ? String(notes).trim() : null;
     if (expectedDeliveryDate !== undefined) updateData.expectedDeliveryDate = expectedDeliveryDate ? new Date(expectedDeliveryDate) : null;
+    if (poDate !== undefined && poDate) updateData.poDate = new Date(poDate);
+
+    // Admin-only vehicle & logistics update + linked TruckTrip & notes synchronization
+    let syncedTripsUpdated = false;
+    let updatedTripIds: string[] = [];
+    if (isAdmin && (dispatchVehicleNumber !== undefined || transporterName !== undefined || driverPhone !== undefined)) {
+      const nextPlate =
+        dispatchVehicleNumber !== undefined
+          ? (String(dispatchVehicleNumber).trim() ? String(dispatchVehicleNumber).trim().toUpperCase() : null)
+          : po.dispatchVehicleNumber;
+      const nextCarrier =
+        transporterName !== undefined
+          ? (String(transporterName).trim() ? String(transporterName).trim() : null)
+          : po.transporterName;
+      const nextDriverPhone =
+        driverPhone !== undefined
+          ? (String(driverPhone).trim() ? String(driverPhone).trim() : null)
+          : po.driverPhone;
+
+      if (dispatchVehicleNumber !== undefined) updateData.dispatchVehicleNumber = nextPlate;
+      if (transporterName !== undefined) updateData.transporterName = nextCarrier;
+      if (driverPhone !== undefined) updateData.driverPhone = nextDriverPhone;
+
+      // Sync embedded "Vehicle Allotted: PLATE (CARRIER)" text in PO notes if present
+      const baseNotes = updateData.notes !== undefined ? updateData.notes : po.notes;
+      if (baseNotes && typeof baseNotes === 'string' && /Vehicle Allotted:\s*[^|.]+/i.test(baseNotes)) {
+        const replacementLine = nextPlate
+          ? `Vehicle Allotted: ${nextPlate}${nextCarrier ? ` (${nextCarrier})` : ''}`
+          : '';
+        updateData.notes = baseNotes
+          .replace(/Vehicle Allotted:\s*[^|.]+(\([^)]*\))?/i, replacementLine)
+          .replace(/^\s*\|\s*|\s*\|\s*$/g, '')
+          .trim() || null;
+      }
+
+      // Sync linked TruckTrip records so Live Truck Tracking & Driver links reflect immediately
+      const linkedTrips = await prisma.truckTrip.findMany({
+        where: { purchaseOrderId: po.id },
+        select: { id: true, driverName: true },
+      });
+      if (linkedTrips.length > 0) {
+        const tripUpdateData: any = {};
+        if (nextPlate) tripUpdateData.vehicleNumber = nextPlate;
+        if (driverPhone !== undefined) tripUpdateData.driverPhone = nextDriverPhone || 'Pending';
+        if (Object.keys(tripUpdateData).length > 0) {
+          for (const tr of linkedTrips) {
+            const perTripData: any = { ...tripUpdateData };
+            if (
+              transporterName !== undefined &&
+              nextCarrier &&
+              (!tr.driverName || tr.driverName === po.transporterName || tr.driverName === 'SAFAL Cold-Chain Express')
+            ) {
+              perTripData.driverName = nextCarrier;
+            }
+            await prisma.truckTrip.update({
+              where: { id: tr.id },
+              data: perTripData,
+            });
+            updatedTripIds.push(tr.id);
+          }
+          syncedTripsUpdated = true;
+        }
+      }
+    }
 
     if (isAdminOrAcc) {
       if (Array.isArray(items) && items.length > 0) {
@@ -2453,11 +2536,24 @@ export async function updatePurchaseOrder(req: AuthRequest, res: Response) {
       action: 'PO_UPDATED',
       entityType: 'PURCHASE_ORDER',
       entityId: id,
-      details: `Order ${updated.poNumber} updated by ${req.user?.name || 'User'}${isAmountAttempt ? ' (Amounts updated)' : ''}`,
+      details: `Order ${updated.poNumber} updated by ${req.user?.name || 'User'}${isAmountAttempt ? ' (Amounts updated)' : ''}${isVehicleAttempt ? ` (Vehicle updated to ${updated.dispatchVehicleNumber || 'N/A'})` : ''}`,
       ipAddress: req.ip,
     });
 
-    notifyLiveSync({ type: 'PO_UPDATED', entityId: updated.id, metadata: { poNumber: updated.poNumber } });
+    notifyLiveSync({
+      type: 'PO_UPDATED',
+      entityId: updated.id,
+      metadata: { poNumber: updated.poNumber, vehicleUpdated: isVehicleAttempt },
+    });
+    if (syncedTripsUpdated) {
+      for (const tripId of updatedTripIds) {
+        notifyLiveSync({
+          type: 'TRUCK_STATUS_UPDATE',
+          entityId: tripId,
+          metadata: { purchaseOrderId: updated.id, vehicleNumber: updated.dispatchVehicleNumber },
+        });
+      }
+    }
     return res.json(enrichPOWithSettlementDetails(updated));
   } catch (error: any) {
     console.error('Error updating purchase order:', error);

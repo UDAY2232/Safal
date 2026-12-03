@@ -138,7 +138,8 @@ export const LiveTrackingPage: React.FC<LiveTrackingPageProps> = ({
         detail?.type === 'TRUCK_GPS_UPDATE' ||
         detail?.type === 'TRUCK_STATUS_UPDATE' ||
         detail?.type === 'TRUCK_TRIP_CREATED' ||
-        detail?.type === 'DELIVERY_PROOF_SUBMITTED'
+        detail?.type === 'DELIVERY_PROOF_SUBMITTED' ||
+        detail?.type === 'PO_UPDATED'
       ) {
         loadTrips();
         if (selectedTripId && detail.entityId === selectedTripId) {
