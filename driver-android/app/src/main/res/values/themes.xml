@@ -1,0 +1,9 @@
+<resources>
+    <style name="Theme.SafalDriver" parent="Theme.MaterialComponents.DayNight.NoActionBar">
+        <item name="colorPrimary">#064D2B</item>
+        <item name="colorPrimaryVariant">#087A3E</item>
+        <item name="colorOnPrimary">#FFFFFF</item>
+        <item name="colorSecondary">#FC8019</item>
+        <item name="android:statusBarColor">#064D2B</item>
+    </style>
+</resources>

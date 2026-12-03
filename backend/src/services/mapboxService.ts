@@ -60,7 +60,7 @@ export async function getRoadRoute(
   dest: { lat: number; lng: number }
 ): Promise<DirectionsResult> {
   const coordinates = `${origin.lng},${origin.lat};${dest.lng},${dest.lat}`;
-  const url = `https://api.mapbox.com/directions/v5/mapbox/driving/${coordinates}?geometries=geojson&overview=full&steps=true&access_token=${MAPBOX_ACCESS_TOKEN}`;
+  const url = `https://api.mapbox.com/directions/v5/mapbox/driving/${coordinates}?alternatives=true&geometries=geojson&overview=full&steps=true&access_token=${MAPBOX_ACCESS_TOKEN}`;
 
   try {
     const res = await (fetch as any)(url);
@@ -68,7 +68,10 @@ export async function getRoadRoute(
       throw new Error(`Mapbox Directions API responded with status ${res.status}`);
     }
     const data: any = await res.json();
-    const route = data.routes?.[0];
+    const routes: any[] = Array.isArray(data.routes) ? data.routes : [];
+    const route = routes.length > 0
+      ? routes.reduce((shortest, cur) => (Number(cur.distance) < Number(shortest.distance) ? cur : shortest), routes[0])
+      : null;
 
     if (!route) {
       throw new Error('No driving route found between specified coordinates');

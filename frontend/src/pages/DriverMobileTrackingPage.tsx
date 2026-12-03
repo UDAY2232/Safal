@@ -27,6 +27,16 @@ import {
 import { api } from '../services/api';
 import { MapboxTruckMap, TripMapItem } from '../components/tracking/MapboxTruckMap';
 
+declare global {
+  interface Window {
+    SafalNativeAndroid?: {
+      isNativeApp?: () => boolean;
+      startForegroundTracking?: (token: string, apiBase: string) => void;
+      stopForegroundTracking?: () => void;
+    };
+  }
+}
+
 interface DriverMobileTrackingPageProps {
   token: string;
 }
@@ -68,7 +78,14 @@ export const DriverMobileTrackingPage: React.FC<DriverMobileTrackingPageProps> =
 
   const watchIdRef = useRef<number | null>(null);
   const pingIntervalRef = useRef<any>(null);
+  const wakeLockRef = useRef<any>(null);
   const prevPingRef = useRef<{ lat: number; lng: number; time: number; speedMs: number } | null>(null);
+  const isNativeDriverApp = Boolean(window.SafalNativeAndroid?.isNativeApp?.());
+
+  const resolveTrackingApiBase = () => {
+    const configured = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '');
+    return configured || `${window.location.origin}/api`;
+  };
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
@@ -225,18 +242,36 @@ export const DriverMobileTrackingPage: React.FC<DriverMobileTrackingPageProps> =
       clearInterval(pingIntervalRef.current);
       pingIntervalRef.current = null;
     }
+    try {
+      wakeLockRef.current?.release?.();
+      wakeLockRef.current = null;
+    } catch {}
     setIsTracking(false);
   };
 
-  // Auto-start live GPS tracking as soon as driver accepts/consents through transit
+  // Auto-start live GPS tracking + Android Native Foreground Service & Screen Wake Lock
   useEffect(() => {
-    if (
-      trip &&
-      ['ACCEPTED', 'VEHICLE_CONFIRMED', 'LOADING', 'IN_TRANSIT', 'DELAYED'].includes(trip.status) &&
-      consentGiven &&
-      !isTracking
-    ) {
-      startGPSWatcher();
+    const activeStatuses = ['ACCEPTED', 'VEHICLE_CONFIRMED', 'LOADING', 'IN_TRANSIT', 'DELAYED'];
+    if (trip && activeStatuses.includes(trip.status) && consentGiven) {
+      if (!isTracking) {
+        startGPSWatcher();
+      }
+      // Keep native Android foreground GPS alive even when screen locks or driver opens other apps
+      try {
+        window.SafalNativeAndroid?.startForegroundTracking?.(token, resolveTrackingApiBase());
+      } catch {}
+      // Request web Screen Wake Lock if supported
+      try {
+        if ((navigator as any).wakeLock?.request && !wakeLockRef.current) {
+          (navigator as any).wakeLock.request('screen').then((sentinel: any) => {
+            wakeLockRef.current = sentinel;
+          }).catch(() => {});
+        }
+      } catch {}
+    } else if (trip && ['COMPLETED', 'CANCELLED'].includes(trip.status)) {
+      try {
+        window.SafalNativeAndroid?.stopForegroundTracking?.();
+      } catch {}
     }
     return () => {
       stopGPSWatcher();
@@ -289,6 +324,9 @@ export const DriverMobileTrackingPage: React.FC<DriverMobileTrackingPageProps> =
           // 2. Record consent
           await api.driverRecordConsent(token);
           setConsentGiven(true);
+          try {
+            window.SafalNativeAndroid?.startForegroundTracking?.(token, resolveTrackingApiBase());
+          } catch {}
 
           // 3. Accept trip if still in ASSIGNED status
           if (trip.status === 'ASSIGNED') {
@@ -586,6 +624,23 @@ export const DriverMobileTrackingPage: React.FC<DriverMobileTrackingPageProps> =
 
       {/* Main Container */}
       <main className="max-w-4xl mx-auto w-full p-3 sm:p-5 flex flex-col gap-3.5 flex-1">
+        {!isNativeDriverApp && trip.status !== 'COMPLETED' && (
+          <div className="bg-emerald-950 text-white rounded-xl p-3 flex items-center justify-between gap-2.5 text-xs shadow-sm">
+            <div className="min-w-0">
+              <strong className="block font-bold text-emerald-300">Background GPS Tracking Mode</strong>
+              <span className="text-[11px] text-emerald-100 block">
+                Install SAFAL Driver Android App so GPS keeps running even when your screen locks or you switch apps.
+              </span>
+            </div>
+            <a
+              href="/downloads/safal-driver.apk"
+              download="safal-driver.apk"
+              className="px-3 py-1.5 rounded-lg bg-[#FC8019] hover:bg-[#ea700c] text-white font-black text-[11px] shrink-0 whitespace-nowrap shadow-xs"
+            >
+              Install APK
+            </a>
+          </div>
+        )}
 
         {/* =========================================================================
             2. DRIVER AND VEHICLE INFORMATION

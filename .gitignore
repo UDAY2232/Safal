@@ -27,4 +27,8 @@ backend/uploads/*
 !backend/uploads/.gitkeep
 uploads/*
 !uploads/.gitkeep
+driver-android/.gradle/
+driver-android/build/
+driver-android/app/build/
+driver-android/local.properties
 

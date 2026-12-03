@@ -25,7 +25,7 @@ import { api } from '../services/api';
 import { MapboxTruckMap, TripMapItem } from '../components/tracking/MapboxTruckMap';
 import { useAuth } from '../context/AuthContext';
 import { SAFAL_HUB_LOCATIONS, resolveSafalHubLocation } from '../types';
-import { buildDriverTrackingUrl } from '../utils/trackingLinks';
+import { buildDriverTrackingUrl, buildDriverApkUrl } from '../utils/trackingLinks';
 
 interface LiveTrackingPageProps {
   onNotify: (msg: string) => void;
@@ -445,6 +445,7 @@ export const LiveTrackingPage: React.FC<LiveTrackingPageProps> = ({
 
   const handleShareWhatsApp = (token: string, phone: string, veh: string, tripNum: string, origin: string = '', dest: string = '') => {
     const fullUrl = buildDriverTrackingUrl(token);
+    const apkUrl = buildDriverApkUrl();
     const text = encodeURIComponent(
       `SAFAL EXPORT AND IMPORT PVT LTD\n\n` +
       `A new truck trip has been assigned to you.\n\n` +
@@ -452,10 +453,12 @@ export const LiveTrackingPage: React.FC<LiveTrackingPageProps> = ({
       `Vehicle Number: ${veh}\n` +
       `Pickup: ${origin || 'Your Starting Location'}\n` +
       `Destination: ${dest || 'Drop Hub'}\n\n` +
-      `Please open the secure tracking link below.\n\n` +
-      `1. Open the link on your mobile phone.\n` +
-      `2. Allow location permission.\n` +
-      `3. Enable device location/GPS.\n` +
+      `First-time setup (Recommended for uninterrupted background GPS):\n` +
+      `Install SAFAL Driver App (APK): ${apkUrl}\n\n` +
+      `Trip Steps:\n` +
+      `1. Open the Tracking Link below on your mobile phone (opens in SAFAL Driver App once installed).\n` +
+      `2. Allow Location permission (All the time / Always).\n` +
+      `3. Keep device GPS enabled.\n` +
       `4. Tap ACCEPT TRIP & then START TRIP when starting.\n` +
       `5. Live route to destination starts automatically from your location.\n\n` +
       `Tracking Link: ${fullUrl}\n\n` +
@@ -981,6 +984,15 @@ export const LiveTrackingPage: React.FC<LiveTrackingPageProps> = ({
                           title="Open Driver Page on this environment for testing"
                         >
                           <ExternalLink size={12} /> Open Test
+                        </a>
+
+                        <a
+                          href="/downloads/safal-driver.apk"
+                          download="safal-driver.apk"
+                          className="px-2.5 py-1.5 rounded-lg bg-orange-50 hover:bg-orange-100 text-[#EA580C] border border-orange-200 font-bold text-[11px] inline-flex items-center gap-1"
+                          title="Download SAFAL Driver Background GPS Android App (.apk)"
+                        >
+                          <Truck size={12} /> Driver APK
                         </a>
 
                         <button

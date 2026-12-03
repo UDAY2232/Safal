@@ -27,3 +27,7 @@ export function buildDriverTrackingUrl(tokenOrUrl: string): string {
     : `/track/${tokenOrUrl.replace(/^\/+/, '')}`;
   return `${getHostedTrackingOrigin()}${cleanPath}`;
 }
+
+export function buildDriverApkUrl(): string {
+  return `${getHostedTrackingOrigin()}/downloads/safal-driver.apk`;
+}
