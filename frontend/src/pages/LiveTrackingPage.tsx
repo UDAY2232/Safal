@@ -137,16 +137,57 @@ export const LiveTrackingPage: React.FC<LiveTrackingPageProps> = ({
   useEffect(() => {
     const handleSync = (e: any) => {
       const detail = e.detail;
+      if (!detail?.type) return;
+
+      if (detail.type === 'TRUCK_GPS_UPDATE' && detail.metadata?.tripId) {
+        const m = detail.metadata;
+        setTrips((prev) =>
+          prev.map((t) =>
+            t.id === m.tripId
+              ? {
+                  ...t,
+                  currentLat: m.lat ?? t.currentLat,
+                  currentLng: m.lng ?? t.currentLng,
+                  currentBearing: m.bearing ?? t.currentBearing,
+                  currentSpeed: m.speed ?? t.currentSpeed,
+                  lastPingAt: m.timestamp ? new Date(m.timestamp).toISOString() : t.lastPingAt,
+                  remainingKm: m.remainingKm ?? t.remainingKm,
+                  remainingMin: m.remainingMin ?? t.remainingMin,
+                  routeGeometry: m.routeGeometry ?? t.routeGeometry,
+                  status: m.status ?? t.status,
+                  condition: m.condition ?? t.condition,
+                }
+              : t
+          )
+        );
+        if (selectedTripId === m.tripId) {
+          setDrawerTrip((prev: any) =>
+            prev
+              ? {
+                  ...prev,
+                  currentLat: m.lat ?? prev.currentLat,
+                  currentLng: m.lng ?? prev.currentLng,
+                  currentSpeed: m.speed ?? prev.currentSpeed,
+                  lastPingAt: m.timestamp ? new Date(m.timestamp).toISOString() : prev.lastPingAt,
+                  remainingKm: m.remainingKm ?? prev.remainingKm,
+                  remainingMin: m.remainingMin ?? prev.remainingMin,
+                  routeGeometry: m.routeGeometry ?? prev.routeGeometry,
+                }
+              : prev
+          );
+        }
+        return;
+      }
+
       if (
-        detail?.type === 'TRUCK_GPS_UPDATE' ||
-        detail?.type === 'TRUCK_STATUS_UPDATE' ||
-        detail?.type === 'TRUCK_TRIP_CREATED' ||
-        detail?.type === 'TRUCK_TRIP_REMOVED' ||
-        detail?.type === 'DELIVERY_PROOF_SUBMITTED' ||
-        detail?.type === 'PO_UPDATED'
+        detail.type === 'TRUCK_STATUS_UPDATE' ||
+        detail.type === 'TRUCK_TRIP_CREATED' ||
+        detail.type === 'TRUCK_TRIP_REMOVED' ||
+        detail.type === 'DELIVERY_PROOF_SUBMITTED' ||
+        detail.type === 'PO_UPDATED'
       ) {
         loadTrips();
-        if (detail?.type === 'TRUCK_TRIP_REMOVED' && selectedTripId === detail?.entityId) {
+        if (detail.type === 'TRUCK_TRIP_REMOVED' && selectedTripId === detail.entityId) {
           setSelectedTripId(null);
           setDrawerTrip(null);
         } else if (selectedTripId && detail.entityId === selectedTripId) {
@@ -737,14 +778,14 @@ export const LiveTrackingPage: React.FC<LiveTrackingPageProps> = ({
                     </div>
 
                     <div className="flex items-center justify-between text-[10px] text-gray-500 pt-0.5 border-t border-gray-100">
-                      <span className="flex items-center gap-1">
+                      <span className="flex items-center gap-1 font-bold text-gray-800">
                         <Gauge size={11} className="text-[#0C831F]" />
-                        {hasStarted ? `${Math.round(t.currentSpeed || 0)} km/h` : hasLiveGps ? 'GPS Active' : 'Not Started'}
+                        {hasLiveGps ? `${Math.round(Number(t.currentSpeed || 0))} km/h` : 'Not Started'}
                       </span>
                       <span className="flex items-center gap-1 font-mono text-gray-700 font-bold">
                         <MapPin size={11} className="text-[#FC8019]" />
                         {hasLiveGps && t.remainingKm !== null && t.remainingKm !== undefined
-                          ? `${t.remainingKm} km left`
+                          ? `${t.remainingKm} km${t.remainingMin ? ` • ${Math.floor(t.remainingMin / 60)}h ${t.remainingMin % 60}m` : ''}`
                           : 'Waiting GPS'}
                       </span>
                       <div className="flex items-center gap-2">
@@ -825,32 +866,62 @@ export const LiveTrackingPage: React.FC<LiveTrackingPageProps> = ({
           </div>
 
           <div className="flex-1 overflow-y-auto p-4 space-y-4 text-xs">
-            <div className="p-3.5 rounded-xl bg-orange-50/60 border border-orange-200 flex items-center justify-between gap-3">
-              <div>
-                <div className="text-[10px] text-[#FC8019] font-black uppercase">Transit Status</div>
-                <div className="text-sm font-black text-gray-900 uppercase mt-0.5">
-                  {drawerTrip.status.replace(/_/g, ' ')}
+            <div className="p-3.5 rounded-xl bg-orange-50/60 border border-orange-200 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <div className="text-[10px] text-[#FC8019] font-black uppercase">Transit Status</div>
+                  <div className="text-sm font-black text-gray-900 uppercase mt-0.5">
+                    {drawerTrip.status.replace(/_/g, ' ')}
+                  </div>
                 </div>
                 {drawerTrip.lastPingAt ? (
-                  <div className="text-[10px] text-gray-500 mt-0.5">
-                    Last GPS ping: {new Date(drawerTrip.lastPingAt).toLocaleTimeString()}
+                  <div className="text-[10px] text-emerald-800 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full font-bold">
+                    Last ping: {new Date(drawerTrip.lastPingAt).toLocaleTimeString()}
                   </div>
                 ) : (
-                  <div className="text-[10px] text-orange-700 font-semibold mt-0.5">
-                    Waiting for driver to tap Start Trip
+                  <div className="text-[10px] text-orange-700 font-semibold">
+                    Waiting for Driver GPS
                   </div>
                 )}
               </div>
 
-              <div className="text-right">
-                <div className="text-[10px] text-gray-500 font-bold uppercase">Distance Left</div>
-                <div className="text-base font-mono font-black text-[#0C831F] mt-0.5">
-                  {drawerTrip.lastPingAt && drawerTrip.remainingKm !== undefined && drawerTrip.remainingKm !== null
-                    ? `${drawerTrip.remainingKm} km`
-                    : '--'}
+              <div className="grid grid-cols-3 gap-2 pt-1">
+                <div className="p-2 rounded-lg bg-white border border-orange-200/80">
+                  <div className="text-[9px] text-gray-500 font-bold uppercase">Live Speed</div>
+                  <div className="text-sm font-mono font-black text-gray-900 mt-0.5">
+                    {drawerTrip.lastPingAt ? `${Math.round(Number(drawerTrip.currentSpeed || 0))} km/h` : '--'}
+                  </div>
+                  <div className="text-[9px] text-gray-500 font-semibold">
+                    {Number(drawerTrip.currentSpeed || 0) >= 5 ? 'Moving' : drawerTrip.lastPingAt ? 'Stationary' : 'Idle'}
+                  </div>
                 </div>
-                <div className="text-[10px] text-gray-500 font-bold">
-                  ETA: {drawerTrip.lastPingAt && drawerTrip.remainingMin ? `~${Math.floor(drawerTrip.remainingMin / 60)}h ${drawerTrip.remainingMin % 60}m` : '--'}
+
+                <div className="p-2 rounded-lg bg-white border border-emerald-200">
+                  <div className="text-[9px] text-gray-500 font-bold uppercase">Distance Left</div>
+                  <div className="text-sm font-mono font-black text-[#0C831F] mt-0.5">
+                    {drawerTrip.lastPingAt && drawerTrip.remainingKm !== undefined && drawerTrip.remainingKm !== null
+                      ? `${drawerTrip.remainingKm} km`
+                      : '--'}
+                  </div>
+                  <div className="text-[9px] text-emerald-700 font-semibold truncate">
+                    To {drawerTrip.destName}
+                  </div>
+                </div>
+
+                <div className="p-2 rounded-lg bg-white border border-amber-200">
+                  <div className="text-[9px] text-gray-500 font-bold uppercase">Live ETA</div>
+                  <div className="text-sm font-mono font-black text-[#EA580C] mt-0.5">
+                    {drawerTrip.lastPingAt && drawerTrip.remainingMin !== undefined && drawerTrip.remainingMin !== null
+                      ? drawerTrip.remainingMin === 0
+                        ? 'Arrived'
+                        : `~${Math.floor(drawerTrip.remainingMin / 60)}h ${drawerTrip.remainingMin % 60}m`
+                      : '--'}
+                  </div>
+                  <div className="text-[9px] text-amber-800 font-semibold">
+                    {Number(drawerTrip.currentSpeed || 0) >= 5
+                      ? `@ ${Math.round(Number(drawerTrip.currentSpeed))} km/h`
+                      : 'Est. @ 45 km/h'}
+                  </div>
                 </div>
               </div>
             </div>

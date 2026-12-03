@@ -136,3 +136,134 @@ export function calculateBearing(startLat: number, startLng: number, destLat: nu
   let brng = (Math.atan2(y, x) * 180) / Math.PI;
   return (brng + 360) % 360;
 }
+
+/**
+ * Computes minimum distance (in km) from a GPS point to a polyline of [lng, lat] vertices.
+ */
+export function computeMinDistanceToRouteKm(
+  coords: Array<[number, number]>,
+  lat: number,
+  lng: number
+): number {
+  if (!Array.isArray(coords) || coords.length === 0) return Infinity;
+  let minKm = Infinity;
+  const step = coords.length > 400 ? Math.ceil(coords.length / 400) : 1;
+  for (let i = 0; i < coords.length; i += step) {
+    const d = calculateHaversineKm(lat, lng, coords[i][1], coords[i][0]);
+    if (d < minKm) minKm = d;
+  }
+  const last = coords[coords.length - 1];
+  const dLast = calculateHaversineKm(lat, lng, last[1], last[0]);
+  return Math.min(minKm, dLast);
+}
+
+/**
+ * Computes remaining road distance (km) along active route geometry from current GPS to destination.
+ */
+export function computeRouteRemainingKm(
+  coords: Array<[number, number]> | null | undefined,
+  curLat?: number | null,
+  curLng?: number | null,
+  destLat?: number | null,
+  destLng?: number | null,
+  plannedDistanceKm?: number | null
+): number | null {
+  if (
+    curLat === null ||
+    curLat === undefined ||
+    curLng === null ||
+    curLng === undefined ||
+    (curLat === 0 && curLng === 0)
+  ) {
+    return plannedDistanceKm ?? null;
+  }
+
+  if (Array.isArray(coords) && coords.length >= 2) {
+    let closestIdx = 0;
+    let minKm = Infinity;
+    for (let i = 0; i < coords.length; i++) {
+      const d = calculateHaversineKm(curLat, curLng, coords[i][1], coords[i][0]);
+      if (d < minKm) {
+        minKm = d;
+        closestIdx = i;
+      }
+    }
+    let roadLeft = minKm;
+    for (let i = closestIdx; i < coords.length - 1; i++) {
+      roadLeft += calculateHaversineKm(
+        coords[i][1],
+        coords[i][0],
+        coords[i + 1][1],
+        coords[i + 1][0]
+      );
+    }
+    return Math.round(roadLeft * 10) / 10;
+  }
+
+  if (destLat && destLng && !(destLat === 0 && destLng === 0)) {
+    const straightLineKm = calculateHaversineKm(curLat, curLng, destLat, destLng);
+    return Math.round(straightLineKm * 1.25 * 10) / 10;
+  }
+
+  return plannedDistanceKm ?? null;
+}
+
+/**
+ * Derives realistic speed in km/h from device GPS speed (m/s) or movement delta between two GPS pings.
+ */
+export function computeLiveSpeedKmH(params: {
+  deviceSpeedMs?: number | string | null;
+  prevLat?: number | null;
+  prevLng?: number | null;
+  prevTime?: Date | string | null;
+  nextLat: number;
+  nextLng: number;
+  nowTime: Date;
+  prevSpeedKmH?: number | null;
+}): number {
+  const { deviceSpeedMs, prevLat, prevLng, prevTime, nextLat, nextLng, nowTime, prevSpeedKmH } = params;
+
+  const rawSpd = deviceSpeedMs !== null && deviceSpeedMs !== undefined && deviceSpeedMs !== '' ? Number(deviceSpeedMs) : NaN;
+  if (!isNaN(rawSpd) && rawSpd > 0.3) {
+    return Math.min(130, Math.round(rawSpd * 3.6 * 10) / 10);
+  }
+
+  if (prevLat && prevLng && prevTime && !(prevLat === 0 && prevLng === 0)) {
+    const prevMs = new Date(prevTime).getTime();
+    const elapsedHours = (nowTime.getTime() - prevMs) / 3600000;
+    const movedKm = calculateHaversineKm(prevLat, prevLng, nextLat, nextLng);
+
+    if (movedKm >= 0.015 && elapsedHours > 0.0005) {
+      return Math.min(130, Math.round((movedKm / elapsedHours) * 10) / 10);
+    }
+    if (elapsedHours * 60 < 1.5 && prevSpeedKmH && prevSpeedKmH > 3) {
+      return Math.round(prevSpeedKmH * 0.7 * 10) / 10;
+    }
+  }
+
+  return 0;
+}
+
+/**
+ * Computes live ETA (in minutes) based on live truck speed when moving, or baseline highway speed when stopped.
+ */
+export function computeDynamicEtaMinutes(
+  remainingKm: number | null,
+  speedKmH?: number | null,
+  plannedDistanceKm?: number | null,
+  plannedDurationMin?: number | null
+): number | null {
+  if (remainingKm === null || remainingKm === undefined) return plannedDurationMin ?? null;
+  if (remainingKm <= 0) return 0;
+
+  const spd = Number(speedKmH || 0);
+  if (spd >= 5) {
+    return Math.max(1, Math.round((remainingKm / spd) * 60));
+  }
+
+  if (plannedDistanceKm && plannedDistanceKm > 0 && plannedDurationMin && plannedDurationMin > 0) {
+    return Math.max(1, Math.round((remainingKm / plannedDistanceKm) * plannedDurationMin));
+  }
+
+  return Math.max(1, Math.round((remainingKm / 45) * 60));
+}

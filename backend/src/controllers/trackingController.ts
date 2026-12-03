@@ -9,7 +9,13 @@ import {
   getRoadRoute,
   calculateHaversineKm,
   calculateBearing,
+  computeMinDistanceToRouteKm,
+  computeRouteRemainingKm,
+  computeLiveSpeedKmH,
+  computeDynamicEtaMinutes,
 } from '../services/mapboxService.js';
+
+const lastRerouteAtMap = new Map<string, number>();
 import {
   SAFAL_HUB_COORDINATES,
   resolveSafalHubCoordinates,
@@ -378,17 +384,23 @@ export async function getActiveTrips(req: AuthRequest, res: Response) {
           }
         }
 
-        // Compute live remaining distance/ETA whenever real GPS ping exists
+        // Compute live remaining road distance & speed-based ETA
+        const parsedGeom = routeGeomStr ? JSON.parse(routeGeomStr) : null;
         let remainingKm: number | null = plannedKm;
         let remainingMin: number | null = plannedMin;
-        if (t.currentLat && t.currentLng && t.lastPingAt && t.destLat && t.destLng) {
-          const straightLineKm = calculateHaversineKm(t.currentLat, t.currentLng, t.destLat, t.destLng);
-          remainingKm = Math.round(straightLineKm * 1.25 * 10) / 10;
-          const currentSpeed = t.currentSpeed && t.currentSpeed > 10 ? t.currentSpeed : 45;
-          remainingMin = Math.round((remainingKm / currentSpeed) * 60);
-        } else if (t.status === 'ARRIVED' || t.status === 'COMPLETED') {
+        if (t.status === 'ARRIVED' || t.status === 'COMPLETED') {
           remainingKm = 0;
           remainingMin = 0;
+        } else if (t.currentLat && t.currentLng && t.lastPingAt && t.destLat && t.destLng) {
+          remainingKm = computeRouteRemainingKm(
+            parsedGeom?.coordinates,
+            t.currentLat,
+            t.currentLng,
+            t.destLat,
+            t.destLng,
+            plannedKm
+          );
+          remainingMin = computeDynamicEtaMinutes(remainingKm, t.currentSpeed, plannedKm, plannedMin);
         }
 
         return {
@@ -403,7 +415,7 @@ export async function getActiveTrips(req: AuthRequest, res: Response) {
           remainingKm,
           remainingMin,
           activeToken: user?.role === 'VENDOR' ? null : (t.trackingTokens[0]?.token || null),
-          routeGeometry: routeGeomStr ? JSON.parse(routeGeomStr) : null,
+          routeGeometry: parsedGeom,
         };
       })
     );
@@ -473,10 +485,34 @@ export async function getTripById(req: AuthRequest, res: Response) {
       }
     }
 
+    const parsedRoute = trip.routeGeometry ? JSON.parse(trip.routeGeometry) : null;
+    const remainingKm =
+      trip.status === 'ARRIVED' || trip.status === 'COMPLETED'
+        ? 0
+        : computeRouteRemainingKm(
+            parsedRoute?.coordinates,
+            trip.currentLat,
+            trip.currentLng,
+            trip.destLat,
+            trip.destLng,
+            trip.plannedDistanceKm
+          );
+    const remainingMin =
+      trip.status === 'ARRIVED' || trip.status === 'COMPLETED'
+        ? 0
+        : computeDynamicEtaMinutes(
+            remainingKm,
+            trip.currentSpeed,
+            trip.plannedDistanceKm,
+            trip.plannedDurationMin
+          );
+
     return res.json({
       ...trip,
+      remainingKm,
+      remainingMin,
       trackingTokens: user?.role === 'VENDOR' ? [] : trip.trackingTokens,
-      routeGeometry: trip.routeGeometry ? JSON.parse(trip.routeGeometry) : null,
+      routeGeometry: parsedRoute,
     });
   } catch (error: any) {
     console.error('getTripById error:', error);
@@ -972,39 +1008,77 @@ export async function driverPingGPS(req: Request, res: Response) {
       }
     }
 
-    const nSpeed = Number(speed) >= 0 ? Math.round(Number(speed) * 3.6 * 10) / 10 : (trip.currentSpeed || 0); // Convert m/s to km/h if needed
+    const nowTime = new Date();
+    const nSpeed = computeLiveSpeedKmH({
+      deviceSpeedMs: speed,
+      prevLat: trip.currentLat,
+      prevLng: trip.currentLng,
+      prevTime: trip.lastPingAt,
+      nextLat: nLat,
+      nextLng: nLng,
+      nowTime,
+      prevSpeedKmH: trip.currentSpeed,
+    });
     const nAccuracy = Number(accuracy) || 10;
     const nTemp = temperature !== undefined ? Number(temperature) : (trip.temperature || 4.0);
 
-    // Save GPS record to history
-    await prisma.tripGPSHistory.create({
-      data: {
-        tripId: trip.id,
-        lat: nLat,
-        lng: nLng,
-        speed: nSpeed,
-        bearing: calcBearing,
-        accuracy: nAccuracy,
-        batteryLevel: batteryLevel ? Number(batteryLevel) : null,
-        isMoving: nSpeed > 3,
-      },
-    });
+    // Save meaningful GPS points to trail history (skip noisy/stationary jitter)
+    const distFromPrevKm =
+      trip.currentLat && trip.currentLng
+        ? calculateHaversineKm(trip.currentLat, trip.currentLng, nLat, nLng)
+        : 1;
+    if (nAccuracy <= 500 && distFromPrevKm >= 0.015) {
+      await prisma.tripGPSHistory.create({
+        data: {
+          tripId: trip.id,
+          lat: nLat,
+          lng: nLng,
+          speed: nSpeed,
+          bearing: calcBearing,
+          accuracy: nAccuracy,
+          batteryLevel: batteryLevel ? Number(batteryLevel) : null,
+          isMoving: nSpeed > 3,
+        },
+      });
+    }
 
-    // Populate origin & road route on first GPS ping if not yet computed
-    let firstPingRouteData: any = {};
-    if ((!trip.routeGeometry || (trip.originLat === 0 && trip.originLng === 0)) && trip.destLat && trip.destLng) {
+    // Dynamic road route initialization & automatic off-route re-routing to Final Destination
+    let dynamicRouteData: any = {};
+    let parsedCurrentRoute: any = null;
+    try {
+      parsedCurrentRoute = trip.routeGeometry ? JSON.parse(trip.routeGeometry) : null;
+    } catch {}
+
+    const existingCoords: Array<[number, number]> = parsedCurrentRoute?.coordinates || [];
+    const needsInitialRoute =
+      !trip.routeGeometry || existingCoords.length < 2 || (trip.originLat === 0 && trip.originLng === 0);
+    const offRouteKm =
+      existingCoords.length >= 2 ? computeMinDistanceToRouteKm(existingCoords, nLat, nLng) : 0;
+    const isOffRoute = offRouteKm > 0.6;
+    const lastRerouteTs = lastRerouteAtMap.get(trip.id) || 0;
+    const canRerouteNow = Date.now() - lastRerouteTs >= 25000;
+
+    let rerouted = false;
+    if ((needsInitialRoute || (isOffRoute && canRerouteNow)) && trip.destLat && trip.destLng) {
       try {
+        lastRerouteAtMap.set(trip.id, Date.now());
         const liveRoute = await getRoadRoute(
           { lat: nLat, lng: nLng },
           { lat: trip.destLat, lng: trip.destLng }
         );
-        firstPingRouteData = {
+        parsedCurrentRoute = liveRoute.geometry;
+        rerouted = isOffRoute;
+        dynamicRouteData = {
           originLat: trip.originLat === 0 && trip.originLng === 0 ? nLat : trip.originLat,
           originLng: trip.originLat === 0 && trip.originLng === 0 ? nLng : trip.originLng,
-          originName: trip.originName && trip.originName !== 'Driver Start Point' ? trip.originName : 'Driver GPS Location',
+          originName:
+            trip.originName && trip.originName !== 'Driver Start Point'
+              ? trip.originName
+              : 'Driver GPS Location',
           plannedDistanceKm: liveRoute.distanceKm,
           plannedDurationMin: liveRoute.durationMin,
           routeGeometry: JSON.stringify(liveRoute.geometry),
+          ...(isOffRoute ? { routeDeviationAlert: true } : {}),
         };
       } catch {}
     }
@@ -1018,16 +1092,32 @@ export async function driverPingGPS(req: Request, res: Response) {
         currentBearing: calcBearing,
         currentSpeed: nSpeed,
         currentAccuracy: nAccuracy,
-        lastPingAt: new Date(),
+        lastPingAt: nowTime,
         temperature: nTemp,
         condition: trip.condition === 'DELAYED_GPS' ? 'NORMAL' : trip.condition,
-        ...firstPingRouteData,
+        ...dynamicRouteData,
       },
     });
 
+    const activeRouteCoords: Array<[number, number]> | null = parsedCurrentRoute?.coordinates || null;
+    const remainingKm = computeRouteRemainingKm(
+      activeRouteCoords,
+      nLat,
+      nLng,
+      updatedTrip.destLat,
+      updatedTrip.destLng,
+      updatedTrip.plannedDistanceKm
+    );
+    const remainingMin = computeDynamicEtaMinutes(
+      remainingKm,
+      nSpeed,
+      updatedTrip.plannedDistanceKm,
+      updatedTrip.plannedDurationMin
+    );
+
     // Real-time broadcast to Admin and Vendor map views
     notifyLiveSync({
-      type: 'TRUCK_GPS_UPDATE',
+      type: rerouted ? 'TRUCK_STATUS_UPDATE' : 'TRUCK_GPS_UPDATE',
       entityId: trip.id,
       metadata: {
         tripId: trip.id,
@@ -1038,6 +1128,10 @@ export async function driverPingGPS(req: Request, res: Response) {
         speed: nSpeed,
         accuracy: nAccuracy,
         temperature: nTemp,
+        remainingKm,
+        remainingMin,
+        rerouted,
+        routeGeometry: rerouted ? parsedCurrentRoute : undefined,
         status: updatedTrip.status,
         condition: updatedTrip.condition,
         timestamp: Date.now(),
@@ -1046,6 +1140,10 @@ export async function driverPingGPS(req: Request, res: Response) {
 
     return res.json({
       success: true,
+      speed: nSpeed,
+      remainingKm,
+      remainingMin,
+      rerouted,
       lastPingAt: updatedTrip.lastPingAt,
     });
   } catch (error: any) {

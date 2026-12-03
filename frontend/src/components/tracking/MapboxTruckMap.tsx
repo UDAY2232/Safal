@@ -325,9 +325,23 @@ export const MapboxTruckMap: React.FC<MapboxTruckMapProps> = ({
       }
     }
 
+    const cleanedHistory: [number, number][] = [];
+    if (Array.isArray(activeTrip.gpsHistory)) {
+      for (const p of activeTrip.gpsHistory) {
+        if (!hasValidCoord(p.lat, p.lng)) continue;
+        const last = cleanedHistory[cleanedHistory.length - 1];
+        if (!last || Math.abs(p.lng - last[0]) + Math.abs(p.lat - last[1]) > 0.0003) {
+          cleanedHistory.push([p.lng, p.lat]);
+        }
+      }
+      if (hasGPS && cleanedHistory.length > 0) {
+        cleanedHistory.push([activeTrip.currentLng!, activeTrip.currentLat!]);
+      }
+    }
+
     const travelledCoords: [number, number][] =
-      activeTrip.gpsHistory && activeTrip.gpsHistory.length >= 2
-        ? activeTrip.gpsHistory.map((p) => [p.lng, p.lat] as [number, number])
+      cleanedHistory.length >= 2
+        ? cleanedHistory
         : hasGPS
         ? [...rawCoords.slice(0, splitIdx + 1), [activeTrip.currentLng!, activeTrip.currentLat!]]
         : [rawCoords[0], rawCoords[0]];
@@ -791,6 +805,45 @@ export const MapboxTruckMap: React.FC<MapboxTruckMapProps> = ({
           </span>
         </div>
       )}
+
+      {/* Top-Right Live Speed & Dynamic ETA HUD Pill */}
+      {mapLoaded && (() => {
+        const activeTrip = selectedTripId ? trips.find((t) => t.id === selectedTripId) : trips.length === 1 ? trips[0] : null;
+        if (!activeTrip) return null;
+        const hasGps = hasValidCoord(activeTrip.currentLat, activeTrip.currentLng) && Boolean(activeTrip.lastPingAt);
+        if (!hasGps) return null;
+
+        const spd = Math.round(Number(activeTrip.currentSpeed || 0));
+        const remKm = activeTrip.remainingKm;
+        const remMin = activeTrip.remainingMin;
+        const etaStr =
+          remMin !== null && remMin !== undefined
+            ? remMin === 0
+              ? 'Arrived'
+              : remMin >= 60
+              ? `${Math.floor(remMin / 60)}h ${remMin % 60}m`
+              : `${remMin}m`
+            : '--';
+
+        return (
+          <div className="absolute top-3 right-3 z-20 px-3 py-1.5 rounded-2xl bg-white/95 backdrop-blur-xs border border-emerald-200 shadow-md flex items-center gap-3 text-[11px] pointer-events-none">
+            <div className="flex items-center gap-1.5">
+              <span className={`w-2 h-2 rounded-full ${spd >= 5 ? 'bg-[#0C831F] animate-ping' : 'bg-[#FC8019]'}`} />
+              <span className="font-black text-gray-900 font-mono">{spd} km/h</span>
+            </div>
+            {remKm !== null && remKm !== undefined && (
+              <>
+                <span className="text-gray-300">|</span>
+                <span className="font-extrabold text-[#0C831F] font-mono">{remKm} km</span>
+              </>
+            )}
+            <span className="text-gray-300">|</span>
+            <span className="font-extrabold text-[#EA580C]">
+              ETA: {etaStr}{spd >= 5 ? '' : ' (Est.)'}
+            </span>
+          </div>
+        );
+      })()}
 
       {/* Live / Waiting Status Banner */}
       {mapLoaded && (() => {

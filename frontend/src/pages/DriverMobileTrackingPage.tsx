@@ -68,6 +68,7 @@ export const DriverMobileTrackingPage: React.FC<DriverMobileTrackingPageProps> =
 
   const watchIdRef = useRef<number | null>(null);
   const pingIntervalRef = useRef<any>(null);
+  const prevPingRef = useRef<{ lat: number; lng: number; time: number; speedMs: number } | null>(null);
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
@@ -112,29 +113,58 @@ export const DriverMobileTrackingPage: React.FC<DriverMobileTrackingPageProps> =
     }
   }, []);
 
-  // 2. Transmit GPS Ping to Backend (Clean GPS without temperature)
+  // 2. Transmit GPS Ping to Backend (with Haversine fallback speed when browser speed is null)
   const transmitGPSPing = async (coords: GeolocationCoordinates) => {
     try {
       const lat = coords.latitude;
       const lng = coords.longitude;
       const acc = coords.accuracy;
-      const spd = coords.speed !== null && coords.speed !== undefined ? coords.speed : 0;
+      const nowMs = Date.now();
+
+      let spdMs = coords.speed !== null && coords.speed !== undefined && coords.speed > 0.2 ? coords.speed : -1;
+      if (spdMs < 0 && prevPingRef.current) {
+        const dtSec = (nowMs - prevPingRef.current.time) / 1000;
+        if (dtSec >= 2) {
+          const R = 6371000;
+          const dLat = ((lat - prevPingRef.current.lat) * Math.PI) / 180;
+          const dLon = ((lng - prevPingRef.current.lng) * Math.PI) / 180;
+          const a =
+            Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+            Math.cos((prevPingRef.current.lat * Math.PI) / 180) *
+              Math.cos((lat * Math.PI) / 180) *
+              Math.sin(dLon / 2) *
+              Math.sin(dLon / 2);
+          const distM = R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+          if (distM >= 15) {
+            spdMs = Math.min(36, distM / dtSec); // cap ~130 km/h
+          } else if (dtSec < 90 && prevPingRef.current.speedMs > 1) {
+            spdMs = prevPingRef.current.speedMs * 0.7;
+          } else {
+            spdMs = 0;
+          }
+        }
+      }
+      const effectiveSpeedMs = spdMs >= 0 ? spdMs : 0;
       const brg = coords.heading !== null && coords.heading !== undefined && !isNaN(coords.heading) ? coords.heading : 0;
 
+      prevPingRef.current = { lat, lng, time: nowMs, speedMs: effectiveSpeedMs };
       setLastCoords({ lat, lng });
       setAccuracy(acc);
-      setSpeed(spd > 0 ? Math.round(spd * 3.6) : 0);
+      setSpeed(effectiveSpeedMs > 0 ? Math.round(effectiveSpeedMs * 3.6) : 0);
       setBearing(brg);
       setLastPingTime(new Date());
 
-      await api.driverPingGPS(token, {
+      const pingRes = await api.driverPingGPS(token, {
         lat,
         lng,
         accuracy: acc,
-        speed: spd,
+        speed: spdMs >= 0 ? spdMs : null,
         bearing: brg,
         batteryLevel,
       });
+      if (pingRes && pingRes.speed !== undefined) {
+        setSpeed(Math.round(Number(pingRes.speed) || 0));
+      }
     } catch (err) {
       console.warn('[Driver GPS Ping] Transmission notice:', err);
     }
