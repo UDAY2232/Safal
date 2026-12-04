@@ -24,6 +24,7 @@ import {
   ShieldCheck,
   Download,
   Package,
+  ArrowRightLeft,
 } from 'lucide-react';
 import { api } from '../services/api';
 import { MapboxTruckMap, TripMapItem } from '../components/tracking/MapboxTruckMap';
@@ -89,6 +90,9 @@ export const LiveTrackingPage: React.FC<LiveTrackingPageProps> = ({
   const [showAssignModal, setShowAssignModal] = useState(false);
   const [drawerTrip, setDrawerTrip] = useState<any | null>(null);
   const [copiedToken, setCopiedToken] = useState(false);
+  const [showDrawerShift, setShowDrawerShift] = useState(false);
+  const [drawerShiftPoId, setDrawerShiftPoId] = useState('');
+  const [shiftingTrip, setShiftingTrip] = useState(false);
 
   // New Trip Form State — completely blank by default, ZERO pre-suggested or hardcoded locations
   const [purchaseOrders, setPurchaseOrders] = useState<any[]>([]);
@@ -1140,20 +1144,100 @@ export const LiveTrackingPage: React.FC<LiveTrackingPageProps> = ({
               )}
             </div>
 
-            {!isEmployee && drawerTrip.purchaseOrder && (
-              <div className="p-3 rounded-xl bg-gray-50 border border-gray-200 space-y-1.5">
-                <div className="font-bold text-gray-800 flex items-center justify-between">
-                  <span>Linked Purchase Order</span>
-                  <span className="font-mono text-[#0C831F] font-black">
-                    {drawerTrip.purchaseOrder.poNumber}
-                  </span>
-                </div>
-                <div className="text-[11px] text-gray-600">
-                  Gross Value: <strong>₹{Number(drawerTrip.purchaseOrder.grandTotal || 0).toLocaleString('en-IN')}</strong>
-                </div>
-                {drawerTrip.purchaseOrder.vendorProfile && (
-                  <div className="text-[11px] text-gray-600">
-                    Vendor Partner: <strong>{drawerTrip.purchaseOrder.vendorProfile.businessName}</strong> ({drawerTrip.purchaseOrder.vendorProfile.vendorId})
+            {!isEmployee && (
+              <div className="p-3 rounded-xl bg-gray-50 border border-gray-200 space-y-2">
+                {drawerTrip.purchaseOrder ? (
+                  <>
+                    <div className="font-bold text-gray-800 flex items-center justify-between gap-2">
+                      <span>Linked Purchase Order</span>
+                      <span className="font-mono text-[#0C831F] font-black">
+                        {drawerTrip.purchaseOrder.poNumber}
+                      </span>
+                    </div>
+                    <div className="text-[11px] text-gray-600">
+                      Gross Value: <strong>₹{Number(drawerTrip.purchaseOrder.grandTotal || 0).toLocaleString('en-IN')}</strong>
+                    </div>
+                    {drawerTrip.purchaseOrder.vendorProfile && (
+                      <div className="text-[11px] text-gray-600">
+                        Vendor Partner: <strong>{drawerTrip.purchaseOrder.vendorProfile.businessName}</strong> ({drawerTrip.purchaseOrder.vendorProfile.vendorId})
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  <div className="text-[11px] text-gray-600 font-semibold">
+                    Standalone Live Trip (Not yet linked to a Purchase Order)
+                  </div>
+                )}
+
+                {user?.role === 'ADMIN' && (
+                  <div className="pt-1 border-t border-gray-200/80 space-y-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const candidates = purchaseOrders.filter(
+                          (po) =>
+                            po.id !== drawerTrip.purchaseOrderId &&
+                            po.status !== 'CANCELLED' &&
+                            !String(po.poNumber || '').startsWith('CD/')
+                        );
+                        setShowDrawerShift((prev) => !prev);
+                        if (candidates.length > 0 && !drawerShiftPoId) {
+                          setDrawerShiftPoId(candidates[0].id);
+                        }
+                      }}
+                      className="w-full py-1.5 px-3 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-300 rounded-lg text-[11px] font-bold flex items-center justify-center gap-1.5 cursor-pointer transition"
+                    >
+                      <ArrowRightLeft size={13} />
+                      {drawerTrip.purchaseOrder ? 'Shift Vehicle & Live Trip to Another PO' : 'Link / Shift Live Trip to PO'}
+                    </button>
+
+                    {showDrawerShift && (
+                      <div className="p-2.5 bg-white border border-indigo-200 rounded-lg space-y-2">
+                        <select
+                          value={drawerShiftPoId}
+                          onChange={(e) => setDrawerShiftPoId(e.target.value)}
+                          className="w-full h-8 px-2 border border-indigo-300 rounded text-[11px] font-bold text-gray-900"
+                        >
+                          <option value="">-- Select Target PO --</option>
+                          {purchaseOrders
+                            .filter(
+                              (po) =>
+                                po.id !== drawerTrip.purchaseOrderId &&
+                                po.status !== 'CANCELLED' &&
+                                !String(po.poNumber || '').startsWith('CD/')
+                            )
+                            .map((po) => (
+                              <option key={po.id} value={po.id}>
+                                {po.poNumber} • {po.vendorProfile?.businessName || po.supplierName || 'SAFAL PO'}
+                              </option>
+                            ))}
+                        </select>
+                        <button
+                          type="button"
+                          disabled={!drawerShiftPoId || shiftingTrip}
+                          onClick={async () => {
+                            try {
+                              setShiftingTrip(true);
+                              const res = await api.shiftTruckTripToPO(drawerTrip.id, drawerShiftPoId);
+                              onNotify(res?.message || 'Live trip shifted to Target PO!');
+                              setShowDrawerShift(false);
+                              await loadTrips();
+                              if (res?.truckTrip) {
+                                const full = await api.getTruckTripById(drawerTrip.id).catch(() => null);
+                                if (full) setDrawerTrip(full);
+                              }
+                            } catch (err: any) {
+                              onNotify(err.message || 'Failed to shift trip');
+                            } finally {
+                              setShiftingTrip(false);
+                            }
+                          }}
+                          className="w-full py-1.5 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white rounded text-[11px] font-bold cursor-pointer"
+                        >
+                          {shiftingTrip ? 'Shifting...' : 'Confirm Shift to Selected PO'}
+                        </button>
+                      </div>
+                    )}
                   </div>
                 )}
               </div>

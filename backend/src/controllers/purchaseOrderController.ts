@@ -672,7 +672,19 @@ export async function createPurchaseOrder(req: AuthRequest, res: Response) {
       submitForApproval = false,
     } = req.body;
 
-    if (!supplierId || !String(supplierId).trim()) {
+    const isCDCheck =
+      req.user?.role === 'EMPLOYEE' ||
+      req.body.isCD === true ||
+      req.body.isCD === 'true' ||
+      req.body.type === 'CD' ||
+      req.query.type === 'CD';
+    const isSupplyMode =
+      req.body.supplyMode === true ||
+      req.body.supplyMode === 'true' ||
+      req.body.allowZeroDraft === true ||
+      req.body.allowZeroDraft === 'true';
+
+    if ((!supplierId || !String(supplierId).trim()) && (!isSupplyMode || isCDCheck)) {
       return res.status(400).json({ error: 'Supplier is required' });
     }
 
@@ -684,8 +696,10 @@ export async function createPurchaseOrder(req: AuthRequest, res: Response) {
       ''
     ).trim();
 
-    // Resolve or auto-create supplier from manual input
-    let resolvedSupplierId = String(supplierId).trim();
+    // Resolve or auto-create supplier from manual input (defaulting cleanly for Admin Self Supply PO)
+    let resolvedSupplierId = supplierId && String(supplierId).trim()
+      ? String(supplierId).trim()
+      : 'SAFAL Direct Procurement';
     const existingSupplier = await prisma.supplier.findFirst({
       where: {
         OR: [
@@ -746,7 +760,13 @@ export async function createPurchaseOrder(req: AuthRequest, res: Response) {
 
     if (parsedItems && Array.isArray(parsedItems) && parsedItems.length > 0) {
       processedItems = parsedItems.map((item: any) => {
-        const qty = Number(item.quantity) || 1;
+        const rawQty = item.quantity;
+        const qty =
+          rawQty !== undefined && rawQty !== null && rawQty !== ''
+            ? Math.max(0, Number(rawQty) || 0)
+            : isSupplyMode
+            ? 0
+            : 1;
         const rate = Number(item.ratePerUnit) || 0;
         const discPercent = Number(item.discountPercent) || 0;
         const taxPercent = Number(item.taxPercent) || 0;
@@ -766,11 +786,11 @@ export async function createPurchaseOrder(req: AuthRequest, res: Response) {
           category: item.category || 'Fresh Fruits',
           varietyGrade: item.varietyGrade || 'Grade A',
           quantity: qty,
-          unit: item.unit || 'KG',
+          unit: item.unit || (isSupplyMode ? 'BOX' : 'KG'),
           ratePerUnit: rate,
           discountPercent: discPercent,
           taxPercent: taxPercent,
-          lineTotal: lineTotal > 0 ? lineTotal : enteredGrandTotal,
+          lineTotal: lineTotal > 0 ? lineTotal : (parsedItems.length === 1 && enteredGrandTotal > 0 ? enteredGrandTotal : 0),
         };
       });
     } else {
@@ -779,9 +799,9 @@ export async function createPurchaseOrder(req: AuthRequest, res: Response) {
         {
           fruitName: fruitDesc,
           category: 'Fresh Fruits',
-          varietyGrade: 'Standard Procurement',
-          quantity: 1,
-          unit: 'CONSIGNMENT',
+          varietyGrade: isSupplyMode ? 'Awaiting Vehicle & Box Grading' : 'Standard Procurement',
+          quantity: isSupplyMode ? 0 : 1,
+          unit: isSupplyMode ? 'BOX' : 'CONSIGNMENT',
           ratePerUnit: enteredGrandTotal,
           discountPercent: 0,
           taxPercent: 0,
@@ -816,7 +836,18 @@ export async function createPurchaseOrder(req: AuthRequest, res: Response) {
       submitForApproval === true ||
       submitForApproval === 'true' ||
       String(submitForApproval).toLowerCase() === 'true';
-    const initialStatus = isVendorUser ? 'PENDING_APPROVAL' : shouldSubmit ? 'PENDING_APPROVAL' : 'DRAFT';
+    const approveImmediately =
+      !isVendorUser &&
+      !isEmployee &&
+      ['ADMIN', 'ACCOUNTANT'].includes(req.user?.role || '') &&
+      (req.body.approveImmediately === true || (isSupplyMode && !isCD && shouldSubmit));
+    const initialStatus = approveImmediately
+      ? 'APPROVED'
+      : isVendorUser
+      ? 'PENDING_APPROVAL'
+      : shouldSubmit
+      ? 'PENDING_APPROVAL'
+      : 'DRAFT';
 
     // Extract upfront payment proof if provided
     const paymentProofUrl = req.file
@@ -956,6 +987,7 @@ export async function createPurchaseOrder(req: AuthRequest, res: Response) {
               paymentProofUrl: paymentProofUrl || null,
               paymentProofNotes: paymentProofNotes || null,
               status: initialStatus,
+              dispatchStatus: isSupplyMode && !isCD ? 'PENDING_DISPATCH' : undefined,
               items: {
                 create: processedItems,
               },
@@ -2454,22 +2486,80 @@ export async function updatePurchaseOrder(req: AuthRequest, res: Response) {
 
     if (isAdminOrAcc) {
       if (Array.isArray(items) && items.length > 0) {
+        const shouldReplaceItems =
+          req.body.replaceItems === true ||
+          req.body.replaceItems === 'true' ||
+          items.some((it: any) => !it.id);
+
         let computedGrandTotal = 0;
+        let totalItemQty = 0;
+        const cargoParts: string[] = [];
+
         await prisma.$transaction(async (tx) => {
+          if (shouldReplaceItems) {
+            const keepIds = items
+              .map((it: any) => it.id)
+              .filter((itemId: any) => typeof itemId === 'string' && po.items.some((e) => e.id === itemId));
+            await tx.purchaseOrderItem.deleteMany({
+              where: {
+                purchaseOrderId: po.id,
+                ...(keepIds.length > 0 ? { id: { notIn: keepIds } } : {}),
+              },
+            });
+          }
+
           for (const it of items) {
             const qty = Math.max(0, Number(it.quantity) || 0);
-            const rate = Number(it.ratePerUnit) || 0;
-            const lineTotal = Number(it.lineTotal) > 0 ? Number(it.lineTotal) : (qty * rate);
+            const rate = Math.max(0, Number(it.ratePerUnit) || 0);
+            const discPercent = Number(it.discountPercent) || 0;
+            const taxPercent = Number(it.taxPercent) || 0;
+            const rawLine = qty * rate;
+            const netLine = rawLine * (1 - discPercent / 100) * (1 + taxPercent / 100);
+            const lineTotal =
+              it.lineTotal !== undefined && Number(it.lineTotal) > 0 && qty === 0
+                ? Number(it.lineTotal)
+                : netLine > 0
+                ? Math.round(netLine)
+                : Number(it.lineTotal) > 0
+                ? Number(it.lineTotal)
+                : 0;
             computedGrandTotal += lineTotal;
+            totalItemQty += qty;
+
+            const fruitNameStr = String(it.fruitName || 'Kashmir Apples').trim();
+            const gradeStr = it.varietyGrade ? String(it.varietyGrade).trim() : '';
+            if (qty > 0 && cargoParts.length < 3) {
+              cargoParts.push(`${fruitNameStr}${gradeStr && gradeStr !== 'Grade A' ? ` (${gradeStr})` : ''}`);
+            }
 
             if (it.id && po.items.some((existing) => existing.id === it.id)) {
               await tx.purchaseOrderItem.update({
                 where: { id: it.id },
                 data: {
+                  fruitName: fruitNameStr,
+                  category: it.category || 'Fresh Fruits',
+                  varietyGrade: gradeStr || undefined,
                   quantity: qty,
+                  unit: it.unit || 'BOX',
                   ratePerUnit: rate,
-                  lineTotal: lineTotal,
-                  varietyGrade: it.varietyGrade || undefined,
+                  discountPercent: discPercent,
+                  taxPercent: taxPercent,
+                  lineTotal,
+                },
+              });
+            } else {
+              await tx.purchaseOrderItem.create({
+                data: {
+                  purchaseOrderId: po.id,
+                  fruitName: fruitNameStr,
+                  category: it.category || 'Fresh Fruits',
+                  varietyGrade: gradeStr || 'Grade A',
+                  quantity: qty,
+                  unit: it.unit || 'BOX',
+                  ratePerUnit: rate,
+                  discountPercent: discPercent,
+                  taxPercent: taxPercent,
+                  lineTotal,
                 },
               });
             }
@@ -2479,10 +2569,42 @@ export async function updatePurchaseOrder(req: AuthRequest, res: Response) {
         const targetGrand = grandTotal !== undefined ? Number(grandTotal) : computedGrandTotal;
         updateData.grandTotal = targetGrand;
         updateData.subtotal = targetGrand;
-        const autoAdv = Math.round(targetGrand * 0.70);
+        const commDetails = calculatePOCommission(targetGrand, po.creatorRole || 'ADMIN');
+        updateData.safalCommissionRate = commDetails.safalCommissionRate;
+        updateData.safalCommissionAmount = commDetails.safalCommissionAmount;
+        updateData.apmcCommissionRate = commDetails.apmcCommissionRate;
+        updateData.apmcCommissionAmount = commDetails.apmcCommissionAmount;
+        updateData.totalCommissionAmount = commDetails.totalCommissionAmount;
+        updateData.netPayableAmount = commDetails.netPayableAmount;
+        updateData.commissionSettlementRule = commDetails.commissionSettlementRule;
+
+        const isVendorManaged = po.creatorRole === 'VENDOR' || Boolean(po.vendorProfileId);
+        const autoAdv = isVendorManaged ? Math.round(targetGrand * 0.70) : Number(po.advanceAmount || 0);
         const targetAdv = advanceAmount !== undefined ? Number(advanceAmount) : autoAdv;
+        if (isVendorManaged) {
+          updateData.autoAdvanceCalculated = Math.round(targetGrand * 0.70);
+        }
         updateData.advanceAmount = targetAdv;
         updateData.pendingAmount = pendingAmount !== undefined ? Number(pendingAmount) : Math.max(0, targetGrand - targetAdv);
+
+        // Sync linked TruckTrip box totals & cargo summary if a vehicle trip is already attached
+        const linkedTripsForItems = await prisma.truckTrip.findMany({
+          where: { purchaseOrderId: po.id },
+          select: { id: true },
+        });
+        if (linkedTripsForItems.length > 0 && (totalItemQty > 0 || cargoParts.length > 0)) {
+          for (const tr of linkedTripsForItems) {
+            await prisma.truckTrip.update({
+              where: { id: tr.id },
+              data: {
+                ...(totalItemQty > 0 ? { totalBoxes: Math.round(totalItemQty) } : {}),
+                ...(cargoParts.length > 0 ? { cargoSummary: cargoParts.join(', ') } : {}),
+              },
+            });
+            if (!updatedTripIds.includes(tr.id)) updatedTripIds.push(tr.id);
+          }
+          syncedTripsUpdated = true;
+        }
       } else {
         if (grandTotal !== undefined) {
           const targetGrand = Number(grandTotal);

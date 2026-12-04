@@ -26,7 +26,7 @@ import {
   Building2,
 } from 'lucide-react';
 import { api } from '../services/api';
-import { Supplier } from '../types';
+import { Supplier, VENDOR_WHITELISTED_LOCATIONS, VENDOR_WHITELISTED_FRUITS } from '../types';
 import { useAuth } from '../context/AuthContext';
 import { compressImageFile } from '../utils/watermark';
 
@@ -71,6 +71,10 @@ export const CreatePOModal: React.FC<CreatePOModalProps> = ({ onClose, onSuccess
   const [pendingAmount, setPendingAmount] = useState<string>('');
   const [manualTotalOverride, setManualTotalOverride] = useState(false);
   const [notes, setNotes] = useState('');
+  const [supplyStyle, setSupplyStyle] = useState<boolean>(() => !isCD);
+  const [supplyOrigin, setSupplyOrigin] = useState('');
+  const [supplyDestHub, setSupplyDestHub] = useState<string>('Warangal');
+  const [supplyFruit, setSupplyFruit] = useState<string>('Kashmir Apples');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState('');
 
@@ -252,6 +256,79 @@ export const CreatePOModal: React.FC<CreatePOModalProps> = ({ onClose, onSuccess
     pendingAmount !== '' ? Number(pendingAmount) : Math.max(0, currentTotal - currentAdvance);
 
   const handleSubmit = async (submitForApproval: boolean) => {
+    if (!isCD && supplyStyle) {
+      if (!supplyOrigin.trim()) {
+        setError('Please enter Farm / Loading Origin Location (Starting Point)');
+        return;
+      }
+      if (!supplyDestHub) {
+        setError('Please select Destination Hub');
+        return;
+      }
+      try {
+        setIsSubmitting(true);
+        setError('');
+        const matchedSup = suppliers.find(
+          (s) => s.id === supplierName || (supplierName.trim() && s.name.toLowerCase() === supplierName.trim().toLowerCase())
+        );
+        const resolvedSupId = matchedSup
+          ? matchedSup.id
+          : supplierName.trim() || 'SAFAL Direct Procurement';
+
+        await api.createPurchaseOrder({
+          supplierId: resolvedSupId,
+          vendorProfileId: selectedVendorId || undefined,
+          isVendor: Boolean(selectedVendorId),
+          supplyMode: true,
+          approveImmediately: submitForApproval,
+          customerPhone: customerPhone.trim(),
+          orderPersonName: orderPersonName.trim(),
+          poDate: poDate || new Date().toISOString(),
+          expectedDeliveryDate: expectedDeliveryDate || null,
+          deliveryAddress: `${supplyOrigin.trim()} ➔ ${supplyDestHub} Regional Hub Receiving Desk`,
+          orderPersonPlace: supplyOrigin.trim(),
+          grandTotal: 0,
+          totalAmount: 0,
+          advanceAmount: 0,
+          pendingAmount: 0,
+          fruitName: supplyFruit,
+          notes: [
+            `Farm Origin: ${supplyOrigin.trim()}`,
+            `Destination Hub: ${supplyDestHub}`,
+            notes.trim(),
+          ].filter(Boolean).join(' | '),
+          isCD: false,
+          type: 'PO',
+          items: [
+            {
+              fruitName: supplyFruit,
+              category: 'Fresh Fruits',
+              varietyGrade: 'Awaiting Vehicle & Box Grading',
+              quantity: 0,
+              unit: 'BOX',
+              ratePerUnit: 0,
+              discountPercent: 0,
+              taxPercent: 0,
+              lineTotal: 0,
+            },
+          ],
+          submitForApproval,
+        });
+
+        onSuccess(
+          submitForApproval
+            ? `Supply PO created & ready! Shift a live vehicle or allot transport, then enter ${supplyFruit} counts.`
+            : 'Supply PO draft saved successfully!'
+        );
+        onClose();
+      } catch (err: any) {
+        setError(err.message || 'Failed to create supply purchase order');
+      } finally {
+        setIsSubmitting(false);
+      }
+      return;
+    }
+
     if (!supplierName.trim()) {
       setError(isCD ? 'Please enter Customer / Shop Name' : 'Please enter or select a supplier name');
       return;
@@ -400,25 +477,55 @@ export const CreatePOModal: React.FC<CreatePOModalProps> = ({ onClose, onSuccess
         <div className="modal-header pb-3 border-b border-gray-100 flex-shrink-0">
           <div>
             <span className="eyebrow flex items-center gap-1.5 text-emerald-700 font-bold uppercase tracking-wider text-xs">
-              <ShoppingCart size={15} /> {isCD ? 'NEW CUSTOMER DUE (CD)' : 'NEW PURCHASE ORDER'}
+              <ShoppingCart size={15} /> {isCD ? 'NEW CUSTOMER DUE (CD)' : supplyStyle ? 'WHOLESALE PROCUREMENT SUPPLY' : 'NEW PURCHASE ORDER'}
             </span>
             <h2 className="text-xl sm:text-2xl font-black text-gray-900 mt-1 font-['Manrope']">
-              {isCD ? 'Create CD [Customer Due]' : 'Create Fruit Procurement Order'}
+              {isCD
+                ? 'Create CD [Customer Due]'
+                : supplyStyle
+                ? 'Create Consignment Supply PO'
+                : 'Create Fruit Procurement Order'}
             </h2>
             <p className="text-[11px] text-gray-500 mt-0.5">
               {isCD
                 ? 'Enter customer details, order fruit items, and upfront payment. Due is given 1-day settlement window.'
+                : supplyStyle
+                ? 'Same streamlined workflow as Vendor Supply PO — shift an active vehicle onto this PO & enter Apple box counts (4L / 5L / Roll).'
                 : 'Procurement details and supplier order items.'}
             </p>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close"
-            className="text-gray-400 hover:text-gray-700 p-1.5 rounded-xl hover:bg-gray-100 transition"
-          >
-            <X size={20} />
-          </button>
+          <div className="flex items-center gap-2">
+            {!isCD && (
+              <div className="inline-flex rounded-xl bg-gray-100 p-1 border border-gray-200 text-[11px] font-bold">
+                <button
+                  type="button"
+                  onClick={() => setSupplyStyle(true)}
+                  className={`px-2.5 py-1 rounded-lg transition cursor-pointer ${
+                    supplyStyle ? 'bg-[#064D2B] text-white shadow-2xs' : 'text-gray-600 hover:text-gray-900'
+                  }`}
+                >
+                  Supply PO (Fast)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSupplyStyle(false)}
+                  className={`px-2.5 py-1 rounded-lg transition cursor-pointer ${
+                    !supplyStyle ? 'bg-[#064D2B] text-white shadow-2xs' : 'text-gray-600 hover:text-gray-900'
+                  }`}
+                >
+                  Full Itemized
+                </button>
+              </div>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close"
+              className="text-gray-400 hover:text-gray-700 p-1.5 rounded-xl hover:bg-gray-100 transition"
+            >
+              <X size={20} />
+            </button>
+          </div>
         </div>
 
         {error && (
@@ -427,6 +534,182 @@ export const CreatePOModal: React.FC<CreatePOModalProps> = ({ onClose, onSuccess
           </div>
         )}
 
+        {!isCD && supplyStyle ? (
+          <div className="overflow-y-auto flex-1 pr-1 py-3 space-y-4 text-xs">
+            {/* Optional Supplier / Vendor Partner Header */}
+            <div className="p-3.5 bg-emerald-50/50 border border-emerald-200 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+              <div>
+                <span className="text-[10px] font-black uppercase tracking-wider text-[#064D2B] block">
+                  Supplier / Vendor Partner (Optional — defaults to SAFAL Direct Procurement)
+                </span>
+                <span className="text-[11px] text-gray-600">
+                  Leave empty for Admin Self Consignment PO or pick a registered Vendor Partner.
+                </span>
+              </div>
+              <select
+                value={selectedVendorId}
+                onChange={(e) => {
+                  const vid = e.target.value;
+                  if (!vid) {
+                    setSelectedVendorId('');
+                    setSupplierName('');
+                  } else {
+                    handleVendorSelect(vid);
+                  }
+                }}
+                className="sm:w-80 h-10 px-3 border border-emerald-300 rounded-xl text-xs font-bold text-gray-900 bg-white focus:border-emerald-600 focus:outline-none"
+              >
+                <option value="">SAFAL Self Procurement (Direct Admin PO)</option>
+                {registeredVendors.map((v) => (
+                  <option key={v.id} value={v.id}>
+                    {v.vendorId} • {v.businessName} ({v.primaryLocation} Hub)
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {/* 4-column Date, Origin, Destination Hub, Expected Delivery Date row (matches Vendor Supply PO) */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              <div>
+                <label className="block text-gray-800 font-bold mb-1 flex items-center gap-1">
+                  <Calendar size={13} className="text-emerald-700" />
+                  <span>PO Initiate Date (Today) *</span>
+                </label>
+                <input
+                  type="date"
+                  value={poDate}
+                  onChange={(e) => setPoDate(e.target.value)}
+                  className="w-full h-11 px-3 border border-gray-300 rounded-xl text-xs font-bold text-gray-900 bg-white focus:border-emerald-600 focus:outline-none"
+                />
+                <span className="text-[10px] text-emerald-700 mt-1 block">
+                  Creation Day: {new Date(poDate || Date.now()).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}
+                </span>
+              </div>
+
+              <div>
+                <label className="block text-gray-800 font-bold mb-1 flex items-center gap-1">
+                  <MapPin size={13} className="text-amber-600" />
+                  <span>Farm / Loading Origin Location *</span>
+                </label>
+                <input
+                  type="text"
+                  value={supplyOrigin}
+                  onChange={(e) => setSupplyOrigin(e.target.value)}
+                  placeholder="e.g. Shopian Apple Farm"
+                  className="w-full h-11 px-3 border-2 border-amber-300 rounded-xl text-xs font-bold text-gray-900 bg-amber-50/30 focus:border-emerald-600 focus:outline-none"
+                />
+                <span className="text-[10px] text-gray-500 mt-1 block">Loading point where vehicle arrives.</span>
+              </div>
+
+              <div>
+                <label className="block text-gray-800 font-bold mb-1 flex items-center gap-1">
+                  <MapPin size={13} className="text-emerald-700" />
+                  <span>Destination Hub *</span>
+                </label>
+                <select
+                  value={supplyDestHub}
+                  onChange={(e) => setSupplyDestHub(e.target.value)}
+                  className="w-full h-11 px-3 border border-gray-300 rounded-xl text-xs font-bold text-gray-900 bg-white focus:border-emerald-600 focus:outline-none"
+                >
+                  {VENDOR_WHITELISTED_LOCATIONS.map((hub) => (
+                    <option key={hub} value={hub}>
+                      {hub} Hub
+                    </option>
+                  ))}
+                </select>
+                <span className="text-[10px] text-gray-500 mt-1 block">Restricted to 8 whitelisted hubs.</span>
+              </div>
+
+              <div>
+                <label className="block text-gray-800 font-bold mb-1 flex items-center gap-1">
+                  <Calendar size={13} className="text-blue-600" />
+                  <span>Expected Delivery Date</span>
+                </label>
+                <input
+                  type="date"
+                  value={expectedDeliveryDate}
+                  onChange={(e) => setExpectedDeliveryDate(e.target.value)}
+                  className="w-full h-11 px-3 border border-gray-300 rounded-xl text-xs font-bold text-gray-900 bg-white focus:border-emerald-600 focus:outline-none"
+                />
+                <span className="text-[10px] text-gray-500 mt-1 block">Target hub arrival date.</span>
+              </div>
+            </div>
+
+            {/* Whitelisted Fruit Selector Chips (7 Allowed Varieties) */}
+            <div className="p-4 rounded-2xl border border-emerald-200 bg-emerald-50/40 space-y-2.5">
+              <div className="flex items-center justify-between flex-wrap gap-1">
+                <span className="text-[11px] font-black uppercase tracking-wider text-emerald-950">
+                  SELECT FRUIT COMMODITY (WHITELISTED)
+                </span>
+                <span className="text-[10px] font-black uppercase text-emerald-800">
+                  7 ALLOWED VARIETIES
+                </span>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {VENDOR_WHITELISTED_FRUITS.map((fruit) => {
+                  const active = supplyFruit === fruit;
+                  return (
+                    <button
+                      key={fruit}
+                      type="button"
+                      onClick={() => setSupplyFruit(fruit)}
+                      className={`px-3.5 py-2 rounded-full text-xs font-bold border transition cursor-pointer flex items-center gap-1.5 ${
+                        active
+                          ? 'bg-[#064D2B] text-white border-[#064D2B] shadow-sm'
+                          : 'bg-white text-emerald-900 border-emerald-300 hover:bg-emerald-50'
+                      }`}
+                    >
+                      <span className={`w-2 h-2 rounded-full ${active ? 'bg-emerald-300' : 'bg-emerald-500'}`} />
+                      {fruit}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Phase 1 Vehicle Shifting & Box Grading Card */}
+            <div className="p-4 rounded-2xl border border-emerald-300 bg-white space-y-2.5 shadow-2xs">
+              <div className="flex items-start gap-3">
+                <div className="w-9 h-9 rounded-full bg-[#064D2B] text-white flex items-center justify-center shrink-0">
+                  <Truck size={17} />
+                </div>
+                <div className="space-y-1 flex-1">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <strong className="text-xs font-black text-gray-900">
+                      Phase 1: Consignment Supply PO (Ready for Vehicle Shift)
+                    </strong>
+                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200">
+                      Step 1 of 2
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-gray-600 leading-relaxed">
+                    Creates an <strong>APPROVED</strong> PO immediately from <strong>{supplyOrigin.trim() || 'Farm Origin'}</strong> to <strong>{supplyDestHub} Hub</strong>. Next, click <strong>Shift Vehicle</strong> on any live trip (e.g. PO 24) to transfer its truck &amp; GPS onto this PO, then enter box counts directly.
+                  </p>
+                </div>
+              </div>
+              <div className="p-2.5 rounded-xl bg-emerald-50/80 border border-emerald-200 text-[11px] text-emerald-950 flex items-start gap-2">
+                <span className="w-2 h-2 rounded-full bg-emerald-600 mt-1 shrink-0" />
+                <span>
+                  <strong>Box Grading &amp; Pricing:</strong> After shifting or allotting a vehicle, Admin can enter loaded <strong>{supplyFruit}</strong> box counts (<strong>4L / 5L / Roll</strong> &amp; ₹/Box rates) inside PO Details anytime.
+                </span>
+              </div>
+            </div>
+
+            {/* Remarks */}
+            <div>
+              <label className="block text-gray-800 font-bold mb-1">
+                Consignment &amp; Farm Loading Remarks (Optional)
+              </label>
+              <input
+                type="text"
+                value={notes}
+                onChange={(e) => setNotes(e.target.value)}
+                placeholder={`e.g. Cold storage packed Grade A ${supplyFruit} ready for farm pickup to ${supplyDestHub} regional hub`}
+                className="w-full h-11 px-3 border border-gray-300 rounded-xl text-xs focus:border-emerald-600 focus:outline-none"
+              />
+            </div>
+          </div>
+        ) : (
         <div className="overflow-y-auto flex-1 pr-1 py-3 space-y-4 text-xs">
           {/* Section 1: Customer & Shop Details */}
           <div className="p-4 bg-emerald-50/50 border border-emerald-100 rounded-2xl space-y-3">
@@ -1126,6 +1409,7 @@ export const CreatePOModal: React.FC<CreatePOModalProps> = ({ onClose, onSuccess
             />
           </div>
         </div>
+        )}
 
         {/* Modal Actions */}
         <div className="modal-actions pt-3 border-t border-gray-100 flex items-center justify-end gap-2.5 flex-shrink-0">
@@ -1151,7 +1435,14 @@ export const CreatePOModal: React.FC<CreatePOModalProps> = ({ onClose, onSuccess
             onClick={() => handleSubmit(true)}
             disabled={isSubmitting}
           >
-            {isSubmitting ? 'Submitting CD...' : isCD ? 'Create & Submit CD' : 'Submit for Approval'} <ArrowRight size={15} />
+            {isSubmitting
+              ? 'Creating...'
+              : isCD
+              ? 'Create & Submit CD'
+              : supplyStyle
+              ? 'Create Consignment Supply PO'
+              : 'Submit for Approval'}{' '}
+            <ArrowRight size={15} />
           </button>
         </div>
       </div>

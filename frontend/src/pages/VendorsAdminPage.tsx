@@ -45,6 +45,7 @@ import {
   Clock,
   Sparkles,
   Trash2,
+  ArrowRightLeft,
 } from 'lucide-react';
 import { api } from '../services/api';
 import { useAuth } from '../context/AuthContext';
@@ -194,6 +195,11 @@ export const VendorsAdminPage: React.FC<VendorsAdminPageProps> = ({
     Object.fromEntries(ORANGE_SIZE_COUNTS.map((c) => [c, { gradeA: '', gradeB: '', gradeC: '' }]));
 
   // Admin Fruit Procurement Rates Desk State (Fixed by Admin for all Vendors)
+  const [shiftSourceOp, setShiftSourceOp] = useState<any | null>(null);
+  const [shiftTargetPoId, setShiftTargetPoId] = useState('');
+  const [shiftTargetPOList, setShiftTargetPOList] = useState<any[]>([]);
+  const [loadingShiftList, setLoadingShiftList] = useState(false);
+  const [isShiftingVehicle, setIsShiftingVehicle] = useState(false);
   const [fruitRates, setFruitRates] = useState<{
     apples: { layer4L: number | ''; layer5L: number | ''; roll: number | '' };
     pomegranate: number | '';
@@ -705,6 +711,68 @@ export const VendorsAdminPage: React.FC<VendorsAdminPageProps> = ({
     } catch (err: any) {
       console.error('Failed to delete PO:', err);
       alert(err?.response?.data?.error || err.message || 'Failed to delete Purchase Order');
+    }
+  };
+
+  const openShiftVehicleModal = async (op: any) => {
+    setShiftSourceOp(op);
+    setShiftTargetPoId('');
+    setLoadingShiftList(true);
+    try {
+      const res: any = await api.getPurchaseOrders('?type=PO');
+      const allPOs = Array.isArray(res) ? res : Array.isArray(res?.orders) ? res.orders : [];
+      const mergedMap = new Map<string, any>();
+      for (const p of allPOs) {
+        if (p?.id && p.id !== op.id && p.status !== 'CANCELLED' && !String(p.poNumber || '').startsWith('CD/')) {
+          mergedMap.set(p.id, p);
+        }
+      }
+      const list = Array.from(mergedMap.values()).sort((a, b) => {
+        const aFree = !a.dispatchVehicleNumber ? 0 : 1;
+        const bFree = !b.dispatchVehicleNumber ? 0 : 1;
+        if (aFree !== bFree) return aFree - bFree;
+        return new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime();
+      });
+      setShiftTargetPOList(list);
+      if (list.length > 0) setShiftTargetPoId(list[0].id);
+    } catch (err: any) {
+      onNotify(err.message || 'Failed to load target Purchase Orders');
+    } finally {
+      setLoadingShiftList(false);
+    }
+  };
+
+  const handleConfirmShiftVehicle = async () => {
+    if (!shiftSourceOp || !shiftTargetPoId) return;
+    try {
+      setIsShiftingVehicle(true);
+      const res = await api.shiftVendorPOVehicle(shiftSourceOp.id, shiftTargetPoId);
+      onNotify(res?.message || `Shifted vehicle ${shiftSourceOp.dispatchVehicleNumber || ''} seamlessly!`);
+      setShiftSourceOp(null);
+      await loadVendorsAndOperations();
+    } catch (err: any) {
+      onNotify(err.message || 'Failed to shift vehicle');
+    } finally {
+      setIsShiftingVehicle(false);
+    }
+  };
+
+  const handleRemoveVehicleOnly = async (op: any) => {
+    const poCode = op.poNumber || `PO #${op.id}`;
+    const veh = op.dispatchVehicleNumber || 'this vehicle';
+    if (
+      !window.confirm(
+        `Remove allotted vehicle "${veh}" from PO "${poCode}"?\n\nNote: ONLY the vehicle & live truck trip will be removed. Purchase Order "${poCode}" and all financial records remain intact.`
+      )
+    ) {
+      return;
+    }
+    try {
+      const res = await api.removeVendorPOVehicle(op.id);
+      onNotify(res?.message || `Vehicle ${veh} removed from ${poCode}. PO preserved!`);
+      await loadVendorsAndOperations();
+    } catch (err: any) {
+      onNotify(err.message || 'Failed to remove allotted vehicle');
     }
   };
 
@@ -2305,17 +2373,37 @@ export const VendorsAdminPage: React.FC<VendorsAdminPageProps> = ({
                           {/* Fleet & Driver */}
                           <td className="text-center py-3.5 px-3 border-r border-gray-100 whitespace-nowrap">
                             {truck && truck !== '-' ? (
-                              <>
+                              <div className="flex flex-col items-center gap-0.5">
                                 <span className="font-mono text-[11px] font-bold text-gray-900 flex items-center justify-center gap-1">
                                   <Truck size={12} className="text-gray-500" /> {truck}
                                 </span>
                                 <a
                                   href={`tel:${driver}`}
-                                  className="text-[10px] font-semibold text-blue-700 hover:underline flex items-center justify-center gap-1 mt-0.5"
+                                  className="text-[10px] font-semibold text-blue-700 hover:underline flex items-center justify-center gap-1"
                                 >
                                   <Phone size={10} className="text-blue-600" /> {driver}
                                 </a>
-                              </>
+                                {isAdmin && !isOrderRejected && (
+                                  <div className="flex items-center justify-center gap-1 flex-wrap mt-0.5">
+                                    <button
+                                      type="button"
+                                      onClick={() => openShiftVehicleModal(op)}
+                                      className="px-2 py-0.5 rounded bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-300 text-[9px] font-bold inline-flex items-center gap-1 cursor-pointer transition"
+                                      title="Shift this vehicle & live GPS tracking to another PO (e.g. PO 25)"
+                                    >
+                                      <ArrowRightLeft size={9} /> Shift PO
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleRemoveVehicleOnly(op)}
+                                      className="px-2 py-0.5 rounded bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-[9px] font-bold inline-flex items-center gap-1 cursor-pointer transition"
+                                      title="Delete ONLY allotted vehicle (keeps Purchase Order safe)"
+                                    >
+                                      <Trash2 size={9} /> Remove Vehicle
+                                    </button>
+                                  </div>
+                                )}
+                              </div>
                             ) : (
                               <div>
                                 <span className="text-[10px] font-bold text-amber-800 bg-amber-50 px-2 py-0.5 rounded border border-amber-200 block">
@@ -2782,7 +2870,7 @@ export const VendorsAdminPage: React.FC<VendorsAdminPageProps> = ({
                                   <Eye size={11} className="text-emerald-800" />
                                   <span>View</span>
                                 </button>
-                                {(!op.dispatchVehicleNumber || op.dispatchVehicleNumber === '-') && (
+                                {(!op.dispatchVehicleNumber || op.dispatchVehicleNumber === '-') ? (
                                   <button
                                     type="button"
                                     onClick={() => openAllotModal(op)}
@@ -2792,7 +2880,17 @@ export const VendorsAdminPage: React.FC<VendorsAdminPageProps> = ({
                                     <Truck size={11} />
                                     <span>Allot Vehicle</span>
                                   </button>
-                                )}
+                                ) : isAdmin ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleRemoveVehicleOnly(op)}
+                                    className="px-2 py-1 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-lg text-[10px] font-bold inline-flex items-center gap-1 shadow-2xs transition cursor-pointer"
+                                    title="Delete ONLY allotted vehicle (keeps PO intact)"
+                                  >
+                                    <Trash2 size={10} />
+                                    <span>Remove Vehicle</span>
+                                  </button>
+                                ) : null}
                                 <button
                                   type="button"
                                   onClick={() => openPLModal(op)}
@@ -5638,6 +5736,84 @@ export const VendorsAdminPage: React.FC<VendorsAdminPageProps> = ({
           e.target.value = '';
         }}
       />
+
+      {/* Shift Vehicle & Live GPS to Target PO Modal */}
+      {shiftSourceOp && (
+        <div
+          className="modal-backdrop"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setShiftSourceOp(null);
+          }}
+        >
+          <div className="modal !w-[540px] max-w-[95vw] p-5 rounded-2xl shadow-2xl space-y-4">
+            <div className="flex items-center justify-between border-b border-gray-100 pb-3">
+              <div>
+                <span className="text-[10px] font-black uppercase tracking-wider text-indigo-700 block">
+                  LIVE VEHICLE &amp; GPS TRANSFER
+                </span>
+                <h3 className="text-base font-black text-gray-900">
+                  Shift Vehicle {shiftSourceOp.dispatchVehicleNumber || ''} from {shiftSourceOp.poNumber}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShiftSourceOp(null)}
+                className="p-1.5 text-gray-400 hover:text-gray-700 rounded-lg cursor-pointer"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="p-3 rounded-xl bg-indigo-50/70 border border-indigo-200 text-xs text-indigo-950 space-y-1">
+              <p>
+                <strong>Zero Tracking Interruption:</strong> The driver's live GPS token, route trail, truck number (<strong>{shiftSourceOp.dispatchVehicleNumber}</strong>), and transporter info will transfer directly to the selected Target PO. Source PO <strong>{shiftSourceOp.poNumber}</strong> remains safe.
+              </p>
+            </div>
+
+            {loadingShiftList ? (
+              <div className="text-xs text-indigo-700 font-semibold py-2">Loading Target Purchase Orders...</div>
+            ) : shiftTargetPOList.length === 0 ? (
+              <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-900">
+                No other active Purchase Order found. Create the new PO first (e.g. PO 25), then shift this vehicle onto it.
+              </div>
+            ) : (
+              <div>
+                <label className="block text-xs font-bold text-gray-800 mb-1.5">Select Target Purchase Order *</label>
+                <select
+                  value={shiftTargetPoId}
+                  onChange={(e) => setShiftTargetPoId(e.target.value)}
+                  className="w-full h-11 px-3 border-2 border-indigo-300 rounded-xl text-xs font-bold text-gray-900 bg-white focus:outline-none focus:border-indigo-600"
+                >
+                  {shiftTargetPOList.map((po) => (
+                    <option key={po.id} value={po.id}>
+                      {po.poNumber} • {po.vendorProfile?.businessName || po.supplierName || 'SAFAL Direct PO'} ({po.dispatchVehicleNumber ? `Has ${po.dispatchVehicleNumber}` : 'Awaiting Vehicle'})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-gray-100">
+              <button
+                type="button"
+                onClick={() => setShiftSourceOp(null)}
+                className="secondary-button"
+                disabled={isShiftingVehicle}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmShiftVehicle}
+                disabled={!shiftTargetPoId || isShiftingVehicle}
+                className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white rounded-xl text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shadow-xs"
+              >
+                <ArrowRightLeft size={14} /> {isShiftingVehicle ? 'Shifting...' : 'Shift Vehicle & Live Trip'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Multi-Slip Gallery Viewer Modal */}
       {proofViewerTarget && (

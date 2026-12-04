@@ -6,6 +6,7 @@ import { prisma } from '../config/db.js';
 import { AuthRequest } from '../middleware/auth.js';
 import { notifyLiveSync } from '../services/liveSyncService.js';
 import { createAuditLog } from '../services/auditService.js';
+import { executeShiftVehicleToPO } from './vendorController.js';
 import {
   geocodeLocation,
   getRoadRoute,
@@ -1605,5 +1606,29 @@ export async function driverLookupTrip(req: Request, res: Response) {
   } catch (error: any) {
     console.error('driverLookupTrip error:', error);
     return res.status(500).json({ error: error.message });
+  }
+}
+
+/**
+ * Admin: Shift an active TruckTrip (+ linked PO vehicle if any) onto a Target PO
+ */
+export async function shiftTripToPO(req: AuthRequest, res: Response) {
+  try {
+    if (!req.user || !['ADMIN', 'ACCOUNTANT', 'EMPLOYEE'].includes(req.user.role)) {
+      return res.status(403).json({ error: 'Unauthorized' });
+    }
+    const { id } = req.params;
+    const { targetPoId } = req.body || {};
+
+    const result = await executeShiftVehicleToPO({
+      tripId: id,
+      targetPoId,
+      actor: { id: req.user.id, name: req.user.name, role: req.user.role },
+      ipAddress: req.ip,
+    });
+    return res.status(result.status).json(result.body);
+  } catch (error: any) {
+    console.error('shiftTripToPO error:', error);
+    return res.status(500).json({ error: error.message || 'Failed to shift live trip to PO' });
   }
 }

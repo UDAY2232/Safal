@@ -374,6 +374,13 @@ export const api = {
       body: isForm ? data : JSON.stringify(data),
     });
   },
+  removeVendorPOVehicle: (poId: string) =>
+    request<any>(`/vendor/admin/po/${poId}/vehicle`, { method: 'DELETE' }),
+  shiftVendorPOVehicle: (poId: string, targetPoId: string) =>
+    request<any>(`/vendor/admin/po/${poId}/shift-vehicle`, {
+      method: 'POST',
+      body: JSON.stringify({ targetPoId }),
+    }),
 
   // Field Work & Seller Management
   getFieldEmployeeDashboard: () => request<any>('/field/dashboard/employee'),
@@ -433,6 +440,11 @@ export const api = {
     request<any>(`/tracking/trips/${id}/verify-delivery`, { method: 'POST', body: JSON.stringify({ proofId }) }),
   removeTruckTripFromMap: (id: string) =>
     request<any>(`/tracking/trips/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  shiftTruckTripToPO: (id: string, targetPoId: string) =>
+    request<any>(`/tracking/trips/${encodeURIComponent(id)}/shift-po`, {
+      method: 'POST',
+      body: JSON.stringify({ targetPoId }),
+    }),
   searchTrackingLocations: (query: string) =>
     request<any[]>(`/tracking/search-locations?q=${encodeURIComponent(query)}`),
   calculateTrackingRoute: (data: { originLat: number; originLng: number; destLat: number; destLng: number }) =>

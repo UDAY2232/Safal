@@ -20,6 +20,7 @@ import {
   driverDownloadApk,
   driverPostApkStatus,
   driverLookupTrip,
+  shiftTripToPO,
 } from '../controllers/trackingController.js';
 
 const router = Router();
@@ -45,6 +46,7 @@ router.post('/trips', authenticateToken, requireRole('ADMIN', 'ACCOUNTANT', 'EMP
 router.post('/trips/:id/revoke-token', authenticateToken, requireRole('ADMIN', 'ACCOUNTANT', 'EMPLOYEE'), revokeDriverToken);
 router.post('/trips/:id/regenerate-token', authenticateToken, requireRole('ADMIN', 'ACCOUNTANT', 'EMPLOYEE'), regenerateDriverToken);
 router.post('/trips/:id/verify-delivery', authenticateToken, requireRole('ADMIN', 'ACCOUNTANT', 'EMPLOYEE'), verifyDeliveryProof);
+router.post('/trips/:id/shift-po', authenticateToken, requireRole('ADMIN', 'ACCOUNTANT', 'EMPLOYEE'), shiftTripToPO);
 router.delete('/trips/:id', authenticateToken, requireRole('ADMIN'), removeTripFromMap);
 
 // Mapbox utilities

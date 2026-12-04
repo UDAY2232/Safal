@@ -22,6 +22,8 @@ import {
   Calculator,
   CheckCircle2,
   MapPin,
+  ArrowRightLeft,
+  Plus,
 } from 'lucide-react';
 import { PurchaseOrder } from '../types';
 import { StatusBadge } from './StatusBadge';
@@ -107,6 +109,116 @@ export const PODetailModal: React.FC<PODetailModalProps> = ({
   const [safalSettleClosePO, setSafalSettleClosePO] = useState(true);
   const [safalSettleSlipFiles, setSafalSettleSlipFiles] = useState<File[]>([]);
   const [isSubmittingSafalSettle, setIsSubmittingSafalSettle] = useState(false);
+
+  // Shift Vehicle to another PO state
+  const [showShiftModal, setShowShiftModal] = useState(false);
+  const [shiftCandidates, setShiftCandidates] = useState<any[]>([]);
+  const [shiftTargetPoId, setShiftTargetPoId] = useState('');
+  const [loadingShiftCandidates, setLoadingShiftCandidates] = useState(false);
+
+  // Quick Apple / Fruit Box Counts (4L / 5L / Roll) Editor state
+  const [showBoxCountEditor, setShowBoxCountEditor] = useState(false);
+  const [boxCountRows, setBoxCountRows] = useState<Array<{
+    id?: string;
+    fruitName: string;
+    varietyGrade: string;
+    quantity: string;
+    unit: string;
+    ratePerUnit: string;
+  }>>([]);
+  const [savingBoxCounts, setSavingBoxCounts] = useState(false);
+
+  const openShiftModal = async () => {
+    setShowShiftModal(true);
+    setShiftTargetPoId('');
+    try {
+      setLoadingShiftCandidates(true);
+      const res: any = await api.getPurchaseOrders('?type=PO');
+      const list = Array.isArray(res) ? res : Array.isArray(res?.orders) ? res.orders : [];
+      const filtered = list
+        .filter((p: any) => p.id !== order.id && p.status !== 'CANCELLED' && !String(p.poNumber || '').startsWith('CD/'))
+        .sort((a: any, b: any) => {
+          const aFree = !a.dispatchVehicleNumber ? 0 : 1;
+          const bFree = !b.dispatchVehicleNumber ? 0 : 1;
+          if (aFree !== bFree) return aFree - bFree;
+          return new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime();
+        });
+      setShiftCandidates(filtered);
+      if (filtered.length > 0) setShiftTargetPoId(filtered[0].id);
+    } catch (err: any) {
+      onNotify(err.message || 'Failed to load target POs');
+    } finally {
+      setLoadingShiftCandidates(false);
+    }
+  };
+
+  const openBoxCountEditor = () => {
+    const primaryFruit = order.items?.[0]?.fruitName || 'Kashmir Apples';
+    const realExisting = (order.items || []).filter((it: any) => Number(it.quantity) > 0);
+    if (realExisting.length > 0) {
+      setBoxCountRows(
+        realExisting.map((it: any) => ({
+          id: it.id,
+          fruitName: it.fruitName || primaryFruit,
+          varietyGrade: it.varietyGrade || 'Grade A',
+          quantity: String(it.quantity || ''),
+          unit: it.unit || 'BOX',
+          ratePerUnit: String(it.ratePerUnit || ''),
+        }))
+      );
+    } else if (primaryFruit.toLowerCase().includes('apple')) {
+      setBoxCountRows([
+        { fruitName: 'Kashmir Apples', varietyGrade: '4L (4-Layer Large Size)', quantity: '', unit: 'BOX', ratePerUnit: '' },
+        { fruitName: 'Kashmir Apples', varietyGrade: '5L (5-Layer Medium Size)', quantity: '', unit: 'BOX', ratePerUnit: '' },
+        { fruitName: 'Kashmir Apples', varietyGrade: 'Roll', quantity: '', unit: 'BOX', ratePerUnit: '' },
+      ]);
+    } else {
+      setBoxCountRows([
+        { fruitName: primaryFruit, varietyGrade: 'Grade A', quantity: '', unit: 'BOX', ratePerUnit: '' },
+        { fruitName: primaryFruit, varietyGrade: 'Grade B', quantity: '', unit: 'BOX', ratePerUnit: '' },
+      ]);
+    }
+    setShowBoxCountEditor(true);
+  };
+
+  const handleSaveBoxCounts = async () => {
+    const validRows = boxCountRows
+      .filter((r) => r.fruitName.trim() && Number(r.quantity) > 0)
+      .map((r) => {
+        const qty = Number(r.quantity) || 0;
+        const rate = Number(r.ratePerUnit) || 0;
+        return {
+          ...(r.id ? { id: r.id } : {}),
+          fruitName: r.fruitName.trim(),
+          category: 'Fresh Fruits',
+          varietyGrade: r.varietyGrade.trim() || 'Grade A',
+          quantity: qty,
+          unit: r.unit || 'BOX',
+          ratePerUnit: rate,
+          lineTotal: Math.round(qty * rate),
+        };
+      });
+
+    if (validRows.length === 0) {
+      onNotify('Enter quantity (> 0 boxes) for at least one fruit/grade row.');
+      return;
+    }
+
+    try {
+      setSavingBoxCounts(true);
+      await api.updatePurchaseOrder(order.id, {
+        items: validRows,
+        replaceItems: true,
+      });
+      onNotify(`Saved ${validRows.reduce((s, r) => s + r.quantity, 0)} boxes across ${validRows.length} grades for ${order.poNumber}!`);
+      setShowBoxCountEditor(false);
+      onRefresh();
+    } catch (err: any) {
+      onNotify(err.message || 'Failed to save box counts');
+    } finally {
+      setSavingBoxCounts(false);
+    }
+  };
 
   // Editable items state
   const [editItems, setEditItems] = useState<any[]>(() => {
@@ -764,8 +876,109 @@ export const PODetailModal: React.FC<PODetailModalProps> = ({
                       <MapPin size={10} className="text-emerald-200" /> Confirm Reached Hub (Ready for Sell)
                     </button>
                   )}
+                  {isAdmin && order.dispatchVehicleNumber && order.dispatchVehicleNumber !== '-' && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={openShiftModal}
+                        disabled={isProcessing}
+                        className="px-2 py-0.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer shadow-xs active:scale-95"
+                        title="Shift this vehicle & live GPS trip to another PO (e.g. PO 25) without losing tracking"
+                      >
+                        <ArrowRightLeft size={10} /> Shift Vehicle to PO
+                      </button>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const confirmed = window.confirm(
+                            `Remove allotted vehicle "${order.dispatchVehicleNumber}" from PO "${order.poNumber}"?\n\nOnly the allotted vehicle & live map trip will be removed. The PO will remain intact.`
+                          );
+                          if (!confirmed) return;
+                          try {
+                            setIsProcessing(true);
+                            const res = await api.removeVendorPOVehicle(order.id);
+                            onNotify(res?.message || `Allotted vehicle removed from ${order.poNumber}.`);
+                            onRefresh();
+                            onClose();
+                          } catch (err: any) {
+                            onNotify(err.message || 'Failed to remove vehicle');
+                          } finally {
+                            setIsProcessing(false);
+                          }
+                        }}
+                        disabled={isProcessing}
+                        className="px-2 py-0.5 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-300 rounded-lg text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer shadow-2xs"
+                        title="Delete ONLY allotted vehicle (keeps Purchase Order intact)"
+                      >
+                        <Trash2 size={10} /> Remove Vehicle
+                      </button>
+                    </>
+                  )}
                 </div>
               </div>
+
+              {showShiftModal && (
+                <div className="mt-2 p-3.5 bg-white border-2 border-indigo-300 rounded-xl space-y-2.5 shadow-sm">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-black text-indigo-950 flex items-center gap-1.5">
+                      <ArrowRightLeft size={14} className="text-indigo-700" />
+                      Shift {order.dispatchVehicleNumber} &amp; Live GPS Tracking to Target PO
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setShowShiftModal(false)}
+                      className="text-gray-400 hover:text-gray-700 p-1 cursor-pointer"
+                    >
+                      <X size={14} />
+                    </button>
+                  </div>
+                  <p className="text-[11px] text-gray-600">
+                    The active truck, GPS route history, and driver tracking link will transfer smoothly from <strong>{order.poNumber}</strong> to the selected Target PO without deleting <strong>{order.poNumber}</strong>.
+                  </p>
+                  {loadingShiftCandidates ? (
+                    <div className="text-xs text-indigo-700 font-semibold py-2">Loading available POs...</div>
+                  ) : shiftCandidates.length === 0 ? (
+                    <div className="text-xs text-amber-800 bg-amber-50 p-2 rounded-lg border border-amber-200">
+                      No other open PO found yet. Create the new Supply PO first (e.g. PO 25), then shift here!
+                    </div>
+                  ) : (
+                    <div className="flex flex-col sm:flex-row gap-2">
+                      <select
+                        value={shiftTargetPoId}
+                        onChange={(e) => setShiftTargetPoId(e.target.value)}
+                        className="flex-1 h-9 px-2.5 border border-indigo-300 rounded-lg text-xs font-bold text-gray-900 bg-indigo-50/30"
+                      >
+                        {shiftCandidates.map((cand: any) => (
+                          <option key={cand.id} value={cand.id}>
+                            {cand.poNumber} • {cand.vendorProfile?.businessName || cand.supplierName || 'SAFAL Direct PO'} ({getDestinationHub(cand, 'Hub')}) {cand.dispatchVehicleNumber ? `[Has: ${cand.dispatchVehicleNumber}]` : '[Awaiting Vehicle]'}
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        type="button"
+                        disabled={!shiftTargetPoId || isProcessing}
+                        onClick={async () => {
+                          try {
+                            setIsProcessing(true);
+                            const res = await api.shiftVendorPOVehicle(order.id, shiftTargetPoId);
+                            onNotify(res?.message || `Shifted vehicle ${order.dispatchVehicleNumber} to selected PO.`);
+                            setShowShiftModal(false);
+                            onRefresh();
+                            onClose();
+                          } catch (err: any) {
+                            onNotify(err.message || 'Failed to shift vehicle');
+                          } finally {
+                            setIsProcessing(false);
+                          }
+                        }}
+                        className="px-4 h-9 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white rounded-lg text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
+                      >
+                        <ArrowRightLeft size={13} /> Confirm Shift
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
                 <div className="bg-white p-2.5 rounded-xl border border-blue-200">
@@ -1237,8 +1450,21 @@ export const PODetailModal: React.FC<PODetailModalProps> = ({
 
           {/* Line Items Table with Horizontal Scroll Support */}
           <div className="border border-emerald-700/20 rounded-xl overflow-hidden shadow-sm bg-white">
-            <div className="bg-[#064D2B] text-white px-3.5 py-2.5 font-bold flex justify-between items-center text-xs">
-              <span>Procured Fruit Items ({isEditing ? editItems.length : ((order.items?.filter((i) => Number(i.quantity) > 0).length) || order.items?.length || order.itemsCount)})</span>
+            <div className="bg-[#064D2B] text-white px-3.5 py-2.5 font-bold flex justify-between items-center text-xs flex-wrap gap-2">
+              <div className="flex items-center gap-2.5 flex-wrap">
+                <span>
+                  Procured Fruit Items ({isEditing ? editItems.length : ((order.items?.filter((i) => Number(i.quantity) > 0).length) || order.items?.length || order.itemsCount)})
+                </span>
+                {!isCD && !isVendor && isAdmin && order.status !== 'CLOSED' && !isEditing && (
+                  <button
+                    type="button"
+                    onClick={openBoxCountEditor}
+                    className="px-2.5 py-1 bg-white/15 hover:bg-white/25 text-white border border-white/30 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer transition"
+                  >
+                    <Plus size={12} /> Enter / Edit Box Counts (4L / 5L / Roll)
+                  </button>
+                )}
+              </div>
               <span>
                 Total: ₹{(isEditing ? Number(editGrandTotal || 0) : order.grandTotal).toLocaleString('en-IN')}
                 {isEditing && (
@@ -1248,6 +1474,149 @@ export const PODetailModal: React.FC<PODetailModalProps> = ({
                 )}
               </span>
             </div>
+
+            {showBoxCountEditor && (
+              <div className="p-3.5 bg-emerald-50/70 border-b border-emerald-200 space-y-2.5">
+                <div className="flex items-center justify-between flex-wrap gap-2">
+                  <strong className="text-xs font-black text-[#064D2B] uppercase tracking-wider">
+                    Enter Apple / Fruit Box Counts &amp; Grade Rates (Same as Vendor Grading)
+                  </strong>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setBoxCountRows((prev) => [
+                          ...prev,
+                          {
+                            fruitName: prev[0]?.fruitName || 'Kashmir Apples',
+                            varietyGrade: 'Grade A',
+                            quantity: '',
+                            unit: 'BOX',
+                            ratePerUnit: '',
+                          },
+                        ])
+                      }
+                      className="px-2.5 py-1 bg-[#064D2B] hover:bg-[#087A3E] text-white rounded-lg text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <Plus size={12} /> Add Grade Row
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowBoxCountEditor(false)}
+                      className="text-gray-500 hover:text-gray-800 p-1 cursor-pointer"
+                    >
+                      <X size={15} />
+                    </button>
+                  </div>
+                </div>
+
+                <div className="space-y-2">
+                  {boxCountRows.map((row, idx) => {
+                    const lineTot = (Number(row.quantity) || 0) * (Number(row.ratePerUnit) || 0);
+                    return (
+                      <div key={idx} className="grid grid-cols-12 gap-2 items-center bg-white p-2 rounded-xl border border-emerald-200">
+                        <div className="col-span-12 sm:col-span-3">
+                          <label className="text-[10px] font-bold text-gray-500 block">Fruit Name</label>
+                          <input
+                            type="text"
+                            value={row.fruitName}
+                            onChange={(e) =>
+                              setBoxCountRows((prev) => prev.map((r, i) => (i === idx ? { ...r, fruitName: e.target.value } : r)))
+                            }
+                            className="w-full h-8 px-2 border border-gray-300 rounded-lg text-xs font-bold text-gray-900"
+                          />
+                        </div>
+                        <div className="col-span-6 sm:col-span-3">
+                          <label className="text-[10px] font-bold text-gray-500 block">Grade / Layer</label>
+                          <input
+                            type="text"
+                            value={row.varietyGrade}
+                            onChange={(e) =>
+                              setBoxCountRows((prev) => prev.map((r, i) => (i === idx ? { ...r, varietyGrade: e.target.value } : r)))
+                            }
+                            placeholder="4L / 5L / Roll"
+                            className="w-full h-8 px-2 border border-gray-300 rounded-lg text-xs font-semibold text-gray-800"
+                          />
+                        </div>
+                        <div className="col-span-6 sm:col-span-2">
+                          <label className="text-[10px] font-bold text-gray-500 block">Boxes (Qty)</label>
+                          <input
+                            type="number"
+                            min="0"
+                            value={row.quantity}
+                            onChange={(e) =>
+                              setBoxCountRows((prev) => prev.map((r, i) => (i === idx ? { ...r, quantity: e.target.value } : r)))
+                            }
+                            placeholder="0"
+                            className="w-full h-8 px-2 border-2 border-emerald-400 rounded-lg text-xs font-black text-emerald-950 text-right"
+                          />
+                        </div>
+                        <div className="col-span-6 sm:col-span-2">
+                          <label className="text-[10px] font-bold text-gray-500 block">Rate (₹/Box)</label>
+                          <input
+                            type="number"
+                            min="0"
+                            value={row.ratePerUnit}
+                            onChange={(e) =>
+                              setBoxCountRows((prev) => prev.map((r, i) => (i === idx ? { ...r, ratePerUnit: e.target.value } : r)))
+                            }
+                            placeholder="0"
+                            className="w-full h-8 px-2 border border-gray-300 rounded-lg text-xs font-bold text-gray-900 text-right"
+                          />
+                        </div>
+                        <div className="col-span-6 sm:col-span-2 flex items-end justify-between gap-1">
+                          <div className="text-right flex-1">
+                            <span className="text-[10px] font-bold text-gray-400 block">Total</span>
+                            <strong className="text-xs font-mono font-black text-emerald-900">
+                              ₹{lineTot.toLocaleString('en-IN')}
+                            </strong>
+                          </div>
+                          {boxCountRows.length > 1 && (
+                            <button
+                              type="button"
+                              onClick={() => setBoxCountRows((prev) => prev.filter((_, i) => i !== idx))}
+                              className="p-1 text-rose-600 hover:bg-rose-50 rounded-lg cursor-pointer"
+                            >
+                              <Trash2 size={13} />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <div className="flex items-center justify-between pt-1 flex-wrap gap-2">
+                  <div className="text-xs font-bold text-emerald-950">
+                    Total Boxes:{' '}
+                    <span className="font-mono font-black">
+                      {boxCountRows.reduce((s, r) => s + (Number(r.quantity) || 0), 0).toLocaleString('en-IN')} BOX
+                    </span>{' '}
+                    · Gross Value:{' '}
+                    <span className="font-mono font-black text-[#087A3E]">
+                      ₹{boxCountRows.reduce((s, r) => s + ((Number(r.quantity) || 0) * (Number(r.ratePerUnit) || 0)), 0).toLocaleString('en-IN')}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setShowBoxCountEditor(false)}
+                      className="px-3 py-1.5 bg-white border border-gray-300 text-gray-700 rounded-lg text-xs font-bold cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleSaveBoxCounts}
+                      disabled={savingBoxCounts}
+                      className="px-4 py-1.5 bg-[#064D2B] hover:bg-[#087A3E] text-white rounded-lg text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shadow-xs"
+                    >
+                      <Check size={13} /> {savingBoxCounts ? 'Saving...' : 'Save Box Counts & Update PO'}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
             <div className="table-scroll-wrap overflow-x-auto w-full">
               <table className="w-full text-left text-xs border-collapse min-w-[720px]">
                 <thead className="bg-[#E7F5E9] text-[#064D2B] font-semibold">
