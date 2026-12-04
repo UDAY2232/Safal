@@ -315,6 +315,38 @@ export async function createTruckTrip(req: AuthRequest, res: Response) {
   }
 }
 
+function cleanGPSBreadcrumbs(
+  points: Array<{ lat: number; lng: number; speed?: number | null; bearing?: number | null; accuracy?: number | null; recordedAt?: any }>
+) {
+  if (!Array.isArray(points) || points.length <= 2) return points || [];
+  const highAcc = points.filter((p) => p.accuracy == null || Number(p.accuracy) <= 80);
+  let filtered = highAcc.length >= 2 ? [...highAcc] : [...points];
+
+  // Iteratively remove bounce/ping-pong GPS spikes (A -> B -> C where C snaps back near A)
+  for (let pass = 0; pass < 3; pass++) {
+    if (filtered.length < 3) break;
+    const nextList = [filtered[0]];
+    let removedAny = false;
+    for (let i = 1; i < filtered.length - 1; i++) {
+      const a = nextList[nextList.length - 1];
+      const b = filtered[i];
+      const c = filtered[i + 1];
+      const ab = calculateHaversineKm(a.lat, a.lng, b.lat, b.lng);
+      const ac = calculateHaversineKm(a.lat, a.lng, c.lat, c.lng);
+      const bc = calculateHaversineKm(b.lat, b.lng, c.lat, c.lng);
+      if (ab > 0.08 && bc > 0.08 && ac < ab * 0.65) {
+        removedAny = true;
+        continue;
+      }
+      nextList.push(b);
+    }
+    nextList.push(filtered[filtered.length - 1]);
+    filtered = nextList;
+    if (!removedAny) break;
+  }
+  return filtered;
+}
+
 /**
  * Admin / Vendor: List Active Trips with GPS status and Role-based filtering
  */
@@ -379,7 +411,7 @@ export async function getActiveTrips(req: AuthRequest, res: Response) {
         gpsHistory: {
           orderBy: { recordedAt: 'asc' },
           take: 300,
-          select: { lat: true, lng: true, speed: true, bearing: true, recordedAt: true },
+          select: { lat: true, lng: true, speed: true, bearing: true, accuracy: true, recordedAt: true },
         },
       },
       orderBy: { createdAt: 'desc' },
@@ -467,6 +499,7 @@ export async function getActiveTrips(req: AuthRequest, res: Response) {
 
         return {
           ...t,
+          gpsHistory: cleanGPSBreadcrumbs(t.gpsHistory || []),
           originLat,
           originLng,
           originName,
@@ -1001,7 +1034,7 @@ export async function driverPostAction(req: Request, res: Response) {
         gpsHistory: {
           orderBy: { recordedAt: 'asc' },
           take: 300,
-          select: { lat: true, lng: true, speed: true, bearing: true, recordedAt: true },
+          select: { lat: true, lng: true, speed: true, bearing: true, accuracy: true, recordedAt: true },
         },
       },
     });
@@ -1114,12 +1147,28 @@ export async function driverPingGPS(req: Request, res: Response) {
     const nAccuracy = Number(accuracy) || 10;
     const nTemp = temperature !== undefined ? Number(temperature) : (trip.temperature || 4.0);
 
-    // Save meaningful GPS points to trail history (skip noisy/stationary jitter)
+    // Reject coarse cell-tower/Wi-Fi drift (> 90m) when a recent accurate fix exists
+    const lastPingAgeMs = trip.lastPingAt ? nowTime.getTime() - new Date(trip.lastPingAt).getTime() : Infinity;
+    const prevAcc = Number(trip.currentAccuracy || 20);
+    if (trip.currentLat && trip.currentLng && nAccuracy > 90 && prevAcc <= 65 && lastPingAgeMs < 5 * 60 * 1000) {
+      return res.json({
+        success: true,
+        ignoredCoarseJump: true,
+        currentLat: trip.currentLat,
+        currentLng: trip.currentLng,
+        currentSpeed: trip.currentSpeed || 0,
+        status: trip.status,
+      });
+    }
+
+    // Save high-accuracy, real movement points to trail history (skip noisy indoor/network zig-zags)
     const distFromPrevKm =
       trip.currentLat && trip.currentLng
         ? calculateHaversineKm(trip.currentLat, trip.currentLng, nLat, nLng)
         : 1;
-    if (nAccuracy <= 500 && distFromPrevKm >= 0.015) {
+    const dtSeconds = trip.lastPingAt ? Math.max(1, (nowTime.getTime() - new Date(trip.lastPingAt).getTime()) / 1000) : 60;
+    const impliedKmH = (distFromPrevKm / dtSeconds) * 3600;
+    if (nAccuracy <= 65 && distFromPrevKm >= 0.03 && !(dtSeconds < 120 && impliedKmH > 160)) {
       await prisma.tripGPSHistory.create({
         data: {
           tripId: trip.id,

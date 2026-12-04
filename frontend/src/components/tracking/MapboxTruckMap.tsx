@@ -40,7 +40,7 @@ export interface TripMapItem {
   remainingMin?: number | null;
   cargoSummary?: string | null;
   routeGeometry?: any; // GeoJSON LineString
-  gpsHistory?: Array<{ lat: number; lng: number }>;
+  gpsHistory?: Array<{ lat: number; lng: number; accuracy?: number | null; recordedAt?: string | Date }>;
 }
 
 interface MapboxTruckMapProps {
@@ -311,6 +311,7 @@ export const MapboxTruckMap: React.FC<MapboxTruckMapProps> = ({
 
     // Split route at driver's real current GPS position
     let splitIdx = 0;
+    let minRouteDistKm = Infinity;
     const hasGPS = hasValidCoord(activeTrip.currentLat, activeTrip.currentLng);
     if (hasGPS) {
       let minDist = Infinity;
@@ -323,24 +324,56 @@ export const MapboxTruckMap: React.FC<MapboxTruckMapProps> = ({
           splitIdx = i;
         }
       }
+      // Rough conversion (~111km per deg) to check whether truck is near the snapped highway road
+      minRouteDistKm = Math.sqrt(minDist) * 111;
+    }
+
+    // Filter out coarse/noisy GPS points & bounce zig-zags from breadcrumb trail
+    let rawHistory = Array.isArray(activeTrip.gpsHistory)
+      ? activeTrip.gpsHistory.filter((p) => hasValidCoord(p.lat, p.lng))
+      : [];
+    const accurateOnly = rawHistory.filter((p) => p.accuracy == null || p.accuracy <= 80);
+    if (accurateOnly.length >= 2) rawHistory = accurateOnly;
+
+    for (let pass = 0; pass < 3; pass++) {
+      if (rawHistory.length < 3) break;
+      const next: typeof rawHistory = [rawHistory[0]];
+      let dropped = false;
+      for (let i = 1; i < rawHistory.length - 1; i++) {
+        const a = next[next.length - 1];
+        const b = rawHistory[i];
+        const c = rawHistory[i + 1];
+        const ab = Math.hypot(b.lng - a.lng, b.lat - a.lat) * 111;
+        const bc = Math.hypot(c.lng - b.lng, c.lat - b.lat) * 111;
+        const ac = Math.hypot(c.lng - a.lng, c.lat - a.lat) * 111;
+        if (ab > 0.08 && bc > 0.08 && ac < ab * 0.65) {
+          dropped = true;
+          continue;
+        }
+        next.push(b);
+      }
+      next.push(rawHistory[rawHistory.length - 1]);
+      rawHistory = next;
+      if (!dropped) break;
     }
 
     const cleanedHistory: [number, number][] = [];
-    if (Array.isArray(activeTrip.gpsHistory)) {
-      for (const p of activeTrip.gpsHistory) {
-        if (!hasValidCoord(p.lat, p.lng)) continue;
-        const last = cleanedHistory[cleanedHistory.length - 1];
-        if (!last || Math.abs(p.lng - last[0]) + Math.abs(p.lat - last[1]) > 0.0003) {
-          cleanedHistory.push([p.lng, p.lat]);
-        }
-      }
-      if (hasGPS && cleanedHistory.length > 0) {
-        cleanedHistory.push([activeTrip.currentLng!, activeTrip.currentLat!]);
+    for (const p of rawHistory) {
+      const last = cleanedHistory[cleanedHistory.length - 1];
+      if (!last || Math.abs(p.lng - last[0]) + Math.abs(p.lat - last[1]) > 0.0005) {
+        cleanedHistory.push([p.lng, p.lat]);
       }
     }
+    if (hasGPS && cleanedHistory.length > 0) {
+      cleanedHistory.push([activeTrip.currentLng!, activeTrip.currentLat!]);
+    }
 
+    // Prefer clean road-snapped route geometry when available & driver is near road (< 1.5 km) so map has zero zig-zag webs
+    const hasDetailedRoadGeom = Boolean(storedCoords && Array.isArray(storedCoords) && storedCoords.length >= 15);
     const travelledCoords: [number, number][] =
-      cleanedHistory.length >= 2
+      hasGPS && hasDetailedRoadGeom && minRouteDistKm <= 1.5
+        ? [...rawCoords.slice(0, splitIdx + 1), [activeTrip.currentLng!, activeTrip.currentLat!]]
+        : cleanedHistory.length >= 2
         ? cleanedHistory
         : hasGPS
         ? [...rawCoords.slice(0, splitIdx + 1), [activeTrip.currentLng!, activeTrip.currentLat!]]
