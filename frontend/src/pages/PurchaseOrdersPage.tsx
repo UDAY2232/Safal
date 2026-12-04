@@ -281,6 +281,22 @@ export const PurchaseOrdersPage: React.FC<PurchaseOrdersPageProps> = ({
   const rejectedCount = orders.filter((o) => isOrderRejected(o)).length;
   const nonRejectedOrders = orders.filter((o) => !isOrderRejected(o) && o.status !== 'CANCELLED');
   const totalAmount = nonRejectedOrders.reduce((sum, o) => sum + Number(o.grandTotal), 0);
+  const isVendorSettledWithoutSlips = (o: any) => {
+    const isVendorPO = isVendorOrder(o);
+    const isCreatedByShanker = Boolean(
+      o.createdByName?.toLowerCase().includes('shanker') ||
+      (!isVendorPO && (o.creatorRole === 'ADMIN' || !o.creatorRole))
+    );
+    if (isCreatedByShanker || !isVendorPO) return false;
+    const settle = (o as any).settlementDetails;
+    const hasSafalSlips = Boolean(
+      (settle?.finalSettlementProofUrls && settle.finalSettlementProofUrls.length > 0) ||
+      settle?.finalSettlementProofUrl ||
+      settle?.hasSafalSettlementImages
+    );
+    return !hasSafalSlips && (o.status === 'CLOSED' || Boolean(settle?.settlementCompleted));
+  };
+
   const openCount = orders.filter((o) => {
     if (isOrderRejected(o) || o.status === 'CANCELLED') return false;
     const isVendorPO = isVendorOrder(o);
@@ -295,7 +311,7 @@ export const PurchaseOrdersPage: React.FC<PurchaseOrdersPageProps> = ({
       o.status === 'CLOSED' &&
       (Number(o.closureLossAmount || 0) > 0 || o.closureType === 'WRITE_OFF_BALANCE') &&
       !isSafalSettled;
-    if (isWriteOffOnlyVendorPO) return true;
+    if (isWriteOffOnlyVendorPO || isVendorSettledWithoutSlips(o)) return true;
     if (o.status === 'CLOSED') return false;
     const pend = Math.max(0, Number(o.grandTotal || 0) - Number(o.advanceAmount || 0));
     return pend > 0 || o.status === 'OPEN';
@@ -314,7 +330,7 @@ export const PurchaseOrdersPage: React.FC<PurchaseOrdersPageProps> = ({
       o.status === 'CLOSED' &&
       (Number(o.closureLossAmount || 0) > 0 || o.closureType === 'WRITE_OFF_BALANCE') &&
       !isSafalSettled;
-    if (isWriteOffOnlyVendorPO) return false;
+    if (isWriteOffOnlyVendorPO || isVendorSettledWithoutSlips(o)) return false;
     return o.status === 'CLOSED';
   }).length;
 
@@ -1718,8 +1734,9 @@ export const PurchaseOrdersPage: React.FC<PurchaseOrdersPageProps> = ({
                         order.status === 'CLOSED' &&
                         (Number(order.closureLossAmount || 0) > 0 || order.closureType === 'WRITE_OFF_BALANCE') &&
                         !isSafalSettled;
-                      const isClosed = !isPending && !isRejected && !isCancelled && order.status === 'CLOSED' && !isWriteOffOnlyVendorPO;
-                      const pendingDue = isRejected ? 0 : isClosed ? 0 : potentialDue;
+                      const isSettledAwaitingSlips = isVendorSettledWithoutSlips(order);
+                      const isClosed = !isPending && !isRejected && !isCancelled && order.status === 'CLOSED' && !isWriteOffOnlyVendorPO && !isSettledAwaitingSlips;
+                      const pendingDue = isRejected ? 0 : (isClosed || isSettledAwaitingSlips) ? 0 : potentialDue;
 
                       return (
                         <tr
@@ -1877,6 +1894,15 @@ export const PurchaseOrdersPage: React.FC<PurchaseOrdersPageProps> = ({
                                   </span>
                                 </div>
                               )
+                            ) : isSettledAwaitingSlips ? (
+                              <div className="inline-flex flex-col items-center gap-0.5">
+                                <span className="inline-block px-2.5 py-1 rounded-lg text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                  ₹0 (Settled ✓)
+                                </span>
+                                <span className="text-[10px] text-amber-800 font-bold">
+                                  Awaiting Safal Settlement Images
+                                </span>
+                              </div>
                             ) : (
                               <div className="inline-flex flex-col items-center gap-0.5">
                                 <span className="inline-block px-2.5 py-1 rounded-lg text-xs font-bold bg-amber-50 text-amber-900 border border-amber-300">
@@ -1913,6 +1939,15 @@ export const PurchaseOrdersPage: React.FC<PurchaseOrdersPageProps> = ({
                               <span className="inline-block px-3 py-1 rounded-full text-xs font-bold bg-[#D8F6D4] text-[#1E7438] border border-[#BCECC5] shadow-xs">
                                 Closed (Cleared)
                               </span>
+                            ) : isSettledAwaitingSlips ? (
+                              <div className="inline-flex flex-col items-center gap-0.5">
+                                <span className="inline-block px-3 py-1 rounded-full text-xs font-bold bg-teal-50 text-teal-900 border border-teal-300 shadow-2xs">
+                                  Settled (Open)
+                                </span>
+                                <span className="text-[10px] text-amber-800 font-semibold whitespace-nowrap">
+                                  Upload Safal Slips to Close
+                                </span>
+                              </div>
                             ) : isRejected ? (
                               <div className="inline-flex flex-col items-center">
                                 <span className="inline-block px-3 py-1 rounded-full text-xs font-black bg-rose-100 text-rose-800 border border-rose-300 shadow-xs">
@@ -2102,6 +2137,19 @@ export const PurchaseOrdersPage: React.FC<PurchaseOrdersPageProps> = ({
                                       <CheckCircle2 size={12} /> Verify Proof
                                     </button>
                                   )}
+                                  {!isCD && isAdmin && !isClosed && (!order.dispatchVehicleNumber || order.dispatchVehicleNumber === '-') && (
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        setSelectedPO(order);
+                                      }}
+                                      className="px-2.5 py-1 bg-amber-500 hover:bg-amber-600 text-white rounded-lg font-bold text-[11px] inline-flex items-center gap-1 transition shadow-xs cursor-pointer"
+                                      title="Allot vehicle or restore/shift vehicle to this PO"
+                                    >
+                                      <Truck size={12} /> Allot Vehicle
+                                    </button>
+                                  )}
                                   <button
                                     type="button"
                                     onClick={(e) => {
@@ -2193,8 +2241,9 @@ export const PurchaseOrdersPage: React.FC<PurchaseOrdersPageProps> = ({
                       const profitLoss = fin.realizedProfitLoss;
                       const adv = Number(order.advanceAmount || 0);
                       const potentialDue = Math.max(0, Number(order.grandTotal || 0) - adv);
-                      const isClosed = !isRejected && !isCancelled && potentialDue <= 0 && order.status === 'CLOSED';
-                      const pendingDue = isRejected ? 0 : isClosed ? 0 : potentialDue;
+                      const isSettledAwaitingSlips = isVendorSettledWithoutSlips(order);
+                      const isClosed = !isRejected && !isCancelled && potentialDue <= 0 && order.status === 'CLOSED' && !isSettledAwaitingSlips;
+                      const pendingDue = isRejected ? 0 : (isClosed || isSettledAwaitingSlips) ? 0 : potentialDue;
 
                       return (
                         <tr key={order.id} className="hover:bg-emerald-50/20 text-xs">

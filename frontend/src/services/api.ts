@@ -381,6 +381,12 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ targetPoId }),
     }),
+  getRemovedVehicles: () => request<any[]>('/vendor/admin/removed-vehicles'),
+  restoreRemovedVehicleToPO: (targetPoId: string, data: { tripId?: string; sourcePoId?: string }) =>
+    request<any>(`/vendor/admin/po/${targetPoId}/restore-vehicle`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
 
   // Field Work & Seller Management
   getFieldEmployeeDashboard: () => request<any>('/field/dashboard/employee'),

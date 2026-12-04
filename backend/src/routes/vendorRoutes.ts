@@ -20,6 +20,8 @@ import {
   allotVendorPOVehicle,
   removeVendorPOVehicle,
   shiftVendorPOVehicle,
+  getRemovedVehicles,
+  restoreRemovedVehicleToPO,
   markPOReachedHub,
 } from '../controllers/vendorController.js';
 
@@ -89,5 +91,7 @@ router.post(
 );
 router.delete('/admin/po/:id/vehicle', authenticateToken, removeVendorPOVehicle);
 router.post('/admin/po/:id/shift-vehicle', authenticateToken, shiftVendorPOVehicle);
+router.get('/admin/removed-vehicles', authenticateToken, getRemovedVehicles);
+router.post('/admin/po/:id/restore-vehicle', authenticateToken, restoreRemovedVehicleToPO);
 
 export default router;

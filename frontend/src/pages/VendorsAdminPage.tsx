@@ -2252,10 +2252,16 @@ export const VendorsAdminPage: React.FC<VendorsAdminPageProps> = ({
                                 <span className="text-[9px] font-bold text-rose-600 block mt-0.5">Rejected Order</span>
                               </div>
                             ) : (() => {
+                              const hasSafalSlips = Boolean(
+                                (settle.finalSettlementProofUrls && settle.finalSettlementProofUrls.length > 0) ||
+                                settle.finalSettlementProofUrl ||
+                                settle.hasSafalSettlementImages
+                              );
                               const isReallySettled = Boolean(
                                 settle.settlementCompleted &&
                                 Number(settle.finalBalanceDue ?? 0) === 0 &&
-                                (Number(settle.finalBalancePaid ?? 0) > 0 || status === 'CLOSED')
+                                (Number(settle.finalBalancePaid ?? 0) > 0 || status === 'CLOSED') &&
+                                hasSafalSlips
                               );
                               const potentialDue = settle.finalBalanceDue > 0
                                 ? settle.finalBalanceDue
@@ -2314,10 +2320,16 @@ export const VendorsAdminPage: React.FC<VendorsAdminPageProps> = ({
                           {/* Commercial Settlement Status */}
                           <td className="text-center py-3.5 px-3 border-r border-gray-100 whitespace-nowrap">
                             {(() => {
+                              const hasSafalSlips = Boolean(
+                                (settle.finalSettlementProofUrls && settle.finalSettlementProofUrls.length > 0) ||
+                                settle.finalSettlementProofUrl ||
+                                settle.hasSafalSettlementImages
+                              );
                               const isReallySettled = Boolean(
                                 settle.settlementCompleted &&
                                 Number(settle.finalBalanceDue ?? 0) === 0 &&
-                                (Number(settle.finalBalancePaid ?? 0) > 0 || status === 'CLOSED')
+                                (Number(settle.finalBalancePaid ?? 0) > 0 || status === 'CLOSED') &&
+                                hasSafalSlips
                               );
 
                               if (isOrderRejected) {
@@ -2474,10 +2486,16 @@ export const VendorsAdminPage: React.FC<VendorsAdminPageProps> = ({
                           {/* Actions */}
                           <td className="text-center py-3.5 px-3 whitespace-nowrap min-w-[210px]">
                             {(() => {
+                              const hasSafalSlips = Boolean(
+                                (settle.finalSettlementProofUrls && settle.finalSettlementProofUrls.length > 0) ||
+                                settle.finalSettlementProofUrl ||
+                                settle.hasSafalSettlementImages
+                              );
                               const isReallySettled = Boolean(
                                 settle.settlementCompleted &&
                                 Number(settle.finalBalanceDue ?? 0) === 0 &&
-                                (Number(settle.finalBalancePaid ?? 0) > 0 || status === 'CLOSED')
+                                (Number(settle.finalBalancePaid ?? 0) > 0 || status === 'CLOSED') &&
+                                hasSafalSlips
                               );
 
                               if (isOrderRejected) {
@@ -2644,11 +2662,17 @@ export const VendorsAdminPage: React.FC<VendorsAdminPageProps> = ({
                       const vName = op.vendorProfile?.businessName || op.supplier?.name || op.vendorName || 'Wholesale Vendor';
                       const vCode = op.vendorProfile?.vendorId || op.supplier?.supplierCode || op.vendorCode || 'VND-001';
                       const status = op.status === 'CLOSED' ? 'CLOSED' : (op.dispatchStatus || op.status || 'OPEN');
-                      const isReallySettled = Boolean(
+                      const hasSafalSlips = Boolean(
+                        (settle.finalSettlementProofUrls && settle.finalSettlementProofUrls.length > 0) ||
+                        settle.finalSettlementProofUrl ||
+                        settle.hasSafalSettlementImages
+                      );
+                      const isSettledBalanceZero = Boolean(
                         settle.settlementCompleted &&
                         Number(settle.finalBalanceDue ?? 0) === 0 &&
                         (Number(settle.finalBalancePaid ?? 0) > 0 || status === 'CLOSED')
                       );
+                      const isReallySettled = isSettledBalanceZero && hasSafalSlips;
                       const safalShare = Number(settle.adminShareAmount ?? Math.round(fin.baseCost * 0.05));
                       const apmcShare = Number(settle.apmcShareAmount ?? Math.round(fin.baseCost * 0.01));
                       const gradeInfo = getCommodityGradeDetails(op, fruitRates);
@@ -2826,7 +2850,11 @@ export const VendorsAdminPage: React.FC<VendorsAdminPageProps> = ({
                               </span>
                             ) : isReallySettled ? (
                               <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300">
-                                Cleared ✓
+                                Closed (Cleared ✓)
+                              </span>
+                            ) : isSettledBalanceZero ? (
+                              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-teal-50 text-teal-900 border border-teal-300">
+                                Settled · Upload Slips
                               </span>
                             ) : (
                               <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-900 border border-amber-300">

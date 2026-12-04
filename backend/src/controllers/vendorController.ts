@@ -830,6 +830,7 @@ export async function getVendorOperationsForAdmin(req: AuthRequest, res: Respons
           { dispatchVehicleNumber: { not: null } },
           { weighbridgeGrossKg: { not: null } },
           { createdBy: { role: 'VENDOR' } },
+          { poNumber: { startsWith: 'PO/' } },
         ],
       },
       include: {
@@ -1982,9 +1983,12 @@ export async function settleVendorBalance(req: AuthRequest, res: Response) {
     const hubName = settlingHub || po.orderPersonPlace || 'Warangal Hub';
     const payDate = paymentDate || new Date().toISOString().split('T')[0];
 
+    const hasSettlementImages = allProofUrls.length > 0;
     const isFullySettled = closePO || finalBalancePaid >= finalBalanceDue;
     const remainingBalanceDue = isFullySettled ? 0 : Math.max(0, finalBalanceDue - finalBalancePaid);
-    const updatedStatus = isFullySettled ? 'CLOSED' : (po.status === 'CLOSED' ? 'CLOSED' : 'APPROVED');
+    // Strict Rule: Vendor PO stays OPEN (Settled) until at least 1 Safal Settlement image is uploaded; only then can status transition to CLOSED
+    const canClosePO = isFullySettled && (!isVendorPO || hasSettlementImages);
+    const updatedStatus = canClosePO ? 'CLOSED' : 'APPROVED';
 
     // Preserve or dynamically calculate trading P&L based on what Admin enters:
     const existingFin = po.financialRecord;
@@ -2119,7 +2123,7 @@ export async function settleVendorBalance(req: AuthRequest, res: Response) {
           status: updatedStatus,
           dispatchStatus: 'DELIVERED_AT_HUB',
           pendingAmount: remainingBalanceDue,
-          ...(isFullySettled
+          ...(canClosePO
             ? {
                 closureType: 'FULLY_SETTLED',
                 closureLossAmount: 0,
@@ -2468,17 +2472,19 @@ export async function allotVendorPOVehicle(req: AuthRequest, res: Response) {
       console.warn('[allotVendorPOVehicle] Auto-create TruckTrip notice:', tripErr);
     }
 
-    // Notify Vendor User
-    const targetUserId = po.vendorProfile?.userId || po.createdById || po.vendorProfile?.user?.id;
+    // Notify Vendor or Admin creator
+    const targetUserId = po.vendorProfile?.userId || po.vendorProfile?.user?.id || po.createdById;
     if (targetUserId) {
       await prisma.notification.create({
         data: {
           userId: targetUserId,
-          recipientRole: 'VENDOR',
+          recipientRole: po.vendorProfile ? 'VENDOR' : 'ADMIN',
           type: 'SUCCESS',
           title: `🚚 Vehicle Allotted: Truck ${vehiclePlate}`,
-          message: `Safal Admin approved PO ${po.poNumber} and allotted Vehicle ${vehiclePlate} (${carrier}). Vehicle is heading to your farm loading origin. Please confirm cartons loaded, take truck photo, and digitally sign the dispatch authorization.`,
-          linkUrl: '/dashboard',
+          message: po.vendorProfile
+            ? `Safal Admin approved PO ${po.poNumber} and allotted Vehicle ${vehiclePlate} (${carrier}). Vehicle is heading to your farm loading origin. Please confirm cartons loaded, take truck photo, and digitally sign the dispatch authorization.`
+            : `Vehicle ${vehiclePlate} (${carrier}) allotted to Admin PO ${po.poNumber} and live tracking activated.`,
+          linkUrl: po.vendorProfile ? '/dashboard' : '/purchase-orders',
         },
       }).catch(() => null);
     }
@@ -2694,6 +2700,31 @@ export async function executeShiftVehicleToPO(params: {
 
   const plate = sourcePO?.dispatchVehicleNumber || sourceTrip?.vehicleNumber || null;
   if (!plate && !sourceTrip) {
+    // Fallback: check if sourcePO recently had its vehicle removed via removeVendorPOVehicle
+    if (sourcePO) {
+      const removedLog = await prisma.auditLog.findFirst({
+        where: { entityId: sourcePO.id, action: 'VENDOR_VEHICLE_REMOVED' },
+        orderBy: { createdAt: 'desc' },
+      });
+      const plateMatch = removedLog?.details?.match(/Removed vehicle \(([^)]+)\)/i);
+      const removedPlate = plateMatch?.[1]?.trim();
+      const recoveredTrip = await prisma.truckTrip.findFirst({
+        where: {
+          purchaseOrderId: null,
+          OR: [{ status: 'CANCELLED' }, { hiddenFromMap: true }],
+          ...(removedPlate && removedPlate !== 'Unassigned Vehicle' ? { vehicleNumber: removedPlate } : {}),
+        },
+        orderBy: { updatedAt: 'desc' },
+        include: { trackingTokens: { orderBy: { createdAt: 'desc' }, take: 1 } },
+      });
+      if (recoveredTrip) {
+        sourceTrip = recoveredTrip;
+      }
+    }
+  }
+
+  const finalPlate = sourcePO?.dispatchVehicleNumber || sourceTrip?.vehicleNumber || null;
+  if (!finalPlate && !sourceTrip) {
     return {
       status: 400,
       body: { error: 'No allotted vehicle or live trip found on the source PO to shift.' },
@@ -2731,7 +2762,7 @@ export async function executeShiftVehicleToPO(params: {
           create: {
             status: sourcePO.status,
             changedById: actor.id,
-            comment: `Vehicle ${plate || 'Trip'} & live GPS shifted to ${targetPO.poNumber} by ${actor.name}. Source PO preserved.`,
+            comment: `Vehicle ${finalPlate || 'Trip'} & live GPS shifted to ${targetPO.poNumber} by ${actor.name}. Source PO preserved.`,
           },
         },
       },
@@ -2749,7 +2780,7 @@ export async function executeShiftVehicleToPO(params: {
     where: { id: targetPO.id },
     data: {
       status: nextTargetStatus,
-      dispatchVehicleNumber: plate,
+      dispatchVehicleNumber: finalPlate,
       transporterName: carrier,
       driverPhone: phone,
       vehiclePhotoUrl: sourcePO?.vehiclePhotoUrl || targetPO.vehiclePhotoUrl || null,
@@ -2760,7 +2791,7 @@ export async function executeShiftVehicleToPO(params: {
         create: {
           status: nextTargetStatus,
           changedById: actor.id,
-          comment: `Vehicle ${plate || 'Live Trip'} & GPS tracking shifted from ${sourcePO?.poNumber || sourceTrip?.tripNumber || 'Live Map'} by ${actor.name}.`,
+          comment: `Vehicle ${finalPlate || 'Live Trip'} & GPS tracking shifted from ${sourcePO?.poNumber || sourceTrip?.tripNumber || 'Live Map'} by ${actor.name}.`,
         },
       },
     },
@@ -2772,12 +2803,13 @@ export async function executeShiftVehicleToPO(params: {
     },
   });
 
-  // Shift all linked TruckTrips from source PO (or standalone tripId) to target PO without revoking driver tokens
+  // Shift all linked TruckTrips from source PO (or standalone/recovered tripId) to target PO
   const tripsToShift = sourcePO
     ? await prisma.truckTrip.findMany({ where: { purchaseOrderId: sourcePO.id } })
-    : sourceTrip
-    ? [sourceTrip]
     : [];
+  if (sourceTrip && !tripsToShift.some((t) => t.id === sourceTrip!.id)) {
+    tripsToShift.push(sourceTrip);
+  }
 
   // Resolve target PO hub coordinates if available
   const rawDelivery = String(targetPO.deliveryAddress || '');
@@ -2816,6 +2848,7 @@ export async function executeShiftVehicleToPO(params: {
       purchaseOrderId: targetPO.id,
       vendorProfileId: targetPO.vendorProfileId || null,
       hiddenFromMap: false,
+      ...(tr.status === 'CANCELLED' ? { status: tr.currentLat ? 'IN_TRANSIT' : 'ASSIGNED' } : {}),
     };
     if (targetTotalBoxes && targetTotalBoxes > 0) {
       tripUpdateData.totalBoxes = Math.round(targetTotalBoxes);
@@ -2829,6 +2862,23 @@ export async function executeShiftVehicleToPO(params: {
       tripUpdateData.destLng = resolvedDestLng;
     }
 
+    // Re-activate revoked driver tracking token if this trip was recovered from removal
+    const activeToken = await prisma.driverTrackingToken.findFirst({
+      where: { tripId: tr.id, revoked: false },
+    });
+    if (!activeToken) {
+      const latestToken = await prisma.driverTrackingToken.findFirst({
+        where: { tripId: tr.id },
+        orderBy: { createdAt: 'desc' },
+      });
+      if (latestToken) {
+        await prisma.driverTrackingToken.update({
+          where: { id: latestToken.id },
+          data: { revoked: false, revokedAt: null },
+        });
+      }
+    }
+
     const updatedTrip = await prisma.truckTrip.update({
       where: { id: tr.id },
       data: tripUpdateData,
@@ -2840,7 +2890,7 @@ export async function executeShiftVehicleToPO(params: {
         tripId: tr.id,
         type: 'PO_SHIFTED',
         title: `Shifted to ${targetPO.poNumber}`,
-        description: `Live vehicle (${plate || tr.vehicleNumber}) & GPS trip reassigned from ${sourcePO?.poNumber || tr.tripNumber} to ${targetPO.poNumber} by ${actor.name}.`,
+        description: `Live vehicle (${finalPlate || tr.vehicleNumber}) & GPS trip reassigned from ${sourcePO?.poNumber || tr.tripNumber} to ${targetPO.poNumber} by ${actor.name}.`,
       },
     });
 
@@ -2864,14 +2914,14 @@ export async function executeShiftVehicleToPO(params: {
     action: 'VENDOR_VEHICLE_SHIFTED',
     entityType: 'PURCHASE_ORDER',
     entityId: targetPO.id,
-    details: `Shifted vehicle (${plate || sourceTrip?.tripNumber}) & ${shiftedTrips.length} live trip(s) from ${sourcePO?.poNumber || sourceTrip?.tripNumber || 'Live Map'} to ${targetPO.poNumber}.`,
+    details: `Shifted vehicle (${finalPlate || sourceTrip?.tripNumber}) & ${shiftedTrips.length} live trip(s) from ${sourcePO?.poNumber || sourceTrip?.tripNumber || 'Live Map'} to ${targetPO.poNumber}.`,
     ipAddress,
   });
 
   return {
     status: 200,
     body: {
-      message: `Vehicle ${plate || ''} & live GPS tracking shifted from ${sourcePO?.poNumber || sourceTrip?.tripNumber || 'Trip'} to ${targetPO.poNumber} seamlessly!`,
+      message: `Vehicle ${finalPlate || ''} & live GPS tracking shifted from ${sourcePO?.poNumber || sourceTrip?.tripNumber || 'Trip'} to ${targetPO.poNumber} seamlessly!`,
       sourcePO: updatedSourcePO ? enrichPOWithSettlementDetails(updatedSourcePO) : null,
       targetPO: enrichPOWithSettlementDetails(updatedTargetPO),
       truckTrip: shiftedTrips[0] || null,
@@ -2901,5 +2951,82 @@ export async function shiftVendorPOVehicle(req: AuthRequest, res: Response) {
   } catch (error: any) {
     console.error('shiftVendorPOVehicle error:', error);
     return res.status(500).json({ error: error.message || 'Failed to shift vehicle between POs' });
+  }
+}
+
+/**
+ * Admin: List recently removed/cancelled TruckTrips (from Remove Vehicle) so they can be restored to any open PO (e.g. PO24 -> PO25)
+ */
+export async function getRemovedVehicles(req: AuthRequest, res: Response) {
+  try {
+    if (!req.user || !['ADMIN', 'ACCOUNTANT', 'EMPLOYEE'].includes(req.user.role)) {
+      return res.status(403).json({ error: 'Unauthorized' });
+    }
+
+    const [removedTrips, removalLogs] = await Promise.all([
+      prisma.truckTrip.findMany({
+        where: {
+          purchaseOrderId: null,
+          OR: [{ hiddenFromMap: true }, { status: 'CANCELLED' }],
+        },
+        orderBy: { updatedAt: 'desc' },
+        take: 15,
+      }),
+      prisma.auditLog.findMany({
+        where: { action: 'VENDOR_VEHICLE_REMOVED' },
+        orderBy: { createdAt: 'desc' },
+        take: 15,
+      }),
+    ]);
+
+    const items = removedTrips.map((t) => {
+      const matchedLog = removalLogs.find((l) =>
+        l.details && t.vehicleNumber && l.details.toUpperCase().includes(t.vehicleNumber.toUpperCase())
+      );
+      const poMatch = matchedLog?.details?.match(/from PO (PO\/[^\s;]+)/i);
+      return {
+        tripId: t.id,
+        tripNumber: t.tripNumber,
+        vehicleNumber: t.vehicleNumber,
+        driverName: t.driverName,
+        driverPhone: t.driverPhone,
+        originName: t.originName,
+        destName: t.destName,
+        hasLiveGps: Boolean(t.currentLat && t.currentLng),
+        sourcePoId: matchedLog?.entityId || null,
+        sourcePoNumber: poMatch?.[1] || null,
+        removedAt: t.updatedAt,
+      };
+    });
+
+    return res.json(items);
+  } catch (error: any) {
+    console.error('getRemovedVehicles error:', error);
+    return res.status(500).json({ error: error.message || 'Failed to fetch removed vehicles' });
+  }
+}
+
+/**
+ * Admin: Restore a previously removed vehicle/trip onto Target PO (:id)
+ */
+export async function restoreRemovedVehicleToPO(req: AuthRequest, res: Response) {
+  try {
+    if (!req.user || !['ADMIN', 'ACCOUNTANT', 'EMPLOYEE'].includes(req.user.role)) {
+      return res.status(403).json({ error: 'Unauthorized' });
+    }
+    const { id } = req.params;
+    const { tripId, sourcePoId } = req.body || {};
+
+    const result = await executeShiftVehicleToPO({
+      sourcePoId: sourcePoId || undefined,
+      tripId: tripId || undefined,
+      targetPoId: id,
+      actor: { id: req.user.id, name: req.user.name, role: req.user.role },
+      ipAddress: req.ip,
+    });
+    return res.status(result.status).json(result.body);
+  } catch (error: any) {
+    console.error('restoreRemovedVehicleToPO error:', error);
+    return res.status(500).json({ error: error.message || 'Failed to restore removed vehicle to PO' });
   }
 }

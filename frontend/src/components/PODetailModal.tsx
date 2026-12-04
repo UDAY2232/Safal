@@ -117,6 +117,69 @@ export const PODetailModal: React.FC<PODetailModalProps> = ({
   const [loadingShiftCandidates, setLoadingShiftCandidates] = useState(false);
 
   // Quick Apple / Fruit Box Counts (4L / 5L / Roll) Editor state
+  const [showAllotForm, setShowAllotForm] = useState(false);
+  const [allotPlate, setAllotPlate] = useState('');
+  const [allotTransporter, setAllotTransporter] = useState('SAFAL Cold-Chain Express');
+  const [allotDriverPhone, setAllotDriverPhone] = useState('');
+  const [allotNotes, setAllotNotes] = useState('');
+  const [allotBiltyFile, setAllotBiltyFile] = useState<File | null>(null);
+  const [submittingAllot, setSubmittingAllot] = useState(false);
+
+  const [showRestorePanel, setShowRestorePanel] = useState(false);
+  const [removedVehiclesList, setRemovedVehiclesList] = useState<any[]>([]);
+  const [activeVehiclePOList, setActiveVehiclePOList] = useState<any[]>([]);
+  const [loadingRestoreList, setLoadingRestoreList] = useState(false);
+
+  const openRestorePanel = async () => {
+    setShowRestorePanel((prev) => !prev);
+    if (showRestorePanel) return;
+    try {
+      setLoadingRestoreList(true);
+      const [removedRes, poRes] = await Promise.all([
+        api.getRemovedVehicles().catch(() => []),
+        api.getPurchaseOrders('?type=PO').catch(() => []),
+      ]);
+      setRemovedVehiclesList(Array.isArray(removedRes) ? removedRes : []);
+      const allPOs = Array.isArray(poRes) ? poRes : Array.isArray((poRes as any)?.orders) ? (poRes as any).orders : [];
+      setActiveVehiclePOList(
+        allPOs.filter(
+          (p: any) =>
+            p.id !== order.id &&
+            p.status !== 'CANCELLED' &&
+            !String(p.poNumber || '').startsWith('CD/') &&
+            Boolean(p.dispatchVehicleNumber && p.dispatchVehicleNumber !== '-')
+        )
+      );
+    } finally {
+      setLoadingRestoreList(false);
+    }
+  };
+
+  const handleSubmitAdminAllotVehicle = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!allotPlate.trim()) {
+      onNotify('Please enter Vehicle Registration Number (e.g. RJ09 GE 3831)');
+      return;
+    }
+    try {
+      setSubmittingAllot(true);
+      const fd = new FormData();
+      fd.append('dispatchVehicleNumber', allotPlate.trim().toUpperCase());
+      if (allotTransporter.trim()) fd.append('transporterName', allotTransporter.trim());
+      if (allotDriverPhone.trim()) fd.append('driverPhone', allotDriverPhone.trim());
+      if (allotNotes.trim()) fd.append('allotmentNotes', allotNotes.trim());
+      if (allotBiltyFile) fd.append('biltyFile', allotBiltyFile);
+      const res = await api.allotVendorPOVehicle(order.id, fd);
+      onNotify(res?.message || `Vehicle ${allotPlate.trim().toUpperCase()} allotted to ${order.poNumber}!`);
+      setShowAllotForm(false);
+      onRefresh();
+    } catch (err: any) {
+      onNotify(err.message || 'Failed to allot vehicle');
+    } finally {
+      setSubmittingAllot(false);
+    }
+  };
+
   const [showBoxCountEditor, setShowBoxCountEditor] = useState(false);
   const [boxCountRows, setBoxCountRows] = useState<Array<{
     id?: string;
@@ -341,18 +404,33 @@ export const PODetailModal: React.FC<PODetailModalProps> = ({
     order.createdByName?.toLowerCase().includes('shanker') ||
     (!isVendorPO && (order.creatorRole === 'ADMIN' || !order.creatorRole))
   );
+  const hasSafalSettlementImages = Boolean(
+    ((order as any).settlementDetails?.finalSettlementProofUrls &&
+      (order as any).settlementDetails.finalSettlementProofUrls.length > 0) ||
+    (order as any).settlementDetails?.finalSettlementProofUrl ||
+    (order as any).settlementDetails?.hasSafalSettlementImages
+  );
   const isSafalSettled = Boolean(
     (order as any).settlementDetails?.settlementCompleted &&
     Number((order as any).settlementDetails?.finalBalanceDue || 0) === 0
   );
+  const isVendorSettledAwaitingSlips =
+    isVendorPO &&
+    !isCreatedByShanker &&
+    !hasSafalSettlementImages &&
+    (order.status === 'CLOSED' || isSafalSettled);
   // Strict Rule: ONLY Shanker-created POs are closed with write-off loss.
-  // Remaining creators (Vendors): not a loss, it is due awaiting Safal Mandi settlement!
+  // Remaining creators (Vendors): stays Open/Settled until Safal Settlement images are uploaded!
   const isVendorWriteOffOnly =
     !isCreatedByShanker &&
     order.status === 'CLOSED' &&
     (Number(order.closureLossAmount || 0) > 0 || order.closureType === 'WRITE_OFF_BALANCE') &&
     !isSafalSettled;
-  const effectiveStatus = isRejected ? 'REJECTED' : isVendorWriteOffOnly ? 'APPROVED' : order.status;
+  const effectiveStatus = isRejected
+    ? 'REJECTED'
+    : isVendorWriteOffOnly || isVendorSettledAwaitingSlips
+    ? 'APPROVED'
+    : order.status;
   const financial = order.financial || (order as any).financialRecord || {
     financialStatus: 'NOT_RECORDED',
     realizedProfitLoss: null,
@@ -590,7 +668,12 @@ export const PODetailModal: React.FC<PODetailModalProps> = ({
       }
 
       await api.settleVendorBalance(order.id, fd);
-      onNotify(`Lotwise Statement & Safal Settlement saved for ${order.poNumber}${safalSettleClosePO ? ' (CLOSED ✓)' : ''}!`);
+      const uploadedSlipsCount = safalSettleSlipFiles.length + (hasSafalSettlementImages ? 1 : 0);
+      onNotify(
+        safalSettleClosePO && uploadedSlipsCount > 0
+          ? `Lotwise Statement & Safal Settlement saved for ${order.poNumber} (CLOSED ✓)!`
+          : `Settlement saved for ${order.poNumber} (Settled - Open). Upload Safal Settlement images to close PO!`
+      );
       setShowSafalSettleModal(false);
       onRefresh();
       onClose();
@@ -832,6 +915,222 @@ export const PODetailModal: React.FC<PODetailModalProps> = ({
                   </button>
                 )}
               </div>
+            </div>
+          )}
+
+          {/* Allot / Restore Vehicle Banner (Same as Vendor Workflow — available for Admin-created & Vendor POs awaiting a vehicle) */}
+          {!isCD && isAdmin && !isRejected && order.status !== 'CLOSED' && (!order.dispatchVehicleNumber || order.dispatchVehicleNumber === '-') && (
+            <div className="p-4 bg-amber-50/80 border-2 border-amber-300 rounded-2xl space-y-3 shadow-xs">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Truck className="text-amber-800 shrink-0" size={18} />
+                  <div>
+                    <strong className="text-xs font-black text-amber-950 uppercase tracking-wide block">
+                      Vehicle Allotment Pending (Same as Vendor Flow)
+                    </strong>
+                    <span className="text-[11px] text-amber-900/90">
+                      Allot a refrigerated vehicle directly or restore/pull an existing removed vehicle (e.g. PO 24) onto {order.poNumber}.
+                    </span>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 flex-wrap shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowAllotForm((p) => !p);
+                      setShowRestorePanel(false);
+                    }}
+                    className="px-3 py-1.5 bg-[#064D2B] hover:bg-[#087A3E] text-white rounded-xl text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shadow-xs"
+                  >
+                    <Truck size={13} /> {showAllotForm ? 'Hide Allot Form' : 'Allot Vehicle'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowAllotForm(false);
+                      openRestorePanel();
+                    }}
+                    className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shadow-xs"
+                  >
+                    <ArrowRightLeft size={13} /> {showRestorePanel ? 'Hide Recovery' : 'Assign Removed / Existing Vehicle'}
+                  </button>
+                </div>
+              </div>
+
+              {showAllotForm && (
+                <form onSubmit={handleSubmitAdminAllotVehicle} className="p-3.5 bg-white border border-amber-200 rounded-xl space-y-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
+                    <div>
+                      <label className="font-bold text-gray-700 block mb-1">Vehicle Registration No. *</label>
+                      <input
+                        type="text"
+                        required
+                        value={allotPlate}
+                        onChange={(e) => setAllotPlate(e.target.value.toUpperCase())}
+                        placeholder="e.g. RJ09 GE 3831"
+                        className="w-full h-9 px-2.5 border border-gray-300 rounded-lg font-mono font-bold text-gray-900"
+                      />
+                    </div>
+                    <div>
+                      <label className="font-bold text-gray-700 block mb-1">Transporter / Fleet</label>
+                      <input
+                        type="text"
+                        value={allotTransporter}
+                        onChange={(e) => setAllotTransporter(e.target.value)}
+                        placeholder="SAFAL Cold-Chain Express"
+                        className="w-full h-9 px-2.5 border border-gray-300 rounded-lg font-medium text-gray-900"
+                      />
+                    </div>
+                    <div>
+                      <label className="font-bold text-gray-700 block mb-1">Driver Mobile No.</label>
+                      <input
+                        type="tel"
+                        value={allotDriverPhone}
+                        onChange={(e) => setAllotDriverPhone(e.target.value)}
+                        placeholder="+91 98..."
+                        className="w-full h-9 px-2.5 border border-gray-300 rounded-lg font-medium text-gray-900"
+                      />
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                    <div>
+                      <label className="font-bold text-gray-700 block mb-1">Transporter Bilty / LR (Optional)</label>
+                      <input
+                        type="file"
+                        accept="image/*,application/pdf"
+                        onChange={(e) => setAllotBiltyFile(e.target.files?.[0] || null)}
+                        className="w-full text-[11px] text-gray-700"
+                      />
+                    </div>
+                    <div>
+                      <label className="font-bold text-gray-700 block mb-1">Allotment Remarks</label>
+                      <input
+                        type="text"
+                        value={allotNotes}
+                        onChange={(e) => setAllotNotes(e.target.value)}
+                        placeholder="Optional instructions"
+                        className="w-full h-9 px-2.5 border border-gray-300 rounded-lg text-gray-900"
+                      />
+                    </div>
+                  </div>
+                  <div className="flex justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setShowAllotForm(false)}
+                      className="px-3 py-1.5 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-lg text-xs font-bold cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={submittingAllot}
+                      className="px-4 py-1.5 bg-[#064D2B] hover:bg-[#087A3E] text-white rounded-lg text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Check size={13} /> {submittingAllot ? 'Allotting...' : 'Allot Vehicle & Start Tracking'}
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              {showRestorePanel && (
+                <div className="p-3.5 bg-white border border-indigo-200 rounded-xl space-y-3 text-xs">
+                  {loadingRestoreList ? (
+                    <div className="text-indigo-700 font-semibold py-1">Loading recently removed &amp; active vehicles...</div>
+                  ) : (
+                    <>
+                      {removedVehiclesList.length > 0 && (
+                        <div className="space-y-1.5">
+                          <span className="text-[10px] font-black uppercase tracking-wider text-indigo-900 block">
+                            Recently Removed Vehicles (Click to Restore Live GPS onto {order.poNumber})
+                          </span>
+                          {removedVehiclesList.map((rv) => (
+                            <div key={rv.tripId} className="flex items-center justify-between gap-2 p-2 rounded-lg bg-indigo-50/70 border border-indigo-200">
+                              <div>
+                                <strong className="font-mono text-indigo-950">{rv.vehicleNumber}</strong>
+                                {rv.sourcePoNumber && (
+                                  <span className="ml-2 px-1.5 py-0.5 bg-white rounded border border-indigo-200 text-[10px] font-bold text-indigo-800">
+                                    Previously on {rv.sourcePoNumber}
+                                  </span>
+                                )}
+                                <div className="text-[10px] text-gray-600">
+                                  Driver: {rv.driverName || 'SAFAL'} ({rv.driverPhone || 'Pending'}) · {rv.hasLiveGps ? 'Live GPS Coordinates Preserved ✓' : 'Trip Ready'}
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                disabled={isProcessing}
+                                onClick={async () => {
+                                  try {
+                                    setIsProcessing(true);
+                                    const res = await api.restoreRemovedVehicleToPO(order.id, {
+                                      tripId: rv.tripId,
+                                      sourcePoId: rv.sourcePoId || undefined,
+                                    });
+                                    onNotify(res?.message || `Restored ${rv.vehicleNumber} onto ${order.poNumber}!`);
+                                    setShowRestorePanel(false);
+                                    onRefresh();
+                                  } catch (err: any) {
+                                    onNotify(err.message || 'Failed to restore vehicle');
+                                  } finally {
+                                    setIsProcessing(false);
+                                  }
+                                }}
+                                className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-[11px] font-bold cursor-pointer shrink-0"
+                              >
+                                Assign to {order.poNumber}
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+
+                      {activeVehiclePOList.length > 0 && (
+                        <div className="space-y-1.5">
+                          <span className="text-[10px] font-black uppercase tracking-wider text-gray-700 block">
+                            Shift Active Vehicle From Another PO
+                          </span>
+                          {activeVehiclePOList.slice(0, 5).map((src) => (
+                            <div key={src.id} className="flex items-center justify-between gap-2 p-2 rounded-lg bg-gray-50 border border-gray-200">
+                              <div>
+                                <strong className="font-mono text-gray-900">{src.dispatchVehicleNumber}</strong>
+                                <span className="ml-2 text-[10px] font-bold text-emerald-800">
+                                  Currently on {src.poNumber}
+                                </span>
+                              </div>
+                              <button
+                                type="button"
+                                disabled={isProcessing}
+                                onClick={async () => {
+                                  try {
+                                    setIsProcessing(true);
+                                    const res = await api.shiftVendorPOVehicle(src.id, order.id);
+                                    onNotify(res?.message || `Shifted ${src.dispatchVehicleNumber} to ${order.poNumber}!`);
+                                    setShowRestorePanel(false);
+                                    onRefresh();
+                                  } catch (err: any) {
+                                    onNotify(err.message || 'Failed to pull vehicle');
+                                  } finally {
+                                    setIsProcessing(false);
+                                  }
+                                }}
+                                className="px-3 py-1 bg-[#064D2B] hover:bg-[#087A3E] text-white rounded-lg text-[11px] font-bold cursor-pointer shrink-0"
+                              >
+                                Pull to {order.poNumber}
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+
+                      {removedVehiclesList.length === 0 && activeVehiclePOList.length === 0 && (
+                        <div className="text-gray-500 text-xs py-1">
+                          No removed or active PO vehicles available to transfer — use <strong>Allot Vehicle</strong> to assign a truck directly.
+                        </div>
+                      )}
+                    </>
+                  )}
+                </div>
+              )}
             </div>
           )}
 
@@ -1807,14 +2106,18 @@ export const PODetailModal: React.FC<PODetailModalProps> = ({
                         Created By: Vendor ({order.vendorProfile?.vendorId || 'Registered Vendor'})
                       </span>
                       <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
-                        isSafalSettled
+                        isSafalSettled && hasSafalSettlementImages
                           ? 'text-emerald-800 bg-emerald-100 border-emerald-300'
+                          : isSafalSettled || isVendorSettledAwaitingSlips
+                          ? 'text-teal-900 bg-teal-50 border-teal-300'
                           : (order as any).settlementDetails?.hasSettlementEntry
                           ? 'text-amber-800 bg-amber-100 border-amber-300'
                           : 'text-gray-700 bg-gray-100 border-gray-300'
                       }`}>
-                        {isSafalSettled
-                          ? 'Cleared ✓'
+                        {isSafalSettled && hasSafalSettlementImages
+                          ? 'Closed & Cleared ✓'
+                          : isSafalSettled || isVendorSettledAwaitingSlips
+                          ? 'Settled · Upload Safal Slips to Close'
                           : (order as any).settlementDetails?.hasSettlementEntry
                           ? 'OPEN - Due Pending'
                           : 'Awaiting Safal Settlement'}
@@ -1977,15 +2280,22 @@ export const PODetailModal: React.FC<PODetailModalProps> = ({
                     {/* Final Balance Status */}
                     {(() => {
                       const remainingDue = isSafalSettled ? 0 : Number(settle?.finalBalanceDue ?? pendingDue);
-                      const isFullyCleared = remainingDue === 0 && isSafalSettled;
+                      const isSettled = remainingDue === 0 && (isSafalSettled || isVendorSettledAwaitingSlips);
+                      const isFullyCleared = isSettled && hasSafalSettlementImages;
 
                       return (
                         <div className={`flex items-center justify-between py-2 px-3 rounded-xl border flex-wrap gap-2 ${
-                          isFullyCleared ? 'bg-emerald-50 border-emerald-300' : hasSettlement ? 'bg-amber-50 border-amber-300' : 'bg-gray-50 border-gray-200'
+                          isFullyCleared ? 'bg-emerald-50 border-emerald-300' : isSettled ? 'bg-teal-50 border-teal-300' : hasSettlement ? 'bg-amber-50 border-amber-300' : 'bg-gray-50 border-gray-200'
                         }`}>
                           <div className="flex items-center gap-1.5 flex-wrap">
-                            <strong className={isFullyCleared ? 'text-emerald-950 font-black' : hasSettlement ? 'text-amber-950 font-black' : 'text-gray-800 font-bold'}>
-                              {isFullyCleared ? 'Final Balance Settled & Realized' : hasSettlement ? 'Final Balance Due Pending' : 'Pending Safal Settlement & PO Closure'}
+                            <strong className={isFullyCleared ? 'text-emerald-950 font-black' : isSettled ? 'text-teal-950 font-black' : hasSettlement ? 'text-amber-950 font-black' : 'text-gray-800 font-bold'}>
+                              {isFullyCleared
+                                ? 'Final Balance Settled & Closed'
+                                : isSettled
+                                ? 'Settled (Open — Upload Safal Settlement Images to Close)'
+                                : hasSettlement
+                                ? 'Final Balance Due Pending'
+                                : 'Pending Safal Settlement & PO Closure'}
                             </strong>
                             {(settle?.finalSettlementProofUrl || (isFullyCleared && (order.paymentProofUrl || orderProofs.length > 0))) && (
                               <button
@@ -2320,7 +2630,7 @@ export const PODetailModal: React.FC<PODetailModalProps> = ({
                 </button>
               )}
 
-            {!isCD && !isRejected && (isAdmin || isAccountant) && (isVendorPO ? !isSafalSettled : order.status !== 'CLOSED') && (
+            {!isCD && !isRejected && (isAdmin || isAccountant) && (isVendorPO ? (!isSafalSettled || !hasSafalSettlementImages) : order.status !== 'CLOSED') && (
               <button
                 type="button"
                 onClick={handleOpenSafalSettleModal}

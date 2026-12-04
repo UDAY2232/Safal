@@ -24,6 +24,7 @@ export interface ConsignmentSettlementDetails {
   advanceDisbursedBy?: string;
 
   hasSettlementEntry: boolean; // True once Safal Admin records Mandi sales realization settlement
+  hasSafalSettlementImages?: boolean; // True once at least 1 Safal Settlement slip/statement image is uploaded
   settlementCompleted: boolean;
   grossConsignmentTotal: number;
   totalSaleValue: number;
@@ -249,6 +250,7 @@ export function enrichPOWithSettlementDetails(po: any): any {
     advanceDisbursedBy: storedAdvance?.advanceDisbursedBy || 'Safal Regional Hub Accounts',
 
     hasSettlementEntry,
+    hasSafalSettlementImages: finalSettlementProofUrls.length > 0,
     settlementCompleted,
     grossConsignmentTotal: grandTotal,
     totalSaleValue,
