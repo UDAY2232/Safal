@@ -1511,3 +1511,99 @@ export async function driverPostApkStatus(req: Request, res: Response) {
     return res.status(500).json({ error: error.message });
   }
 }
+
+/**
+ * Public: Lookup active trip token by Driver Mobile Number, Vehicle Number, Trip Number, or Token
+ */
+export async function driverLookupTrip(req: Request, res: Response) {
+  try {
+    const rawQuery = String(req.query.q || '').trim();
+    if (!rawQuery || rawQuery.length < 4) {
+      return res.status(400).json({ error: 'Enter your 10-digit Mobile Number or Truck Number' });
+    }
+
+    // 1. Check if direct tracking URL or token was supplied
+    const extractedToken = rawQuery.includes('/track/')
+      ? rawQuery.split('/track/')[1]?.split(/[?#]/)[0]?.replace(/\/+$/, '') || ''
+      : rawQuery;
+
+    const now = new Date();
+    const directTokenMatch = await prisma.driverTrackingToken.findFirst({
+      where: {
+        token: extractedToken,
+        revoked: false,
+        expiresAt: { gt: now },
+      },
+      include: { trip: true },
+    });
+
+    if (directTokenMatch?.trip) {
+      return res.json({
+        success: true,
+        token: directTokenMatch.token,
+        tripNumber: directTokenMatch.trip.tripNumber,
+        vehicleNumber: directTokenMatch.trip.vehicleNumber,
+        destName: directTokenMatch.trip.destName,
+      });
+    }
+
+    // 2. Normalize digits (phone) & alphanumeric (vehicle/trip)
+    const digitsOnly = rawQuery.replace(/\D/g, '');
+    const phoneLast10 = digitsOnly.length >= 10 ? digitsOnly.slice(-10) : digitsOnly;
+    const compactAlpha = rawQuery.replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
+
+    const activeTrips = await prisma.truckTrip.findMany({
+      where: {
+        hiddenFromMap: false,
+        status: { notIn: ['COMPLETED', 'CANCELLED'] },
+      },
+      include: {
+        trackingTokens: {
+          where: {
+            revoked: false,
+            expiresAt: { gt: now },
+          },
+          orderBy: { createdAt: 'desc' },
+          take: 1,
+        },
+      },
+      orderBy: { createdAt: 'desc' },
+      take: 100,
+    });
+
+    const matchedTrip = activeTrips.find((t) => {
+      if (!t.trackingTokens || t.trackingTokens.length === 0) return false;
+      const tripPhoneDigits = String(t.driverPhone || '').replace(/\D/g, '');
+      const tripPhoneLast10 = tripPhoneDigits.length >= 10 ? tripPhoneDigits.slice(-10) : tripPhoneDigits;
+      if (phoneLast10.length >= 8 && tripPhoneLast10 === phoneLast10) {
+        return true;
+      }
+      const tripVehCompact = String(t.vehicleNumber || '').replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
+      if (compactAlpha.length >= 4 && tripVehCompact === compactAlpha) {
+        return true;
+      }
+      const tripNumCompact = String(t.tripNumber || '').replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
+      if (compactAlpha.length >= 4 && tripNumCompact === compactAlpha) {
+        return true;
+      }
+      return false;
+    });
+
+    if (!matchedTrip || !matchedTrip.trackingTokens[0]) {
+      return res.status(404).json({
+        error: 'No active trip found for this Mobile Number or Truck Number. Check with SAFAL Dispatch.',
+      });
+    }
+
+    return res.json({
+      success: true,
+      token: matchedTrip.trackingTokens[0].token,
+      tripNumber: matchedTrip.tripNumber,
+      vehicleNumber: matchedTrip.vehicleNumber,
+      destName: matchedTrip.destName,
+    });
+  } catch (error: any) {
+    console.error('driverLookupTrip error:', error);
+    return res.status(500).json({ error: error.message });
+  }
+}

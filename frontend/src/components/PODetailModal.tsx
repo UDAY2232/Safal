@@ -86,6 +86,18 @@ export const PODetailModal: React.FC<PODetailModalProps> = ({
   const [editClosedCorrectionReason, setEditClosedCorrectionReason] = useState('');
   const [editClosedError, setEditClosedError] = useState('');
 
+  // Manual Safal Settlement & Close PO Modal State
+  const [showSafalSettleModal, setShowSafalSettleModal] = useState(false);
+  const [safalSettlePaid, setSafalSettlePaid] = useState('');
+  const [safalSettleMode, setSafalSettleMode] = useState('Bank Transfer (RTGS / NEFT)');
+  const [safalSettleUtr, setSafalSettleUtr] = useState('');
+  const [safalSettleHub, setSafalSettleHub] = useState('');
+  const [safalSettleDate, setSafalSettleDate] = useState(() => new Date().toISOString().split('T')[0]);
+  const [safalSettleNotes, setSafalSettleNotes] = useState('');
+  const [safalSettleClosePO, setSafalSettleClosePO] = useState(true);
+  const [safalSettleSlipFile, setSafalSettleSlipFile] = useState<File | null>(null);
+  const [isSubmittingSafalSettle, setIsSubmittingSafalSettle] = useState(false);
+
   // Editable items state
   const [editItems, setEditItems] = useState<any[]>(() => {
     return (order.items || []).map((it: any) => ({
@@ -303,6 +315,61 @@ export const PODetailModal: React.FC<PODetailModalProps> = ({
     setClosureRemarks('');
     setClosureConfirmChecked(false);
     setShowClosureModal(true);
+  };
+
+  const handleOpenSafalSettleModal = () => {
+    const safalC = isVendorPO ? Math.round(grandTotal * 0.05) : 0;
+    const apmcC = isVendorPO ? Math.round(grandTotal * 0.01) : 0;
+    const netPay = Math.max(0, grandTotal - (safalC + apmcC));
+    const defaultAdv = adv > 0 ? adv : (isVendorPO ? Math.round(grandTotal * 0.70) : 0);
+    const defaultBalDue = Math.max(0, netPay - defaultAdv);
+
+    setSafalSettlePaid(String(defaultBalDue));
+    setSafalSettleMode('Bank Transfer (RTGS / NEFT)');
+    setSafalSettleUtr('');
+    setSafalSettleHub(order.orderPersonPlace || 'Warangal Hub');
+    setSafalSettleDate(new Date().toISOString().split('T')[0]);
+    setSafalSettleNotes(
+      isVendorPO
+        ? `Manual Safal Settlement closed after 5% SAFAL Share & 1% APMC Cess`
+        : `Manual Safal Settlement & PO Closure`
+    );
+    setSafalSettleClosePO(true);
+    setSafalSettleSlipFile(null);
+    setShowSafalSettleModal(true);
+  };
+
+  const handleSubmitSafalSettlement = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const paidNum = Number(safalSettlePaid);
+    if (isNaN(paidNum) || paidNum < 0) {
+      onNotify('Please enter a valid non-negative settlement amount.');
+      return;
+    }
+    try {
+      setIsSubmittingSafalSettle(true);
+      const fd = new FormData();
+      fd.append('finalBalancePaid', String(paidNum));
+      fd.append('paymentMode', safalSettleMode);
+      fd.append('utrNumber', safalSettleUtr.trim() || `MANUAL-SETTLE-${Date.now()}`);
+      fd.append('settlingHub', safalSettleHub.trim() || order.orderPersonPlace || 'Warangal Hub');
+      fd.append('paymentDate', safalSettleDate);
+      fd.append('notes', safalSettleNotes.trim() || 'Manual Safal Settlement');
+      fd.append('closePO', String(safalSettleClosePO));
+      if (safalSettleSlipFile) {
+        fd.append('settlementProof', safalSettleSlipFile);
+      }
+
+      await api.settleVendorBalance(order.id, fd);
+      onNotify(`PO ${order.poNumber} settled manually${safalSettleClosePO ? ' and CLOSED ✓' : ''}!`);
+      setShowSafalSettleModal(false);
+      onRefresh();
+      onClose();
+    } catch (err: any) {
+      onNotify(err.message || 'Failed to save Safal settlement');
+    } finally {
+      setIsSubmittingSafalSettle(false);
+    }
   };
 
   const handleConfirmClose = async () => {
@@ -565,8 +632,8 @@ export const PODetailModal: React.FC<PODetailModalProps> = ({
                       onClick={async () => {
                         try {
                           setIsProcessing(true);
-                          await api.closePurchaseOrder(order.id);
-                          onNotify(`Consignment ${order.poNumber} verified! Marked as Vehicle Reached Hub · Ready for Sell.`);
+                          await api.markVendorPOReachedHub(order.id);
+                          onNotify(`Consignment ${order.poNumber} verified! Marked as Vehicle Reached Hub · Ready for Safal Settlement.`);
                           onRefresh();
                         } catch (err: any) {
                           onNotify(err.message || 'Failed to update hub arrival');
@@ -1243,17 +1310,17 @@ export const PODetailModal: React.FC<PODetailModalProps> = ({
                         Created By: Vendor ({order.vendorProfile?.vendorId || 'Registered Vendor'})
                       </span>
                       <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
-                        ((order as any).settlementDetails?.settlementCompleted && Number((order as any).settlementDetails?.finalBalanceDue || 0) === 0) || (order.status === 'CLOSED' && Number(order.pendingAmount || 0) === 0)
+                        isSafalSettled
                           ? 'text-emerald-800 bg-emerald-100 border-emerald-300'
                           : (order as any).settlementDetails?.hasSettlementEntry
                           ? 'text-amber-800 bg-amber-100 border-amber-300'
                           : 'text-gray-700 bg-gray-100 border-gray-300'
                       }`}>
-                        {(((order as any).settlementDetails?.settlementCompleted && Number((order as any).settlementDetails?.finalBalanceDue || 0) === 0) || (order.status === 'CLOSED' && Number(order.pendingAmount || 0) === 0))
+                        {isSafalSettled
                           ? 'Cleared ✓'
                           : (order as any).settlementDetails?.hasSettlementEntry
                           ? 'OPEN - Due Pending'
-                          : 'Awaiting Mandi Realization'}
+                          : 'Awaiting Safal Settlement'}
                       </span>
                     </div>
                   </div>
@@ -1332,8 +1399,8 @@ export const PODetailModal: React.FC<PODetailModalProps> = ({
 
                     {/* Final Balance Status */}
                     {(() => {
-                      const remainingDue = Number(settle?.finalBalanceDue ?? (order.status === 'CLOSED' ? 0 : order.pendingAmount ?? 0));
-                      const isFullyCleared = remainingDue === 0 && (Boolean(settle?.settlementCompleted) || (order.status === 'CLOSED' && Number(order.pendingAmount || 0) === 0));
+                      const remainingDue = isSafalSettled ? 0 : Number(settle?.finalBalanceDue ?? pendingDue);
+                      const isFullyCleared = remainingDue === 0 && isSafalSettled;
 
                       return (
                         <div className={`flex items-center justify-between py-2 px-3 rounded-xl border flex-wrap gap-2 ${
@@ -1341,7 +1408,7 @@ export const PODetailModal: React.FC<PODetailModalProps> = ({
                         }`}>
                           <div className="flex items-center gap-1.5 flex-wrap">
                             <strong className={isFullyCleared ? 'text-emerald-950 font-black' : hasSettlement ? 'text-amber-950 font-black' : 'text-gray-800 font-bold'}>
-                              {isFullyCleared ? 'Final Balance Settled & Realized' : hasSettlement ? 'Final Balance Due Pending' : 'Net Balance Due (Awaiting Mandi Realization)'}
+                              {isFullyCleared ? 'Final Balance Settled & Realized' : hasSettlement ? 'Final Balance Due Pending' : 'Pending Safal Settlement & PO Closure'}
                             </strong>
                             {(settle?.finalSettlementProofUrl || (isFullyCleared && (order.paymentProofUrl || orderProofs.length > 0))) && (
                               <button
@@ -1353,13 +1420,25 @@ export const PODetailModal: React.FC<PODetailModalProps> = ({
                               </button>
                             )}
                           </div>
-                          <strong className={`font-mono font-black text-sm ${isFullyCleared ? 'text-emerald-800' : hasSettlement ? 'text-[#C2410C]' : 'text-gray-900'}`}>
-                            {isFullyCleared
-                              ? `₹0.00 (CLEARED ✓)`
-                              : hasSettlement
-                              ? `₹${remainingDue.toLocaleString('en-IN', { minimumFractionDigits: 2 })} (OPEN - Due Pending)`
-                              : `₹0.00 (Pending Safal Entry)`}
-                          </strong>
+                          <div className="flex items-center gap-2">
+                            <strong className={`font-mono font-black text-sm ${isFullyCleared ? 'text-emerald-800' : hasSettlement ? 'text-[#C2410C]' : 'text-amber-900'}`}>
+                              {isFullyCleared
+                                ? `₹0.00 (CLEARED ✓)`
+                                : hasSettlement
+                                ? `₹${remainingDue.toLocaleString('en-IN', { minimumFractionDigits: 2 })} (OPEN - Due Pending)`
+                                : `Pending Safal Entry`}
+                            </strong>
+                            {(isAdmin || isAccountant) && !isRejected && !isFullyCleared && (
+                              <button
+                                type="button"
+                                onClick={handleOpenSafalSettleModal}
+                                className="px-3 py-1.5 rounded-lg bg-[#064D2B] hover:bg-[#087A3E] text-white font-black text-[11px] inline-flex items-center gap-1 shadow-xs cursor-pointer"
+                              >
+                                <ShieldCheck size={12} className="text-emerald-300" />
+                                Safal Settlement &amp; Close PO
+                              </button>
+                            )}
+                          </div>
                         </div>
                       );
                     })()}
@@ -1659,6 +1738,18 @@ export const PODetailModal: React.FC<PODetailModalProps> = ({
                   <CreditCard size={14} /> Submit Due Payment
                 </button>
               )}
+
+            {!isCD && !isRejected && (isAdmin || isAccountant) && (isVendorPO ? !isSafalSettled : order.status !== 'CLOSED') && (
+              <button
+                type="button"
+                onClick={handleOpenSafalSettleModal}
+                disabled={isProcessing}
+                className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl font-black text-xs bg-[#064D2B] hover:bg-[#087A3E] text-white cursor-pointer transition flex-1 sm:flex-none shadow-sm"
+                title="Enter manual Safal Settlement details and close this Purchase Order"
+              >
+                <ShieldCheck size={14} className="text-emerald-300" /> Safal Settlement &amp; Close PO
+              </button>
+            )}
 
             {order.status === 'OPEN' && isAdmin && (
               <button
@@ -2242,6 +2333,168 @@ export const PODetailModal: React.FC<PODetailModalProps> = ({
                 >
                   <Scale size={14} />
                   {isSubmittingQC ? 'Recording QC Slip...' : 'Save Weighbridge & QC'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Manual Safal Settlement & Close PO Modal */}
+      {showSafalSettleModal && (
+        <div className="fixed inset-0 z-[70] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-lg w-full p-5 shadow-2xl border border-emerald-200 space-y-4">
+            <div className="flex items-center justify-between pb-3 border-b border-gray-100">
+              <div className="flex items-center gap-2.5">
+                <div className="p-2 bg-[#064D2B] text-white rounded-xl">
+                  <ShieldCheck size={18} />
+                </div>
+                <div>
+                  <h3 className="font-black text-gray-900 text-sm">Manual Safal Settlement &amp; Close PO</h3>
+                  <p className="text-xs text-gray-500">{order.poNumber} · {supplierDisplayName}</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowSafalSettleModal(false)}
+                className="p-1.5 rounded-lg text-gray-400 hover:text-gray-600 hover:bg-gray-100 cursor-pointer"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-3 gap-2 p-3 bg-emerald-50/70 rounded-xl border border-emerald-200 text-center text-xs">
+              <div>
+                <span className="text-[10px] text-gray-500 font-semibold block">Gross Value</span>
+                <span className="font-mono font-black text-gray-900">₹{grandTotal.toLocaleString('en-IN')}</span>
+              </div>
+              <div>
+                <span className="text-[10px] text-gray-500 font-semibold block">
+                  {isVendorPO ? 'Net Payable (94%)' : 'Net Payable'}
+                </span>
+                <span className="font-mono font-black text-[#064D2B]">
+                  ₹{(isVendorPO ? Math.max(0, grandTotal - Math.round(grandTotal * 0.05) - Math.round(grandTotal * 0.01)) : grandTotal).toLocaleString('en-IN')}
+                </span>
+              </div>
+              <div>
+                <span className="text-[10px] text-gray-500 font-semibold block">Advance Paid</span>
+                <span className="font-mono font-black text-emerald-700">
+                  ₹{(adv > 0 ? adv : (isVendorPO ? Math.round(grandTotal * 0.70) : 0)).toLocaleString('en-IN')}
+                </span>
+              </div>
+            </div>
+
+            <form onSubmit={handleSubmitSafalSettlement} className="space-y-3 text-xs">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-bold text-gray-800 mb-1">Final Settlement Paid (₹) *</label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={safalSettlePaid}
+                    onChange={(e) => setSafalSettlePaid(e.target.value)}
+                    className="w-full h-9 px-3 border border-emerald-300 rounded-xl font-mono font-black text-gray-900 bg-white outline-none focus:ring-1 focus:ring-[#064D2B]"
+                    required
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-gray-800 mb-1">Settling Hub</label>
+                  <input
+                    type="text"
+                    value={safalSettleHub}
+                    onChange={(e) => setSafalSettleHub(e.target.value)}
+                    placeholder="e.g. Warangal Hub"
+                    className="w-full h-9 px-3 border border-gray-300 rounded-xl font-semibold text-gray-900 bg-white outline-none focus:ring-1 focus:ring-[#064D2B]"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                <div>
+                  <label className="block font-bold text-gray-800 mb-1">Payment Mode</label>
+                  <select
+                    value={safalSettleMode}
+                    onChange={(e) => setSafalSettleMode(e.target.value)}
+                    className="w-full h-9 px-2.5 border border-gray-300 rounded-xl font-medium text-gray-900 bg-white outline-none focus:ring-1 focus:ring-[#064D2B]"
+                  >
+                    <option value="Bank Transfer (RTGS / NEFT)">Bank (RTGS/NEFT)</option>
+                    <option value="UPI Direct Transfer">UPI Transfer</option>
+                    <option value="Cash / Mandi Counter Settlement">Cash / Counter</option>
+                    <option value="Manual Ledger Adjustment">Manual Adjustment</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-bold text-gray-800 mb-1">UTR / Ref (Optional)</label>
+                  <input
+                    type="text"
+                    value={safalSettleUtr}
+                    onChange={(e) => setSafalSettleUtr(e.target.value)}
+                    placeholder="Auto if manual"
+                    className="w-full h-9 px-2.5 border border-gray-300 rounded-xl font-mono text-gray-900 bg-white outline-none focus:ring-1 focus:ring-[#064D2B]"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-gray-800 mb-1">Settlement Date</label>
+                  <input
+                    type="date"
+                    value={safalSettleDate}
+                    onChange={(e) => setSafalSettleDate(e.target.value)}
+                    className="w-full h-9 px-2.5 border border-gray-300 rounded-xl text-gray-900 bg-white outline-none focus:ring-1 focus:ring-[#064D2B]"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block font-bold text-gray-800 mb-1">Settlement Notes / Remarks</label>
+                <input
+                  type="text"
+                  value={safalSettleNotes}
+                  onChange={(e) => setSafalSettleNotes(e.target.value)}
+                  placeholder="Enter manual Safal settlement notes..."
+                  className="w-full h-9 px-3 border border-gray-300 rounded-xl text-gray-900 bg-white outline-none focus:ring-1 focus:ring-[#064D2B]"
+                />
+              </div>
+
+              <div>
+                <label className="block font-bold text-gray-800 mb-1">Settlement Receipt / Slip (Optional)</label>
+                <input
+                  type="file"
+                  accept="image/*,application/pdf"
+                  onChange={(e) => {
+                    if (e.target.files?.[0]) setSafalSettleSlipFile(e.target.files[0]);
+                  }}
+                  className="w-full text-xs text-gray-600 file:mr-2 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-emerald-50 file:text-[#064D2B] cursor-pointer"
+                />
+              </div>
+
+              <label className="flex items-center gap-2 p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={safalSettleClosePO}
+                  onChange={(e) => setSafalSettleClosePO(e.target.checked)}
+                  className="rounded text-[#064D2B]"
+                />
+                <span className="font-bold text-emerald-950">
+                  Close this PO immediately &amp; mark status as CLEARED ✓
+                </span>
+              </label>
+
+              <div className="flex items-center justify-end gap-2 pt-3 border-t border-gray-100">
+                <button
+                  type="button"
+                  onClick={() => setShowSafalSettleModal(false)}
+                  className="px-4 py-2 rounded-xl border border-gray-300 text-gray-700 font-bold hover:bg-gray-100 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSubmittingSafalSettle}
+                  className="px-5 py-2.5 rounded-xl bg-[#064D2B] hover:bg-[#087A3E] text-white font-black shadow-md inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  <ShieldCheck size={15} className="text-emerald-300" />
+                  {isSubmittingSafalSettle ? 'Saving Settlement...' : 'Save Safal Settlement & Close PO'}
                 </button>
               </div>
             </form>

@@ -18,6 +18,7 @@ import {
   disburseVendorAdvance,
   settleVendorBalance,
   allotVendorPOVehicle,
+  markPOReachedHub,
 } from '../controllers/vendorController.js';
 
 const router = Router();
@@ -74,6 +75,7 @@ router.post(
   upload.any(),
   settleVendorBalance
 );
+router.post('/admin/po/:id/reached-hub', authenticateToken, markPOReachedHub);
 router.post(
   '/admin/po/:id/allot-vehicle',
   authenticateToken,

@@ -28,6 +28,7 @@ declare global {
       requestAllTimeLocation?: () => void;
       startForegroundTracking?: (token: string, apiBase: string) => void;
       stopForegroundTracking?: () => void;
+      clearSavedToken?: () => void;
     };
     onSafalNativePermissionResult?: (fgGranted: boolean, bgGranted: boolean) => void;
   }
@@ -445,6 +446,15 @@ export const DriverMobileTrackingPage: React.FC<DriverMobileTrackingPageProps> =
         </div>
         <h2 className="text-lg font-bold text-[#263238]">Tracking Link Unavailable</h2>
         <p className="text-xs text-[#546E7A] max-w-sm mt-1.5">{error || 'Consignment trip record was not found or link has expired.'}</p>
+        {isNativeDriverApp && (
+          <button
+            type="button"
+            onClick={() => window.SafalNativeAndroid?.clearSavedToken?.()}
+            className="mt-4 px-5 py-2.5 rounded-xl bg-[#075B3B] hover:bg-[#064e32] text-white font-bold text-xs shadow-sm cursor-pointer"
+          >
+            Enter Mobile Number / Find New Trip
+          </button>
+        )}
         <div className="mt-5 p-3.5 rounded-lg bg-white border border-[#CFD8DC] text-xs text-[#546E7A] max-w-sm w-full text-left">
           <div className="font-semibold text-[#263238] mb-1">Assistance Required?</div>
           <div>Contact SAFAL Dispatch Control Desk:</div>
@@ -620,6 +630,9 @@ export const DriverMobileTrackingPage: React.FC<DriverMobileTrackingPageProps> =
               href={`/api/tracking/driver/${encodeURIComponent(token)}/download-apk`}
               download="safal-driver.apk"
               onClick={() => {
+                try {
+                  navigator.clipboard?.writeText?.(window.location.href).catch(() => {});
+                } catch {}
                 api.driverReportApkStatus(token, 'DOWNLOAD_CLICKED').catch(() => {});
               }}
               className="px-3 py-1.5 rounded-lg bg-[#FC8019] hover:bg-[#ea700c] text-white font-black text-[11px] shrink-0 whitespace-nowrap shadow-xs"
@@ -732,6 +745,15 @@ export const DriverMobileTrackingPage: React.FC<DriverMobileTrackingPageProps> =
                   <p className="text-xs text-[#546E7A]">
                     Delivered at {trip.destName} Hub. GPS tracking is closed. Thank you!
                   </p>
+                  {isNativeDriverApp && (
+                    <button
+                      type="button"
+                      onClick={() => window.SafalNativeAndroid?.clearSavedToken?.()}
+                      className="mt-2 px-4 py-2 rounded-lg bg-[#075B3B] hover:bg-[#064e32] text-white font-bold text-xs cursor-pointer"
+                    >
+                      Find Next Trip / Enter Mobile No.
+                    </button>
+                  )}
                 </div>
               )}
             </section>

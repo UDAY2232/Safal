@@ -843,8 +843,8 @@ export const VendorsAdminPage: React.FC<VendorsAdminPageProps> = ({
     if (!op || !op.id) return;
     try {
       setIsApprovingPO(true);
-      await api.closePurchaseOrder(op.id);
-      onNotify(`Consignment ${op.poNumber || 'PO'} verified! Marked as Vehicle Reached Hub · Ready for Sell.`);
+      await api.markVendorPOReachedHub(op.id);
+      onNotify(`Consignment ${op.poNumber || 'PO'} verified! Marked as Vehicle Reached Hub · Ready for Safal Settlement.`);
       setVerifyApprovalPO(null);
       await loadVendorsAndOperations();
     } catch (err: any) {
@@ -979,23 +979,21 @@ export const VendorsAdminPage: React.FC<VendorsAdminPageProps> = ({
 
   const handleSubmitSettlement = async () => {
     if (!selectedPOForSettlement) return;
-    if (!settlementPaymentUtr.trim()) {
-      onNotify('Please enter the settlement UTR or transaction reference number');
-      return;
-    }
-    if (settlementSlips.length === 0 && !settlementProofFile && !settlementProofPreview) {
-      onNotify('Mandatory: Please upload or capture the Final Mandi Settlement receipt proof.');
+    const paidAmt = Number(settlementFinalPaidInput);
+    if (isNaN(paidAmt) || paidAmt < 0) {
+      onNotify('Please enter a valid non-negative settlement amount');
       return;
     }
     try {
       setIsSubmittingSettlement(true);
       const fd = new FormData();
-      fd.append('finalBalancePaid', String(settlementFinalPaidInput));
+      fd.append('finalBalancePaid', String(paidAmt));
       fd.append('paymentMode', settlementPaymentMode);
-      fd.append('utrNumber', settlementPaymentUtr.trim());
+      fd.append('utrNumber', settlementPaymentUtr.trim() || `MANUAL-SETTLE-${Date.now()}`);
       fd.append('settlingHub', settlementHub);
       fd.append('paymentDate', settlementPaymentDate);
       fd.append('notes', settlementNotes);
+      fd.append('closePO', 'true');
       if (settlementClosingPrice !== '') {
         fd.append('closingPrice', String(settlementClosingPrice));
       }

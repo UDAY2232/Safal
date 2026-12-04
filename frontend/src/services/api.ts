@@ -356,6 +356,8 @@ export const api = {
     request<any>(`/vendor/admin/po/${poId}/disburse-advance`, { method: 'POST', body: formData }),
   settleVendorBalance: (poId: string, formData: FormData) =>
     request<any>(`/vendor/admin/po/${poId}/settle-balance`, { method: 'POST', body: formData }),
+  markVendorPOReachedHub: (poId: string) =>
+    request<any>(`/vendor/admin/po/${poId}/reached-hub`, { method: 'POST' }),
   allotVendorPOVehicle: (
     poId: string,
     data: FormData | {

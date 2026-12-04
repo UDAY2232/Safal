@@ -1923,23 +1923,27 @@ export async function settleVendorBalance(req: AuthRequest, res: Response) {
 
     const grandTotal = Number(po.grandTotal || 0);
     const advanceAmount = Number(po.advanceAmount || 0);
+    const isVendorPO =
+      po.creatorRole === 'VENDOR' ||
+      Boolean(po.vendorProfileId) ||
+      Boolean(po.supplier?.supplierCode?.startsWith('VND'));
 
-    // Exact 5% Admin Share & 1% APMC Mandi Cess
-    const adminShareAmount = Math.round(grandTotal * 0.05);
-    const apmcShareAmount = Math.round(grandTotal * 0.01);
+    // Exact 5% Admin Share & 1% APMC Mandi Cess for Vendor POs (0% for direct Admin POs unless overridden)
+    const adminShareAmount = isVendorPO ? Math.round(grandTotal * 0.05) : 0;
+    const apmcShareAmount = isVendorPO ? Math.round(grandTotal * 0.01) : 0;
     const totalDeductions = adminShareAmount + apmcShareAmount;
     const netVendorPayable = Math.max(0, grandTotal - totalDeductions);
     const finalBalanceDue = Math.max(0, netVendorPayable - advanceAmount);
-    const finalBalancePaid = Number(rawFinalPaid) > 0
-      ? (finalBalanceDue > 0 ? Math.min(Number(rawFinalPaid), finalBalanceDue) : Number(rawFinalPaid))
-      : finalBalanceDue;
+    const closePO = req.body.closePO === undefined ? true : String(req.body.closePO) !== 'false';
+    const hasExplicitPaid = rawFinalPaid !== undefined && rawFinalPaid !== null && String(rawFinalPaid).trim() !== '';
+    const finalBalancePaid = hasExplicitPaid ? Math.max(0, Number(rawFinalPaid) || 0) : finalBalanceDue;
 
     const hubName = settlingHub || po.orderPersonPlace || 'Warangal Hub';
     const payDate = paymentDate || new Date().toISOString().split('T')[0];
 
-    const isFullySettled = finalBalancePaid >= finalBalanceDue;
-    const remainingBalanceDue = Math.max(0, finalBalanceDue - finalBalancePaid);
-    const updatedStatus = isFullySettled ? 'CLOSED' : 'OPEN';
+    const isFullySettled = closePO || finalBalancePaid >= finalBalanceDue;
+    const remainingBalanceDue = isFullySettled ? 0 : Math.max(0, finalBalanceDue - finalBalancePaid);
+    const updatedStatus = isFullySettled ? 'CLOSED' : (po.status === 'CLOSED' ? 'CLOSED' : 'APPROVED');
 
     // Preserve or dynamically calculate trading P&L based on what Admin enters:
     const existingFin = po.financialRecord;
@@ -2065,6 +2069,16 @@ export async function settleVendorBalance(req: AuthRequest, res: Response) {
           status: updatedStatus,
           dispatchStatus: 'DELIVERED_AT_HUB',
           pendingAmount: remainingBalanceDue,
+          ...(isFullySettled
+            ? {
+                closureType: 'FULLY_SETTLED',
+                closureLossAmount: 0,
+                dueBeforeClosure: finalBalanceDue,
+                closedById: req.user!.id,
+                closedAt: new Date(),
+                closureRemarks: notes || `Manual Safal Settlement & PO Closure (${hubName})`,
+              }
+            : {}),
           paymentProofUrl: settlementProofUrl || po.paymentProofUrl,
           paymentProofNotes: JSON.stringify(paymentProofObj),
           statusHistory: {
@@ -2124,6 +2138,82 @@ export async function settleVendorBalance(req: AuthRequest, res: Response) {
   } catch (error: any) {
     console.error('settleVendorBalance error:', error);
     return res.status(500).json({ error: error.message || 'Failed to settle balance' });
+  }
+}
+
+/**
+ * POST /api/vendor/admin/po/:id/reached-hub
+ * Marks consignment as DELIVERED_AT_HUB without prematurely closing/writing off the PO.
+ */
+export async function markPOReachedHub(req: AuthRequest, res: Response) {
+  try {
+    if (!req.user || (req.user.role !== 'ADMIN' && req.user.role !== 'ACCOUNTANT')) {
+      return res.status(403).json({ error: 'Admin or Accountant access required' });
+    }
+
+    const { id } = req.params;
+    const po = await prisma.purchaseOrder.findUnique({
+      where: { id },
+      include: { vendorProfile: { include: { user: true } } },
+    });
+
+    if (!po) {
+      return res.status(404).json({ error: 'Purchase Order not found' });
+    }
+
+    const updated = await prisma.purchaseOrder.update({
+      where: { id },
+      data: {
+        dispatchStatus: 'DELIVERED_AT_HUB',
+        statusHistory: {
+          create: {
+            status: po.status,
+            changedById: req.user.id,
+            comment: `Consignment arrived at ${po.orderPersonPlace || 'SAFAL Hub'} — verified by ${req.user.name}. Ready for sell & Safal settlement.`,
+          },
+        },
+      },
+      include: {
+        items: true,
+        supplier: true,
+        vendorProfile: true,
+        financialRecord: true,
+      },
+    });
+
+    const vendorUserId = po.vendorProfile?.user?.id;
+    if (vendorUserId) {
+      await prisma.notification.create({
+        data: {
+          userId: vendorUserId,
+          recipientRole: 'VENDOR',
+          type: 'INFO',
+          title: `Vehicle Reached Hub: ${po.poNumber}`,
+          message: `Your vehicle reached ${po.orderPersonPlace || 'SAFAL Hub'} and is marked Ready for Sell & Safal Settlement.`,
+          linkUrl: '/dashboard',
+        },
+      }).catch(() => null);
+    }
+
+    await createAuditLog({
+      userId: req.user.id,
+      userName: req.user.name,
+      userRole: req.user.role,
+      action: 'VENDOR_PO_REACHED_HUB',
+      entityType: 'PURCHASE_ORDER',
+      entityId: po.id,
+      details: `PO ${po.poNumber} marked DELIVERED_AT_HUB (Ready for Sell & Safal Settlement)`,
+      ipAddress: req.ip,
+    });
+
+    notifyLiveSync({ type: 'PO_UPDATED', entityId: po.id, metadata: { poNumber: po.poNumber } });
+    return res.json({
+      message: `Consignment ${po.poNumber} marked as Vehicle Reached Hub (Ready for Safal Settlement).`,
+      purchaseOrder: enrichPOWithSettlementDetails(updated),
+    });
+  } catch (error: any) {
+    console.error('markPOReachedHub error:', error);
+    return res.status(500).json({ error: error.message || 'Failed to mark reached hub' });
   }
 }
 

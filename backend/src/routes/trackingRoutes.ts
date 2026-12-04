@@ -19,6 +19,7 @@ import {
   removeTripFromMap,
   driverDownloadApk,
   driverPostApkStatus,
+  driverLookupTrip,
 } from '../controllers/trackingController.js';
 
 const router = Router();
@@ -26,6 +27,7 @@ const router = Router();
 // ==========================================
 // PUBLIC DRIVER TOKEN ROUTES (NO LOGIN NEEDED)
 // ==========================================
+router.get('/driver-lookup', driverLookupTrip);
 router.get('/driver/:token', driverGetTrip);
 router.get('/driver/:token/download-apk', driverDownloadApk);
 router.post('/driver/:token/apk-status', driverPostApkStatus);

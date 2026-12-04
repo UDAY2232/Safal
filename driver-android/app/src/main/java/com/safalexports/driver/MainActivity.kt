@@ -3,6 +3,7 @@ package com.safalexports.driver
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.AlertDialog
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -11,6 +12,7 @@ import android.graphics.Typeface
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.text.InputType
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -30,17 +32,25 @@ import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+import java.util.concurrent.Executors
 
 class MainActivity : AppCompatActivity() {
 
     private lateinit var webView: WebView
     private lateinit var launcherContainer: LinearLayout
     private lateinit var tokenInput: EditText
+    private lateinit var openButton: Button
+    private lateinit var lookupStatusText: TextView
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
 
     private var pendingToken: String? = null
     private var pendingApiBase: String = SafalLocationService.DEFAULT_API_BASE
     private var bgPromptShown: Boolean = false
+    private val lookupExecutor = Executors.newSingleThreadExecutor()
 
     private val fileChooserLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -117,48 +127,63 @@ class MainActivity : AppCompatActivity() {
         }
 
         val title = TextView(this).apply {
-            text = "SAFAL Driver Live GPS App"
-            textSize = 22f
+            text = "SAFAL Driver App"
+            textSize = 23f
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.parseColor("#0F172A"))
             gravity = Gravity.CENTER
-            setPadding(0, 16, 0, 12)
+            setPadding(0, 16, 0, 10)
         }
 
         val subtitle = TextView(this).apply {
-            text = "Open your WhatsApp Driver Tracking link directly, or paste the link / token below to start uninterrupted background GPS tracking."
-            textSize = 13f
+            text = "Enter your 10-digit Mobile Number OR Truck Number to automatically open your trip & live GPS."
+            textSize = 14f
             setTextColor(Color.parseColor("#475569"))
             gravity = Gravity.CENTER
-            setPadding(0, 0, 0, 32)
+            setPadding(0, 0, 0, 28)
         }
 
         tokenInput = EditText(this).apply {
-            hint = "Paste WhatsApp link or Trip Token..."
-            textSize = 14f
+            hint = "Mobile No. (e.g. 9876543210) or Truck No."
+            textSize = 16f
+            setSingleLine(true)
+            inputType = InputType.TYPE_CLASS_TEXT
             setBackgroundColor(Color.WHITE)
-            setPadding(32, 28, 32, 28)
+            setPadding(36, 32, 36, 32)
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply {
-                bottomMargin = 24
+                bottomMargin = 20
             }
         }
 
-        val openButton = Button(this).apply {
-            text = "Open Live Trip"
-            textSize = 14f
+        lookupStatusText = TextView(this).apply {
+            text = ""
+            textSize = 12f
+            setTextColor(Color.parseColor("#DC2626"))
+            gravity = Gravity.CENTER
+            visibility = View.GONE
+            setPadding(0, 14, 0, 0)
+        }
+
+        openButton = Button(this).apply {
+            text = "START LIVE TRACKING"
+            textSize = 15f
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.WHITE)
             setBackgroundColor(Color.parseColor("#064D2B"))
-            setPadding(32, 28, 32, 28)
+            setPadding(32, 30, 32, 30)
             setOnClickListener {
-                val token = extractToken(tokenInput.text?.toString().orEmpty())
-                if (token.isEmpty()) {
-                    Toast.makeText(this@MainActivity, "Enter valid SAFAL tracking link or token", Toast.LENGTH_SHORT).show()
+                val raw = tokenInput.text?.toString().orEmpty().trim()
+                val directToken = extractTrackTokenFromUrlOrMessage(raw)
+                if (directToken.isNotEmpty()) {
+                    openDriverTripUrl(directToken)
+                } else if (raw.length < 4) {
+                    lookupStatusText.text = "Please enter your 10-digit Mobile Number or Truck Number"
+                    lookupStatusText.visibility = View.VISIBLE
                 } else {
-                    openDriverTripUrl(token)
+                    lookupAndOpenTrip(raw)
                 }
             }
         }
@@ -168,6 +193,7 @@ class MainActivity : AppCompatActivity() {
         launcherContainer.addView(subtitle)
         launcherContainer.addView(tokenInput)
         launcherContainer.addView(openButton)
+        launcherContainer.addView(lookupStatusText)
 
         webView = WebView(this).apply {
             visibility = View.GONE
@@ -221,11 +247,27 @@ class MainActivity : AppCompatActivity() {
         setContentView(root)
     }
 
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus && ::launcherContainer.isInitialized && launcherContainer.visibility == View.VISIBLE) {
+            val clipToken = extractTokenFromClipboard()
+            if (clipToken.isNotEmpty()) {
+                openDriverTripUrl(clipToken)
+            }
+        }
+    }
+
     private fun handleIncomingIntent(intent: Intent?) {
         val dataUri = intent?.data?.toString()
-        val tokenFromIntent = extractToken(dataUri.orEmpty())
+        val tokenFromIntent = extractTrackTokenFromUrlOrMessage(dataUri.orEmpty())
         if (tokenFromIntent.isNotEmpty()) {
             openDriverTripUrl(tokenFromIntent)
+            return
+        }
+
+        val clipToken = extractTokenFromClipboard()
+        if (clipToken.isNotEmpty()) {
+            openDriverTripUrl(clipToken)
             return
         }
 
@@ -239,18 +281,80 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun extractToken(raw: String): String {
+    private fun extractTrackTokenFromUrlOrMessage(raw: String): String {
         val trimmed = raw.trim()
-        if (trimmed.isEmpty()) return ""
         val idx = trimmed.indexOf("/track/")
-        return if (idx >= 0) {
-            trimmed.substring(idx + 7).substringBefore("?").substringBefore("#").trim('/')
-        } else {
-            trimmed.substringBefore("?").trim('/')
+        if (idx < 0) return ""
+        val after = trimmed.substring(idx + 7)
+        val candidate = after.split("?", "#", " ", "\n", "\r", "\t").firstOrNull().orEmpty().trim('/')
+        return if (candidate.length >= 12) candidate else ""
+    }
+
+    private fun extractTokenFromClipboard(): String {
+        return try {
+            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return ""
+            val clip = cm.primaryClip ?: return ""
+            if (clip.itemCount == 0) return ""
+            val text = clip.getItemAt(0)?.coerceToText(this)?.toString().orEmpty()
+            extractTrackTokenFromUrlOrMessage(text)
+        } catch (_: Exception) {
+            ""
+        }
+    }
+
+    private fun lookupAndOpenTrip(query: String) {
+        openButton.isEnabled = false
+        openButton.text = "FINDING YOUR TRIP..."
+        lookupStatusText.visibility = View.GONE
+
+        lookupExecutor.execute {
+            var conn: HttpURLConnection? = null
+            try {
+                val encoded = URLEncoder.encode(query.trim(), "UTF-8")
+                val url = URL("${SafalLocationService.DEFAULT_API_BASE}/tracking/driver-lookup?q=$encoded")
+                conn = (url.openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = 10_000
+                    readTimeout = 10_000
+                }
+                val code = conn.responseCode
+                val body = if (code in 200..299) {
+                    conn.inputStream.bufferedReader().use { it.readText() }
+                } else {
+                    conn.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty()
+                }
+                val json = JSONObject(body.ifBlank { "{}" })
+                val foundToken = json.optString("token", "")
+                val errMsg = json.optString("error", "No active trip found. Check Mobile/Truck Number.")
+
+                runOnUiThread {
+                    openButton.isEnabled = true
+                    openButton.text = "START LIVE TRACKING"
+                    if (code in 200..299 && foundToken.isNotBlank()) {
+                        openDriverTripUrl(foundToken)
+                    } else {
+                        lookupStatusText.text = errMsg
+                        lookupStatusText.visibility = View.VISIBLE
+                    }
+                }
+            } catch (_: Exception) {
+                runOnUiThread {
+                    openButton.isEnabled = true
+                    openButton.text = "START LIVE TRACKING"
+                    lookupStatusText.text = "Network error. Check mobile internet and try again."
+                    lookupStatusText.visibility = View.VISIBLE
+                }
+            } finally {
+                conn?.disconnect()
+            }
         }
     }
 
     private fun openDriverTripUrl(token: String) {
+        getSharedPreferences(SafalLocationService.PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(SafalLocationService.KEY_TOKEN, token)
+            .apply()
         launcherContainer.visibility = View.GONE
         webView.visibility = View.VISIBLE
         webView.loadUrl("https://safalexports.com/track/$token")
@@ -384,6 +488,19 @@ class MainActivity : AppCompatActivity() {
         fun stopForegroundTracking() {
             runOnUiThread {
                 stopForegroundLocationService()
+            }
+        }
+
+        @JavascriptInterface
+        fun clearSavedToken() {
+            runOnUiThread {
+                getSharedPreferences(SafalLocationService.PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit()
+                    .remove(SafalLocationService.KEY_TOKEN)
+                    .apply()
+                stopForegroundLocationService()
+                webView.visibility = View.GONE
+                launcherContainer.visibility = View.VISIBLE
             }
         }
     }
