@@ -289,12 +289,21 @@ export const PurchaseOrdersPage: React.FC<PurchaseOrdersPageProps> = ({
     );
     if (isCreatedByShanker || !isVendorPO) return false;
     const settle = (o as any).settlementDetails;
+    const isSettled = Boolean(settle?.settlementCompleted && Number(settle?.finalBalanceDue || 0) === 0);
+    const isWriteOffOnly =
+      o.status === 'CLOSED' &&
+      (Number(o.closureLossAmount || 0) > 0 || o.closureType === 'WRITE_OFF_BALANCE') &&
+      !isSettled;
+    if (isWriteOffOnly) return false;
     const hasSafalSlips = Boolean(
       (settle?.finalSettlementProofUrls && settle.finalSettlementProofUrls.length > 0) ||
       settle?.finalSettlementProofUrl ||
       settle?.hasSafalSettlementImages
     );
-    return !hasSafalSlips && (o.status === 'CLOSED' || Boolean(settle?.settlementCompleted));
+    return !hasSafalSlips && (
+      isSettled ||
+      (o.status === 'CLOSED' && Number(o.closureLossAmount || 0) === 0 && o.closureType !== 'WRITE_OFF_BALANCE')
+    );
   };
 
   const openCount = orders.filter((o) => {

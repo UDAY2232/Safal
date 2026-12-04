@@ -414,18 +414,19 @@ export const PODetailModal: React.FC<PODetailModalProps> = ({
     (order as any).settlementDetails?.settlementCompleted &&
     Number((order as any).settlementDetails?.finalBalanceDue || 0) === 0
   );
-  const isVendorSettledAwaitingSlips =
-    isVendorPO &&
-    !isCreatedByShanker &&
-    !hasSafalSettlementImages &&
-    (order.status === 'CLOSED' || isSafalSettled);
   // Strict Rule: ONLY Shanker-created POs are closed with write-off loss.
-  // Remaining creators (Vendors): stays Open/Settled until Safal Settlement images are uploaded!
+  // Remaining creators (Vendors): not a loss, it is due awaiting Safal Mandi settlement!
   const isVendorWriteOffOnly =
     !isCreatedByShanker &&
     order.status === 'CLOSED' &&
     (Number(order.closureLossAmount || 0) > 0 || order.closureType === 'WRITE_OFF_BALANCE') &&
     !isSafalSettled;
+  const isVendorSettledAwaitingSlips =
+    isVendorPO &&
+    !isCreatedByShanker &&
+    !isVendorWriteOffOnly &&
+    !hasSafalSettlementImages &&
+    (isSafalSettled || (order.status === 'CLOSED' && Number(order.closureLossAmount || 0) === 0 && order.closureType !== 'WRITE_OFF_BALANCE'));
   const effectiveStatus = isRejected
     ? 'REJECTED'
     : isVendorWriteOffOnly || isVendorSettledAwaitingSlips
