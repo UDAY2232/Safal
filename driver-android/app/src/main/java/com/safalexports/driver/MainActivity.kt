@@ -12,6 +12,8 @@ import android.graphics.Typeface
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
+import android.provider.Settings
 import android.text.InputType
 import android.view.Gravity
 import android.view.View
@@ -50,6 +52,7 @@ class MainActivity : AppCompatActivity() {
     private var pendingToken: String? = null
     private var pendingApiBase: String = SafalLocationService.DEFAULT_API_BASE
     private var bgPromptShown: Boolean = false
+    private var batteryPromptShown: Boolean = false
     private val lookupExecutor = Executors.newSingleThreadExecutor()
 
     private val fileChooserLauncher = registerForActivityResult(
@@ -81,6 +84,7 @@ class MainActivity : AppCompatActivity() {
     ) {
         notifyWebPermissionState()
         pendingToken?.let { startForegroundLocationService(it, pendingApiBase) }
+        promptBatteryOptimizationIfNeeded()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -95,6 +99,15 @@ class MainActivity : AppCompatActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         handleIncomingIntent(intent)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        val prefs = getSharedPreferences(SafalLocationService.PREFS_NAME, Context.MODE_PRIVATE)
+        val savedToken = prefs.getString(SafalLocationService.KEY_TOKEN, "").orEmpty()
+        if (savedToken.isNotEmpty() && hasLocationPermissionInternal()) {
+            startForegroundLocationService(savedToken, SafalLocationService.DEFAULT_API_BASE)
+        }
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -355,6 +368,11 @@ class MainActivity : AppCompatActivity() {
             .edit()
             .putString(SafalLocationService.KEY_TOKEN, token)
             .apply()
+        pendingToken = token
+        if (hasLocationPermissionInternal()) {
+            startForegroundLocationService(token, SafalLocationService.DEFAULT_API_BASE)
+            promptBatteryOptimizationIfNeeded()
+        }
         launcherContainer.visibility = View.GONE
         webView.visibility = View.VISIBLE
         webView.loadUrl("https://safalexports.com/track/$token")
@@ -408,8 +426,26 @@ class MainActivity : AppCompatActivity() {
             .setPositiveButton("Allow All Time") { _, _ ->
                 bgLocationLauncher.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
             }
-            .setNegativeButton("Later", null)
+            .setNegativeButton("Later") { _, _ ->
+                promptBatteryOptimizationIfNeeded()
+            }
             .show()
+    }
+
+    @SuppressLint("BatteryLife")
+    private fun promptBatteryOptimizationIfNeeded() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return
+        if (batteryPromptShown) return
+        val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return
+        if (pm.isIgnoringBatteryOptimizations(packageName)) return
+        batteryPromptShown = true
+
+        try {
+            val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+                data = Uri.parse("package:$packageName")
+            }
+            startActivity(intent)
+        } catch (_: Exception) {}
     }
 
     private fun requestBasePermissions(forceAllTimePrompt: Boolean = false) {

@@ -1146,11 +1146,22 @@ export async function driverPingGPS(req: Request, res: Response) {
     });
     const nAccuracy = Number(accuracy) || 10;
     const nTemp = temperature !== undefined ? Number(temperature) : (trip.temperature || 4.0);
+    const distFromPrevKm =
+      trip.currentLat && trip.currentLng
+        ? calculateHaversineKm(trip.currentLat, trip.currentLng, nLat, nLng)
+        : 1;
 
-    // Reject coarse cell-tower/Wi-Fi drift (> 90m) when a recent accurate fix exists
+    // Reject coarse local drift (> 90m accuracy within < 350m) when a recent accurate fix exists; allow real highway progression >= 350m
     const lastPingAgeMs = trip.lastPingAt ? nowTime.getTime() - new Date(trip.lastPingAt).getTime() : Infinity;
     const prevAcc = Number(trip.currentAccuracy || 20);
-    if (trip.currentLat && trip.currentLng && nAccuracy > 90 && prevAcc <= 65 && lastPingAgeMs < 5 * 60 * 1000) {
+    if (
+      trip.currentLat &&
+      trip.currentLng &&
+      nAccuracy > 90 &&
+      distFromPrevKm < 0.35 &&
+      prevAcc <= 65 &&
+      lastPingAgeMs < 5 * 60 * 1000
+    ) {
       return res.json({
         success: true,
         ignoredCoarseJump: true,
@@ -1162,10 +1173,6 @@ export async function driverPingGPS(req: Request, res: Response) {
     }
 
     // Save high-accuracy, real movement points to trail history (skip noisy indoor/network zig-zags)
-    const distFromPrevKm =
-      trip.currentLat && trip.currentLng
-        ? calculateHaversineKm(trip.currentLat, trip.currentLng, nLat, nLng)
-        : 1;
     const dtSeconds = trip.lastPingAt ? Math.max(1, (nowTime.getTime() - new Date(trip.lastPingAt).getTime()) / 1000) : 60;
     const impliedKmH = (distFromPrevKm / dtSeconds) * 3600;
     if (nAccuracy <= 65 && distFromPrevKm >= 0.03 && !(dtSeconds < 120 && impliedKmH > 160)) {

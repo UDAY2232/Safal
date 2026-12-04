@@ -1,6 +1,7 @@
 package com.safalexports.driver
 
 import android.Manifest
+import android.app.AlarmManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -22,10 +23,14 @@ import android.os.Looper
 import android.os.PowerManager
 import androidx.core.app.ActivityCompat
 import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 import org.json.JSONObject
 import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URL
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.concurrent.Executors
 
 class SafalLocationService : Service() {
@@ -33,8 +38,10 @@ class SafalLocationService : Service() {
     companion object {
         const val CHANNEL_ID = "safal_driver_tracking"
         const val NOTIFICATION_ID = 7001
+        const val ALARM_REQUEST_CODE = 7002
         const val ACTION_START = "com.safalexports.driver.ACTION_START"
         const val ACTION_STOP = "com.safalexports.driver.ACTION_STOP"
+        const val ACTION_HEARTBEAT = "com.safalexports.driver.ACTION_HEARTBEAT"
         const val EXTRA_TOKEN = "extra_token"
         const val EXTRA_API_BASE = "extra_api_base"
         const val PREFS_NAME = "safal_driver_prefs"
@@ -51,11 +58,16 @@ class SafalLocationService : Service() {
     private var activeToken: String = ""
     private var activeApiBase: String = DEFAULT_API_BASE
     private var lastBestLocation: Location? = null
+    private var lastFixReceivedAtMs: Long = 0L
     private var lastSentAtMs: Long = 0L
+    private var consecutiveInvalidCount: Int = 0
+    private var listenersStarted: Boolean = false
 
     private val locationListener = object : LocationListener {
         override fun onLocationChanged(location: Location) {
+            if (!shouldAcceptCandidate(location)) return
             lastBestLocation = location
+            lastFixReceivedAtMs = System.currentTimeMillis()
             sendLocationPing(location)
         }
 
@@ -67,11 +79,8 @@ class SafalLocationService : Service() {
     private val heartbeatRunnable = object : Runnable {
         override fun run() {
             if (activeToken.isNotBlank()) {
-                val loc = lastBestLocation ?: getLastKnownBestLocation()
-                if (loc != null && System.currentTimeMillis() - lastSentAtMs >= 10_000L) {
-                    sendLocationPing(loc)
-                }
-                heartbeatHandler.postDelayed(this, 12_000L)
+                performHeartbeatTick()
+                heartbeatHandler.postDelayed(this, 15_000L)
             }
         }
     }
@@ -89,12 +98,18 @@ class SafalLocationService : Service() {
         val tokenFromIntent = intent?.getStringExtra(EXTRA_TOKEN)?.trim().orEmpty()
         val apiFromIntent = intent?.getStringExtra(EXTRA_API_BASE)?.trim().orEmpty()
 
-        activeToken = if (tokenFromIntent.isNotEmpty()) tokenFromIntent else prefs.getString(KEY_TOKEN, "").orEmpty()
+        val nextToken = if (tokenFromIntent.isNotEmpty()) tokenFromIntent else prefs.getString(KEY_TOKEN, "").orEmpty()
+        val tokenChanged = nextToken.isNotEmpty() && nextToken != activeToken
+        activeToken = nextToken
         activeApiBase = if (apiFromIntent.isNotEmpty()) apiFromIntent else prefs.getString(KEY_API_BASE, DEFAULT_API_BASE).orEmpty()
 
         if (activeToken.isEmpty()) {
             stopSelf()
             return START_NOT_STICKY
+        }
+
+        if (tokenChanged) {
+            consecutiveInvalidCount = 0
         }
 
         prefs.edit()
@@ -111,11 +126,126 @@ class SafalLocationService : Service() {
         }
 
         acquireWakeLock()
-        startLocationUpdates()
-        heartbeatHandler.removeCallbacks(heartbeatRunnable)
-        heartbeatHandler.postDelayed(heartbeatRunnable, 12_000L)
 
+        if (intent?.action == ACTION_HEARTBEAT && listenersStarted) {
+            performHeartbeatTick()
+        } else {
+            startLocationUpdates()
+            heartbeatHandler.removeCallbacks(heartbeatRunnable)
+            heartbeatHandler.postDelayed(heartbeatRunnable, 15_000L)
+        }
+
+        scheduleDozeAlarm()
         return START_STICKY
+    }
+
+    private fun shouldAcceptCandidate(candidate: Location): Boolean {
+        val current = lastBestLocation ?: return true
+        val now = System.currentTimeMillis()
+        val currentAgeMs = now - lastFixReceivedAtMs
+        val candidateProvider = candidate.provider.orEmpty().lowercase(Locale.ROOT)
+        val currentProvider = current.provider.orEmpty().lowercase(Locale.ROOT)
+        val candidateAcc = if (candidate.hasAccuracy()) candidate.accuracy else 999f
+        val currentAcc = if (current.hasAccuracy()) current.accuracy else 999f
+
+        // Never let a coarse network fix replace a recent accurate GPS/Fused fix
+        if (candidateProvider == LocationManager.NETWORK_PROVIDER &&
+            (currentProvider == LocationManager.GPS_PROVIDER || currentProvider == "fused") &&
+            currentAgeMs < 60_000L &&
+            currentAcc <= 60f &&
+            candidateAcc > 70f
+        ) {
+            return false
+        }
+        return true
+    }
+
+    private fun performHeartbeatTick() {
+        val now = System.currentTimeMillis()
+        // If passive listeners haven't given a fresh fix in > 18s (screen off / Doze), actively trigger a single GPS fix
+        if (now - lastFixReceivedAtMs > 18_000L) {
+            requestFreshSingleFix()
+        }
+        val loc = lastBestLocation ?: getLastKnownBestLocation()
+        if (loc != null && now - lastSentAtMs >= 14_000L) {
+            sendLocationPing(loc)
+        }
+    }
+
+    private fun requestFreshSingleFix() {
+        val lm = locationManager ?: (getSystemService(Context.LOCATION_SERVICE) as? LocationManager) ?: return
+        val hasFine = ActivityCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        val hasCoarse = ActivityCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        if (!hasFine && !hasCoarse) return
+
+        val preferredProvider = when {
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && lm.isProviderEnabled(LocationManager.FUSED_PROVIDER) -> LocationManager.FUSED_PROVIDER
+            lm.isProviderEnabled(LocationManager.GPS_PROVIDER) -> LocationManager.GPS_PROVIDER
+            lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER) -> LocationManager.NETWORK_PROVIDER
+            else -> return
+        }
+
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                lm.getCurrentLocation(preferredProvider, null, ContextCompat.getMainExecutor(this)) { loc ->
+                    if (loc != null && shouldAcceptCandidate(loc)) {
+                        lastBestLocation = loc
+                        lastFixReceivedAtMs = System.currentTimeMillis()
+                        sendLocationPing(loc)
+                    }
+                }
+            } else {
+                @Suppress("DEPRECATION")
+                lm.requestSingleUpdate(preferredProvider, object : LocationListener {
+                    override fun onLocationChanged(location: Location) {
+                        if (shouldAcceptCandidate(location)) {
+                            lastBestLocation = location
+                            lastFixReceivedAtMs = System.currentTimeMillis()
+                            sendLocationPing(location)
+                        }
+                    }
+                    override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) {}
+                    override fun onProviderEnabled(provider: String) {}
+                    override fun onProviderDisabled(provider: String) {}
+                }, Looper.getMainLooper())
+            }
+        } catch (_: Exception) {}
+    }
+
+    private fun scheduleDozeAlarm() {
+        try {
+            val am = getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+            val pi = buildHeartbeatPendingIntent()
+            val triggerAt = System.currentTimeMillis() + 30_000L
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi)
+            } else {
+                am.set(AlarmManager.RTC_WAKEUP, triggerAt, pi)
+            }
+        } catch (_: Exception) {}
+    }
+
+    private fun cancelDozeAlarm() {
+        try {
+            val am = getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+            am.cancel(buildHeartbeatPendingIntent())
+        } catch (_: Exception) {}
+    }
+
+    private fun buildHeartbeatPendingIntent(): PendingIntent {
+        val intent = Intent(this, SafalLocationService::class.java).apply {
+            action = ACTION_HEARTBEAT
+        }
+        val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        } else {
+            PendingIntent.FLAG_UPDATE_CURRENT
+        }
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            PendingIntent.getForegroundService(this, ALARM_REQUEST_CODE, intent, flags)
+        } else {
+            PendingIntent.getService(this, ALARM_REQUEST_CODE, intent, flags)
+        }
     }
 
     private fun acquireWakeLock() {
@@ -156,15 +286,21 @@ class SafalLocationService : Service() {
         )
 
         for (provider in providers) {
+            val minDist = if (provider == LocationManager.NETWORK_PROVIDER) 60f else 5f
+            val minTime = if (provider == LocationManager.NETWORK_PROVIDER) 30_000L else 6_000L
             try {
-                lm.requestLocationUpdates(provider, 8_000L, 10f, locationListener, Looper.getMainLooper())
+                lm.requestLocationUpdates(provider, minTime, minDist, locationListener, Looper.getMainLooper())
             } catch (_: Exception) {}
         }
 
+        listenersStarted = true
+
         getLastKnownBestLocation()?.let {
             lastBestLocation = it
+            lastFixReceivedAtMs = System.currentTimeMillis()
             sendLocationPing(it)
         }
+        requestFreshSingleFix()
     }
 
     private fun getLastKnownBestLocation(): Location? {
@@ -177,8 +313,15 @@ class SafalLocationService : Service() {
         for (p in lm.getProviders(true)) {
             try {
                 val candidate = lm.getLastKnownLocation(p) ?: continue
-                if (best == null || candidate.time > best.time) {
+                if (best == null) {
                     best = candidate
+                } else {
+                    val timeDiff = candidate.time - best.time
+                    val candidateAcc = if (candidate.hasAccuracy()) candidate.accuracy else 999f
+                    val bestAcc = if (best.hasAccuracy()) best.accuracy else 999f
+                    if (timeDiff > 30_000L || (timeDiff > -15_000L && candidateAcc < bestAcc)) {
+                        best = candidate
+                    }
                 }
             } catch (_: Exception) {}
         }
@@ -235,10 +378,18 @@ class SafalLocationService : Service() {
                     writer.flush()
                 }
                 val code = conn.responseCode
-                if (code == 403 || code == 404) {
-                    // Link revoked or expired -> stop background service cleanly
-                    stopTrackingCleanly()
-                    stopSelf()
+                if (code in 200..299) {
+                    consecutiveInvalidCount = 0
+                    val timeStr = SimpleDateFormat("hh:mm:ss a", Locale.getDefault()).format(Date())
+                    val accStr = if (location.hasAccuracy()) "±${location.accuracy.toInt()}m" else "GPS"
+                    updateNotificationText("Live GPS Active ($accStr) • Sent $timeStr")
+                } else if (code == 403 || code == 404) {
+                    consecutiveInvalidCount++
+                    // Only permanently stop after 5 consecutive confirmed revocations (~75s) so temporary shifts/restores don't wipe token
+                    if (consecutiveInvalidCount >= 5) {
+                        stopTrackingCleanly()
+                        stopSelf()
+                    }
                 }
             } catch (_: Exception) {
                 // Keep service running on transient mobile network drop; next interval retries
@@ -248,8 +399,17 @@ class SafalLocationService : Service() {
         }
     }
 
+    private fun updateNotificationText(text: String) {
+        try {
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            nm.notify(NOTIFICATION_ID, buildNotification(text))
+        } catch (_: Exception) {}
+    }
+
     private fun stopTrackingCleanly() {
+        listenersStarted = false
         heartbeatHandler.removeCallbacks(heartbeatRunnable)
+        cancelDozeAlarm()
         try {
             locationManager?.removeUpdates(locationListener)
         } catch (_: Exception) {}
@@ -258,7 +418,16 @@ class SafalLocationService : Service() {
         activeToken = ""
     }
 
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        // Re-schedule heartbeat alarm if user swipes the app away from Recents while trip is active
+        if (activeToken.isNotBlank()) {
+            scheduleDozeAlarm()
+        }
+        super.onTaskRemoved(rootIntent)
+    }
+
     override fun onDestroy() {
+        listenersStarted = false
         heartbeatHandler.removeCallbacks(heartbeatRunnable)
         try {
             locationManager?.removeUpdates(locationListener)
