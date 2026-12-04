@@ -1928,11 +1928,52 @@ export async function settleVendorBalance(req: AuthRequest, res: Response) {
       Boolean(po.vendorProfileId) ||
       Boolean(po.supplier?.supplierCode?.startsWith('VND'));
 
-    // Exact 5% Admin Share & 1% APMC Mandi Cess for Vendor POs (0% for direct Admin POs unless overridden)
-    const adminShareAmount = isVendorPO ? Math.round(grandTotal * 0.05) : 0;
-    const apmcShareAmount = isVendorPO ? Math.round(grandTotal * 0.01) : 0;
-    const totalDeductions = adminShareAmount + apmcShareAmount;
-    const netVendorPayable = Math.max(0, grandTotal - totalDeductions);
+    // Lotwise / Manual Sales Statement realization & charges (matching Lotwise Sales Statement)
+    let lotwiseSalesItems: any[] | undefined = undefined;
+    if (req.body.lotwiseSalesItems) {
+      try {
+        const parsedLots = typeof req.body.lotwiseSalesItems === 'string'
+          ? JSON.parse(req.body.lotwiseSalesItems)
+          : req.body.lotwiseSalesItems;
+        if (Array.isArray(parsedLots) && parsedLots.length > 0) {
+          lotwiseSalesItems = parsedLots;
+        }
+      } catch {}
+    }
+
+    const itemsSumBoxes = po.items?.reduce((sum: number, it: any) => sum + (Number(it.quantity) || 0), 0) || 0;
+    const totalBoxes = req.body.totalBoxes !== undefined && String(req.body.totalBoxes).trim() !== ''
+      ? Math.max(0, Number(req.body.totalBoxes) || 0)
+      : (lotwiseSalesItems ? lotwiseSalesItems.reduce((s, r) => s + (Number(r.boxes) || 0), 0) : itemsSumBoxes);
+
+    const totalSaleValue = req.body.totalSaleValue !== undefined && String(req.body.totalSaleValue).trim() !== ''
+      ? Math.max(0, Number(req.body.totalSaleValue) || 0)
+      : (lotwiseSalesItems ? lotwiseSalesItems.reduce((s, r) => s + (Number(r.amount) || 0), 0) : grandTotal);
+
+    const hasCustomSafal = req.body.adminShareAmount !== undefined && String(req.body.adminShareAmount).trim() !== '';
+    const hasCustomApmc = req.body.apmcShareAmount !== undefined && String(req.body.apmcShareAmount).trim() !== '';
+    const adminShareAmount = hasCustomSafal
+      ? Math.max(0, Number(req.body.adminShareAmount) || 0)
+      : (isVendorPO ? Math.round(totalSaleValue * 0.05) : 0);
+    const apmcShareAmount = hasCustomApmc
+      ? Math.max(0, Number(req.body.apmcShareAmount) || 0)
+      : (isVendorPO ? Math.round(totalSaleValue * 0.01) : 0);
+
+    const transportRatePerBox = req.body.transportRatePerBox !== undefined && String(req.body.transportRatePerBox).trim() !== ''
+      ? Math.max(0, Number(req.body.transportRatePerBox) || 0)
+      : 0;
+    const transportationCost = req.body.transportationCost !== undefined && String(req.body.transportationCost).trim() !== ''
+      ? Math.max(0, Number(req.body.transportationCost) || 0)
+      : Math.round(totalBoxes * transportRatePerBox);
+    const insuranceCost = req.body.insuranceCost !== undefined && String(req.body.insuranceCost).trim() !== ''
+      ? Math.max(0, Number(req.body.insuranceCost) || 0)
+      : 0;
+    const otherDeductions = req.body.otherDeductions !== undefined && String(req.body.otherDeductions).trim() !== ''
+      ? Math.max(0, Number(req.body.otherDeductions) || 0)
+      : 0;
+
+    const totalDeductions = adminShareAmount + apmcShareAmount + transportationCost + insuranceCost + otherDeductions;
+    const netVendorPayable = Math.max(0, totalSaleValue - totalDeductions);
     const finalBalanceDue = Math.max(0, netVendorPayable - advanceAmount);
     const closePO = req.body.closePO === undefined ? true : String(req.body.closePO) !== 'false';
     const hasExplicitPaid = rawFinalPaid !== undefined && rawFinalPaid !== null && String(rawFinalPaid).trim() !== '';
@@ -1979,22 +2020,31 @@ export async function settleVendorBalance(req: AuthRequest, res: Response) {
     const settlementPayload = {
       settlementCompleted: isFullySettled,
       grossConsignmentTotal: grandTotal,
-      adminSharePercent: 5,
+      totalSaleValue,
+      totalBoxes,
+      adminSharePercent: totalSaleValue > 0 ? Math.round((adminShareAmount / totalSaleValue) * 10000) / 100 : 5,
       adminShareAmount,
-      apmcSharePercent: 1,
+      apmcSharePercent: totalSaleValue > 0 ? Math.round((apmcShareAmount / totalSaleValue) * 10000) / 100 : 1,
       apmcShareAmount,
+      transportRatePerBox,
+      transportationCost,
+      insuranceCost,
+      otherDeductions,
       totalMandiDeductions: totalDeductions,
       netVendorPayable,
+      lotwiseSalesItems,
       advanceAlreadyPaid: advanceAmount,
       finalBalanceDue: remainingBalanceDue,
       finalBalancePaid,
       finalPaymentDate: payDate,
       finalPaymentMode: paymentMode,
-      finalPaymentUtr: utrNumber || `RTGS-${Date.now()}`,
+      finalPaymentUtr: utrNumber || `MANUAL-${Date.now()}`,
       finalSettlingHub: hubName,
       finalSettlementProofUrl: settlementProofUrl,
       finalSettlementProofUrls: allProofUrls,
-      finalSettlementNotes: notes || `Settled by ${hubName} with 5% Admin Share & 1% APMC Mandi Cess`,
+      finalSettlementNotes:
+        notes ||
+        `Lotwise Sale: ₹${totalSaleValue.toLocaleString('en-IN')} (${totalBoxes} Boxes) • Deductions: ₹${totalDeductions.toLocaleString('en-IN')} • Net Payable: ₹${netVendorPayable.toLocaleString('en-IN')}`,
       settledAt: new Date().toISOString(),
       settledBy: req.user.name,
       vendorRealizedGain: netVendorPayable,

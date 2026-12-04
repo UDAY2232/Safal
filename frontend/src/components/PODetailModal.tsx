@@ -86,8 +86,18 @@ export const PODetailModal: React.FC<PODetailModalProps> = ({
   const [editClosedCorrectionReason, setEditClosedCorrectionReason] = useState('');
   const [editClosedError, setEditClosedError] = useState('');
 
-  // Manual Safal Settlement & Close PO Modal State
+  // Manual Safal Settlement & Close PO Modal State (Lotwise Sales Statement fields)
   const [showSafalSettleModal, setShowSafalSettleModal] = useState(false);
+  const [safalSaleValue, setSafalSaleValue] = useState('');
+  const [safalTotalBoxes, setSafalTotalBoxes] = useState('');
+  const [safalApmcComm, setSafalApmcComm] = useState('');
+  const [safalPlatformComm, setSafalPlatformComm] = useState('');
+  const [safalTransportRate, setSafalTransportRate] = useState('');
+  const [safalTransportCost, setSafalTransportCost] = useState('');
+  const [safalInsuranceCost, setSafalInsuranceCost] = useState('');
+  const [safalOtherCost, setSafalOtherCost] = useState('0');
+  const [safalLotwiseRows, setSafalLotwiseRows] = useState<Array<{ itemGrade: string; boxes: string; ratePerBox: string }>>([]);
+  const [showLotwiseEditor, setShowLotwiseEditor] = useState(false);
   const [safalSettlePaid, setSafalSettlePaid] = useState('');
   const [safalSettleMode, setSafalSettleMode] = useState('Bank Transfer (RTGS / NEFT)');
   const [safalSettleUtr, setSafalSettleUtr] = useState('');
@@ -95,7 +105,7 @@ export const PODetailModal: React.FC<PODetailModalProps> = ({
   const [safalSettleDate, setSafalSettleDate] = useState(() => new Date().toISOString().split('T')[0]);
   const [safalSettleNotes, setSafalSettleNotes] = useState('');
   const [safalSettleClosePO, setSafalSettleClosePO] = useState(true);
-  const [safalSettleSlipFile, setSafalSettleSlipFile] = useState<File | null>(null);
+  const [safalSettleSlipFiles, setSafalSettleSlipFiles] = useState<File[]>([]);
   const [isSubmittingSafalSettle, setIsSubmittingSafalSettle] = useState(false);
 
   // Editable items state
@@ -317,38 +327,132 @@ export const PODetailModal: React.FC<PODetailModalProps> = ({
     setShowClosureModal(true);
   };
 
-  const handleOpenSafalSettleModal = () => {
-    const safalC = isVendorPO ? Math.round(grandTotal * 0.05) : 0;
-    const apmcC = isVendorPO ? Math.round(grandTotal * 0.01) : 0;
-    const netPay = Math.max(0, grandTotal - (safalC + apmcC));
-    const defaultAdv = adv > 0 ? adv : (isVendorPO ? Math.round(grandTotal * 0.70) : 0);
-    const defaultBalDue = Math.max(0, netPay - defaultAdv);
+  const computeSafalNetPayable = (
+    saleVal: number,
+    apmcVal: number,
+    safalVal: number,
+    transVal: number,
+    insVal: number,
+    otherVal: number
+  ) => {
+    const deductions = apmcVal + safalVal + transVal + insVal + otherVal;
+    const netPay = Math.max(0, saleVal - deductions);
+    const paidAdv = adv > 0 ? adv : (isVendorPO ? Math.round(grandTotal * 0.70) : 0);
+    const bal = Math.max(0, netPay - paidAdv);
+    return { deductions, netPay, paidAdv, bal };
+  };
 
-    setSafalSettlePaid(String(defaultBalDue));
+  const handleOpenSafalSettleModal = () => {
+    const existingSettle = (order as any).settlementDetails || {};
+    const itemBoxes = (order.items || []).reduce((sum: number, it: any) => sum + (Number(it.quantity) || 0), 0);
+    const initSale = Number(existingSettle.totalSaleValue ?? grandTotal);
+    const initBoxes = Number(existingSettle.totalBoxes ?? itemBoxes);
+    const initSafal = existingSettle.adminShareAmount !== undefined
+      ? Number(existingSettle.adminShareAmount)
+      : (isVendorPO ? Math.round(initSale * 0.05) : 0);
+    const initApmc = existingSettle.apmcShareAmount !== undefined
+      ? Number(existingSettle.apmcShareAmount)
+      : (isVendorPO ? Math.round(initSale * 0.01) : 0);
+    const initTransRate = Number(existingSettle.transportRatePerBox || 0);
+    const initTransCost = Number(existingSettle.transportationCost || 0);
+    const initIns = Number(existingSettle.insuranceCost || 0);
+    const initOther = Number(existingSettle.otherDeductions || 0);
+
+    const { bal } = computeSafalNetPayable(initSale, initApmc, initSafal, initTransCost, initIns, initOther);
+
+    setSafalSaleValue(String(initSale));
+    setSafalTotalBoxes(String(initBoxes));
+    setSafalApmcComm(String(initApmc));
+    setSafalPlatformComm(String(initSafal));
+    setSafalTransportRate(initTransRate ? String(initTransRate) : '');
+    setSafalTransportCost(String(initTransCost));
+    setSafalInsuranceCost(String(initIns));
+    setSafalOtherCost(String(initOther));
+    setSafalLotwiseRows(
+      Array.isArray(existingSettle.lotwiseSalesItems) && existingSettle.lotwiseSalesItems.length > 0
+        ? existingSettle.lotwiseSalesItems.map((r: any) => ({
+            itemGrade: String(r.itemGrade || ''),
+            boxes: String(r.boxes || 0),
+            ratePerBox: String(r.ratePerBox || 0),
+          }))
+        : []
+    );
+    setShowLotwiseEditor(false);
+    setSafalSettlePaid(String(bal));
     setSafalSettleMode('Bank Transfer (RTGS / NEFT)');
     setSafalSettleUtr('');
     setSafalSettleHub(order.orderPersonPlace || 'Warangal Hub');
     setSafalSettleDate(new Date().toISOString().split('T')[0]);
     setSafalSettleNotes(
       isVendorPO
-        ? `Manual Safal Settlement closed after 5% SAFAL Share & 1% APMC Cess`
-        : `Manual Safal Settlement & PO Closure`
+        ? 'Lotwise Sales Statement & Manual Safal Settlement'
+        : 'Manual Safal Settlement & PO Closure'
     );
     setSafalSettleClosePO(true);
-    setSafalSettleSlipFile(null);
+    setSafalSettleSlipFiles([]);
     setShowSafalSettleModal(true);
+  };
+
+  const applySafalSaleOrDeductionChange = (overrides: {
+    sale?: number;
+    boxes?: number;
+    apmc?: number;
+    safal?: number;
+    tRate?: number | null;
+    tCost?: number;
+    ins?: number;
+    other?: number;
+    autoRecomputeComm?: boolean;
+  }) => {
+    const nextSale = overrides.sale ?? (Number(safalSaleValue) || 0);
+    const nextBoxes = overrides.boxes ?? (Number(safalTotalBoxes) || 0);
+    const nextApmc = overrides.autoRecomputeComm
+      ? (isVendorPO ? Math.round(nextSale * 0.01) : 0)
+      : (overrides.apmc ?? (Number(safalApmcComm) || 0));
+    const nextSafal = overrides.autoRecomputeComm
+      ? (isVendorPO ? Math.round(nextSale * 0.05) : 0)
+      : (overrides.safal ?? (Number(safalPlatformComm) || 0));
+    const nextTrans = overrides.tCost !== undefined
+      ? overrides.tCost
+      : (overrides.tRate !== undefined && overrides.tRate !== null
+          ? Math.round(nextBoxes * overrides.tRate)
+          : (Number(safalTransportCost) || 0));
+    const nextIns = overrides.ins ?? (Number(safalInsuranceCost) || 0);
+    const nextOther = overrides.other ?? (Number(safalOtherCost) || 0);
+
+    if (overrides.autoRecomputeComm) {
+      setSafalApmcComm(String(nextApmc));
+      setSafalPlatformComm(String(nextSafal));
+    }
+    if (overrides.tCost !== undefined || (overrides.tRate !== undefined && overrides.tRate !== null)) {
+      setSafalTransportCost(String(nextTrans));
+    }
+    const { bal } = computeSafalNetPayable(nextSale, nextApmc, nextSafal, nextTrans, nextIns, nextOther);
+    setSafalSettlePaid(String(bal));
   };
 
   const handleSubmitSafalSettlement = async (e: React.FormEvent) => {
     e.preventDefault();
+    const saleNum = Number(safalSaleValue);
+    const boxesNum = Number(safalTotalBoxes) || 0;
     const paidNum = Number(safalSettlePaid);
-    if (isNaN(paidNum) || paidNum < 0) {
-      onNotify('Please enter a valid non-negative settlement amount.');
+    if (isNaN(saleNum) || saleNum < 0 || isNaN(paidNum) || paidNum < 0) {
+      onNotify('Please enter valid non-negative sale and settlement amounts.');
       return;
     }
     try {
       setIsSubmittingSafalSettle(true);
       const fd = new FormData();
+      fd.append('totalSaleValue', String(saleNum));
+      fd.append('totalBoxes', String(boxesNum));
+      fd.append('apmcShareAmount', String(Number(safalApmcComm) || 0));
+      fd.append('adminShareAmount', String(Number(safalPlatformComm) || 0));
+      if (safalTransportRate.trim() !== '') {
+        fd.append('transportRatePerBox', String(Number(safalTransportRate) || 0));
+      }
+      fd.append('transportationCost', String(Number(safalTransportCost) || 0));
+      fd.append('insuranceCost', String(Number(safalInsuranceCost) || 0));
+      fd.append('otherDeductions', String(Number(safalOtherCost) || 0));
       fd.append('finalBalancePaid', String(paidNum));
       fd.append('paymentMode', safalSettleMode);
       fd.append('utrNumber', safalSettleUtr.trim() || `MANUAL-SETTLE-${Date.now()}`);
@@ -356,12 +460,25 @@ export const PODetailModal: React.FC<PODetailModalProps> = ({
       fd.append('paymentDate', safalSettleDate);
       fd.append('notes', safalSettleNotes.trim() || 'Manual Safal Settlement');
       fd.append('closePO', String(safalSettleClosePO));
-      if (safalSettleSlipFile) {
-        fd.append('settlementProof', safalSettleSlipFile);
+
+      const validLots = safalLotwiseRows
+        .filter((r) => r.itemGrade.trim() || Number(r.boxes) > 0)
+        .map((r) => ({
+          itemGrade: r.itemGrade.trim() || 'Produce Lot',
+          boxes: Number(r.boxes) || 0,
+          ratePerBox: Number(r.ratePerBox) || 0,
+          amount: Math.round((Number(r.boxes) || 0) * (Number(r.ratePerBox) || 0)),
+        }));
+      if (validLots.length > 0) {
+        fd.append('lotwiseSalesItems', JSON.stringify(validLots));
+      }
+
+      for (const file of safalSettleSlipFiles) {
+        fd.append('settlementProof', file);
       }
 
       await api.settleVendorBalance(order.id, fd);
-      onNotify(`PO ${order.poNumber} settled manually${safalSettleClosePO ? ' and CLOSED ✓' : ''}!`);
+      onNotify(`Lotwise Statement & Safal Settlement saved for ${order.poNumber}${safalSettleClosePO ? ' (CLOSED ✓)' : ''}!`);
       setShowSafalSettleModal(false);
       onRefresh();
       onClose();
@@ -1283,18 +1400,29 @@ export const PODetailModal: React.FC<PODetailModalProps> = ({
             }
 
             if (isVendorPO) {
-              const safalComm = order.safalCommissionAmount !== undefined && order.safalCommissionAmount !== null
-                ? Number(order.safalCommissionAmount)
-                : Math.round(grandTotal * 0.05);
-              const apmcComm = order.apmcCommissionAmount !== undefined && order.apmcCommissionAmount !== null
-                ? Number(order.apmcCommissionAmount)
-                : Math.round(grandTotal * 0.01);
-              const totalComm = order.totalCommissionAmount !== undefined && order.totalCommissionAmount !== null
-                ? Number(order.totalCommissionAmount)
-                : (safalComm + apmcComm);
-              const netPayable = order.netPayableAmount !== undefined && order.netPayableAmount !== null
-                ? Number(order.netPayableAmount)
-                : Math.max(0, grandTotal - totalComm);
+              const realizedSaleTotal = Number(settle?.totalSaleValue ?? grandTotal);
+              const safalComm = settle?.adminShareAmount !== undefined
+                ? Number(settle.adminShareAmount)
+                : (order.safalCommissionAmount !== undefined && order.safalCommissionAmount !== null
+                    ? Number(order.safalCommissionAmount)
+                    : Math.round(realizedSaleTotal * 0.05));
+              const apmcComm = settle?.apmcShareAmount !== undefined
+                ? Number(settle.apmcShareAmount)
+                : (order.apmcCommissionAmount !== undefined && order.apmcCommissionAmount !== null
+                    ? Number(order.apmcCommissionAmount)
+                    : Math.round(realizedSaleTotal * 0.01));
+              const transCost = Number(settle?.transportationCost || 0);
+              const transRate = Number(settle?.transportRatePerBox || 0);
+              const insCost = Number(settle?.insuranceCost || 0);
+              const otherCost = Number(settle?.otherDeductions || 0);
+              const totalComm = settle?.totalMandiDeductions !== undefined
+                ? Number(settle.totalMandiDeductions)
+                : (safalComm + apmcComm + transCost + insCost + otherCost);
+              const netPayable = settle?.netVendorPayable !== undefined
+                ? Number(settle.netVendorPayable)
+                : Math.max(0, realizedSaleTotal - totalComm);
+              const realizedBoxes = Number(settle?.totalBoxes || 0);
+              const lotRows: any[] = Array.isArray(settle?.lotwiseSalesItems) ? settle.lotwiseSalesItems : [];
 
               return (
                 <div className="rounded-2xl border-2 border-emerald-300 bg-gradient-to-b from-emerald-50/50 to-white overflow-hidden shadow-xs space-y-3 p-4">
@@ -1326,14 +1454,22 @@ export const PODetailModal: React.FC<PODetailModalProps> = ({
                   </div>
 
                   <div className="space-y-2 text-xs">
-                    {/* 1. PO Base Amount */}
+                    {/* 1. Realized Total Sale Value / PO Base */}
                     <div className="flex items-center justify-between py-1 border-b border-gray-100">
                       <div>
-                        <span className="text-gray-700 font-bold block">1. PO Base Amount (Gross Consignment Value)</span>
-                        <span className="text-[10px] text-gray-500">Eligible procurement base value before commission</span>
+                        <span className="text-gray-700 font-bold block">
+                          {settle?.totalSaleValue && Number(settle.totalSaleValue) !== grandTotal
+                            ? `1. Lotwise Total Sale Value (${realizedBoxes.toLocaleString('en-IN')} Boxes)`
+                            : '1. PO Base Amount (Gross Consignment Value)'}
+                        </span>
+                        <span className="text-[10px] text-gray-500">
+                          {settle?.totalSaleValue && Number(settle.totalSaleValue) !== grandTotal
+                            ? `Original Estimated PO Value: ₹${grandTotal.toLocaleString('en-IN')}`
+                            : 'Eligible procurement base value before deductions'}
+                        </span>
                       </div>
                       <strong className="font-mono text-gray-900 text-sm font-black">
-                        ₹{grandTotal.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                        ₹{realizedSaleTotal.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
                       </strong>
                     </div>
 
@@ -1359,9 +1495,48 @@ export const PODetailModal: React.FC<PODetailModalProps> = ({
                       </strong>
                     </div>
 
-                    {/* Total Commission */}
+                    {transCost > 0 && (
+                      <div className="flex items-center justify-between py-1 text-gray-800">
+                        <div className="flex items-center gap-1.5">
+                          <span className="w-1.5 h-1.5 rounded-full bg-gray-600" />
+                          <span>
+                            Less Transportation
+                            {realizedBoxes > 0 && transRate > 0 ? ` (${realizedBoxes.toLocaleString('en-IN')} Boxes × ₹${transRate})` : ''}
+                          </span>
+                        </div>
+                        <strong className="font-mono font-bold text-gray-900">
+                          -₹{transCost.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                        </strong>
+                      </div>
+                    )}
+
+                    {insCost > 0 && (
+                      <div className="flex items-center justify-between py-1 text-gray-800">
+                        <div className="flex items-center gap-1.5">
+                          <span className="w-1.5 h-1.5 rounded-full bg-purple-600" />
+                          <span>Less Transit Insurance</span>
+                        </div>
+                        <strong className="font-mono font-bold text-gray-900">
+                          -₹{insCost.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                        </strong>
+                      </div>
+                    )}
+
+                    {otherCost > 0 && (
+                      <div className="flex items-center justify-between py-1 text-gray-800">
+                        <div className="flex items-center gap-1.5">
+                          <span className="w-1.5 h-1.5 rounded-full bg-slate-600" />
+                          <span>Less Other Mandi Charges</span>
+                        </div>
+                        <strong className="font-mono font-bold text-gray-900">
+                          -₹{otherCost.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                        </strong>
+                      </div>
+                    )}
+
+                    {/* Total Deductions */}
                     <div className="flex items-center justify-between py-1.5 bg-rose-50/70 px-2.5 rounded-lg text-rose-950 font-bold border border-rose-200">
-                      <span>Total Mandi Commission Deductions (6%)</span>
+                      <span>Total Deductions &amp; Charges</span>
                       <span className="font-mono font-black text-rose-800">
                         -₹{totalComm.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
                       </span>
@@ -1370,13 +1545,46 @@ export const PODetailModal: React.FC<PODetailModalProps> = ({
                     {/* Net Vendor Payable */}
                     <div className="flex items-center justify-between py-1.5 bg-emerald-50 px-2.5 rounded-lg text-emerald-950 font-black border border-emerald-300">
                       <div>
-                        <span className="block">Settlement / Net Payable to Vendor (94%)</span>
-                        <span className="text-[10px] text-emerald-700 font-medium">PO Base Amount minus 6% total commission</span>
+                        <span className="block">Net Payable to Vendor</span>
+                        <span className="text-[10px] text-emerald-700 font-medium">
+                          Total Sale Value minus Total Deductions
+                        </span>
                       </div>
                       <span className="font-mono text-base font-black text-[#064D2B]">
                         ₹{netPayable.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
                       </span>
                     </div>
+
+                    {lotRows.length > 0 && (
+                      <div className="mt-2 rounded-xl border border-emerald-200 bg-white overflow-hidden">
+                        <div className="bg-emerald-900 text-white px-3 py-1.5 text-[10px] font-black uppercase tracking-wider flex items-center justify-between">
+                          <span>Lotwise Sales Breakdown ({lotRows.length} Lots)</span>
+                          <span>{realizedBoxes.toLocaleString('en-IN')} Boxes • ₹{realizedSaleTotal.toLocaleString('en-IN')}</span>
+                        </div>
+                        <div className="max-h-40 overflow-y-auto">
+                          <table className="w-full text-[11px]">
+                            <thead className="bg-emerald-50 text-emerald-900 font-bold">
+                              <tr>
+                                <th className="py-1 px-2 text-left">Item / Grade</th>
+                                <th className="py-1 px-2 text-right">Boxes</th>
+                                <th className="py-1 px-2 text-right">Rate</th>
+                                <th className="py-1 px-2 text-right">Amount</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-gray-100">
+                              {lotRows.map((lot: any, lidx: number) => (
+                                <tr key={lidx}>
+                                  <td className="py-1 px-2 font-semibold text-gray-800">{lot.itemGrade}</td>
+                                  <td className="py-1 px-2 text-right font-mono">{Number(lot.boxes || 0).toLocaleString('en-IN')}</td>
+                                  <td className="py-1 px-2 text-right font-mono">₹{Number(lot.ratePerBox || 0).toLocaleString('en-IN')}</td>
+                                  <td className="py-1 px-2 text-right font-mono font-bold">₹{Number(lot.amount || 0).toLocaleString('en-IN')}</td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      </div>
+                    )}
 
                     {/* Advance Disbursed */}
                     <div className="flex items-center justify-between py-1 text-gray-700">
@@ -1416,26 +1624,30 @@ export const PODetailModal: React.FC<PODetailModalProps> = ({
                                 onClick={() => setShowProofViewer(true)}
                                 className="px-2 py-0.5 bg-blue-100 hover:bg-blue-200 text-blue-900 rounded font-bold text-[10px] inline-flex items-center gap-1 cursor-pointer"
                               >
-                                <Eye size={10} /> View Settlement Slip ↗
+                                <Eye size={10} /> View Lotwise Statement / Slip ↗
                               </button>
                             )}
                           </div>
                           <div className="flex items-center gap-2">
                             <strong className={`font-mono font-black text-sm ${isFullyCleared ? 'text-emerald-800' : hasSettlement ? 'text-[#C2410C]' : 'text-amber-900'}`}>
                               {isFullyCleared
-                                ? `₹0.00 (CLEARED ✓)`
+                                ? `${Number(settle?.finalBalancePaid || 0) > 0 ? `₹${Number(settle.finalBalancePaid).toLocaleString('en-IN', { minimumFractionDigits: 2 })} Settled • ` : '₹0.00 ('}CLEARED ✓${Number(settle?.finalBalancePaid || 0) > 0 ? '' : ')'}`
                                 : hasSettlement
                                 ? `₹${remainingDue.toLocaleString('en-IN', { minimumFractionDigits: 2 })} (OPEN - Due Pending)`
                                 : `Pending Safal Entry`}
                             </strong>
-                            {(isAdmin || isAccountant) && !isRejected && !isFullyCleared && (
+                            {(isAdmin || isAccountant) && !isRejected && (
                               <button
                                 type="button"
                                 onClick={handleOpenSafalSettleModal}
-                                className="px-3 py-1.5 rounded-lg bg-[#064D2B] hover:bg-[#087A3E] text-white font-black text-[11px] inline-flex items-center gap-1 shadow-xs cursor-pointer"
+                                className={`px-3 py-1.5 rounded-lg font-black text-[11px] inline-flex items-center gap-1 shadow-xs cursor-pointer ${
+                                  isFullyCleared
+                                    ? 'bg-white hover:bg-emerald-100 text-[#064D2B] border border-emerald-300'
+                                    : 'bg-[#064D2B] hover:bg-[#087A3E] text-white'
+                                }`}
                               >
-                                <ShieldCheck size={12} className="text-emerald-300" />
-                                Safal Settlement &amp; Close PO
+                                <ShieldCheck size={12} className={isFullyCleared ? 'text-[#064D2B]' : 'text-emerald-300'} />
+                                {isFullyCleared ? 'Edit Safal Statement' : 'Safal Settlement & Close PO'}
                               </button>
                             )}
                           </div>
@@ -2340,167 +2552,400 @@ export const PODetailModal: React.FC<PODetailModalProps> = ({
         </div>
       )}
 
-      {/* Manual Safal Settlement & Close PO Modal */}
-      {showSafalSettleModal && (
-        <div className="fixed inset-0 z-[70] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-lg w-full p-5 shadow-2xl border border-emerald-200 space-y-4">
-            <div className="flex items-center justify-between pb-3 border-b border-gray-100">
-              <div className="flex items-center gap-2.5">
-                <div className="p-2 bg-[#064D2B] text-white rounded-xl">
-                  <ShieldCheck size={18} />
-                </div>
-                <div>
-                  <h3 className="font-black text-gray-900 text-sm">Manual Safal Settlement &amp; Close PO</h3>
-                  <p className="text-xs text-gray-500">{order.poNumber} · {supplierDisplayName}</p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowSafalSettleModal(false)}
-                className="p-1.5 rounded-lg text-gray-400 hover:text-gray-600 hover:bg-gray-100 cursor-pointer"
-              >
-                <X size={18} />
-              </button>
-            </div>
+      {/* Manual Safal Settlement & Close PO Modal (Lotwise Sales Statement Entry) */}
+      {showSafalSettleModal && (() => {
+        const sSale = Number(safalSaleValue) || 0;
+        const sBoxes = Number(safalTotalBoxes) || 0;
+        const sApmc = Number(safalApmcComm) || 0;
+        const sSafal = Number(safalPlatformComm) || 0;
+        const sTrans = Number(safalTransportCost) || 0;
+        const sIns = Number(safalInsuranceCost) || 0;
+        const sOther = Number(safalOtherCost) || 0;
+        const { deductions, netPay, paidAdv, bal } = computeSafalNetPayable(sSale, sApmc, sSafal, sTrans, sIns, sOther);
 
-            <div className="grid grid-cols-3 gap-2 p-3 bg-emerald-50/70 rounded-xl border border-emerald-200 text-center text-xs">
-              <div>
-                <span className="text-[10px] text-gray-500 font-semibold block">Gross Value</span>
-                <span className="font-mono font-black text-gray-900">₹{grandTotal.toLocaleString('en-IN')}</span>
-              </div>
-              <div>
-                <span className="text-[10px] text-gray-500 font-semibold block">
-                  {isVendorPO ? 'Net Payable (94%)' : 'Net Payable'}
-                </span>
-                <span className="font-mono font-black text-[#064D2B]">
-                  ₹{(isVendorPO ? Math.max(0, grandTotal - Math.round(grandTotal * 0.05) - Math.round(grandTotal * 0.01)) : grandTotal).toLocaleString('en-IN')}
-                </span>
-              </div>
-              <div>
-                <span className="text-[10px] text-gray-500 font-semibold block">Advance Paid</span>
-                <span className="font-mono font-black text-emerald-700">
-                  ₹{(adv > 0 ? adv : (isVendorPO ? Math.round(grandTotal * 0.70) : 0)).toLocaleString('en-IN')}
-                </span>
-              </div>
-            </div>
-
-            <form onSubmit={handleSubmitSafalSettlement} className="space-y-3 text-xs">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-bold text-gray-800 mb-1">Final Settlement Paid (₹) *</label>
-                  <input
-                    type="number"
-                    min="0"
-                    step="0.01"
-                    value={safalSettlePaid}
-                    onChange={(e) => setSafalSettlePaid(e.target.value)}
-                    className="w-full h-9 px-3 border border-emerald-300 rounded-xl font-mono font-black text-gray-900 bg-white outline-none focus:ring-1 focus:ring-[#064D2B]"
-                    required
-                  />
+        return (
+          <div className="fixed inset-0 z-[70] bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
+            <div className="bg-white rounded-2xl max-w-2xl w-full p-5 shadow-2xl border border-emerald-200 space-y-3.5 my-auto max-h-[94vh] overflow-y-auto">
+              <div className="flex items-center justify-between pb-2.5 border-b border-gray-100">
+                <div className="flex items-center gap-2.5">
+                  <div className="p-2 bg-[#064D2B] text-white rounded-xl">
+                    <ShieldCheck size={18} />
+                  </div>
+                  <div>
+                    <h3 className="font-black text-gray-900 text-sm">Manual Safal Settlement &amp; Lotwise Statement</h3>
+                    <p className="text-xs text-gray-500">
+                      {order.poNumber} · {supplierDisplayName} · {order.dispatchVehicleNumber || 'Hub Settlement'}
+                    </p>
+                  </div>
                 </div>
-                <div>
-                  <label className="block font-bold text-gray-800 mb-1">Settling Hub</label>
-                  <input
-                    type="text"
-                    value={safalSettleHub}
-                    onChange={(e) => setSafalSettleHub(e.target.value)}
-                    placeholder="e.g. Warangal Hub"
-                    className="w-full h-9 px-3 border border-gray-300 rounded-xl font-semibold text-gray-900 bg-white outline-none focus:ring-1 focus:ring-[#064D2B]"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                <div>
-                  <label className="block font-bold text-gray-800 mb-1">Payment Mode</label>
-                  <select
-                    value={safalSettleMode}
-                    onChange={(e) => setSafalSettleMode(e.target.value)}
-                    className="w-full h-9 px-2.5 border border-gray-300 rounded-xl font-medium text-gray-900 bg-white outline-none focus:ring-1 focus:ring-[#064D2B]"
-                  >
-                    <option value="Bank Transfer (RTGS / NEFT)">Bank (RTGS/NEFT)</option>
-                    <option value="UPI Direct Transfer">UPI Transfer</option>
-                    <option value="Cash / Mandi Counter Settlement">Cash / Counter</option>
-                    <option value="Manual Ledger Adjustment">Manual Adjustment</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="block font-bold text-gray-800 mb-1">UTR / Ref (Optional)</label>
-                  <input
-                    type="text"
-                    value={safalSettleUtr}
-                    onChange={(e) => setSafalSettleUtr(e.target.value)}
-                    placeholder="Auto if manual"
-                    className="w-full h-9 px-2.5 border border-gray-300 rounded-xl font-mono text-gray-900 bg-white outline-none focus:ring-1 focus:ring-[#064D2B]"
-                  />
-                </div>
-                <div>
-                  <label className="block font-bold text-gray-800 mb-1">Settlement Date</label>
-                  <input
-                    type="date"
-                    value={safalSettleDate}
-                    onChange={(e) => setSafalSettleDate(e.target.value)}
-                    className="w-full h-9 px-2.5 border border-gray-300 rounded-xl text-gray-900 bg-white outline-none focus:ring-1 focus:ring-[#064D2B]"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="block font-bold text-gray-800 mb-1">Settlement Notes / Remarks</label>
-                <input
-                  type="text"
-                  value={safalSettleNotes}
-                  onChange={(e) => setSafalSettleNotes(e.target.value)}
-                  placeholder="Enter manual Safal settlement notes..."
-                  className="w-full h-9 px-3 border border-gray-300 rounded-xl text-gray-900 bg-white outline-none focus:ring-1 focus:ring-[#064D2B]"
-                />
-              </div>
-
-              <div>
-                <label className="block font-bold text-gray-800 mb-1">Settlement Receipt / Slip (Optional)</label>
-                <input
-                  type="file"
-                  accept="image/*,application/pdf"
-                  onChange={(e) => {
-                    if (e.target.files?.[0]) setSafalSettleSlipFile(e.target.files[0]);
-                  }}
-                  className="w-full text-xs text-gray-600 file:mr-2 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-emerald-50 file:text-[#064D2B] cursor-pointer"
-                />
-              </div>
-
-              <label className="flex items-center gap-2 p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={safalSettleClosePO}
-                  onChange={(e) => setSafalSettleClosePO(e.target.checked)}
-                  className="rounded text-[#064D2B]"
-                />
-                <span className="font-bold text-emerald-950">
-                  Close this PO immediately &amp; mark status as CLEARED ✓
-                </span>
-              </label>
-
-              <div className="flex items-center justify-end gap-2 pt-3 border-t border-gray-100">
                 <button
                   type="button"
                   onClick={() => setShowSafalSettleModal(false)}
-                  className="px-4 py-2 rounded-xl border border-gray-300 text-gray-700 font-bold hover:bg-gray-100 cursor-pointer"
+                  className="p-1.5 rounded-lg text-gray-400 hover:text-gray-600 hover:bg-gray-100 cursor-pointer"
                 >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={isSubmittingSafalSettle}
-                  className="px-5 py-2.5 rounded-xl bg-[#064D2B] hover:bg-[#087A3E] text-white font-black shadow-md inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-                >
-                  <ShieldCheck size={15} className="text-emerald-300" />
-                  {isSubmittingSafalSettle ? 'Saving Settlement...' : 'Save Safal Settlement & Close PO'}
+                  <X size={18} />
                 </button>
               </div>
-            </form>
+
+              <form onSubmit={handleSubmitSafalSettlement} className="space-y-3 text-xs">
+                {/* 1. Sales Realization */}
+                <div className="p-3 rounded-xl bg-emerald-50/60 border border-emerald-200 space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <strong className="text-[11px] font-black uppercase text-emerald-950">
+                      1. Sales Summary (From Lotwise Statement)
+                    </strong>
+                    <button
+                      type="button"
+                      onClick={() => setShowLotwiseEditor(!showLotwiseEditor)}
+                      className="text-[11px] font-bold text-[#064D2B] underline cursor-pointer"
+                    >
+                      {showLotwiseEditor ? 'Hide Lotwise Rows' : `+ Enter Lotwise Items (${safalLotwiseRows.length})`}
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <div>
+                      <label className="block font-bold text-gray-800 mb-1">Total Sale Value (₹) *</label>
+                      <input
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        value={safalSaleValue}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setSafalSaleValue(val);
+                          applySafalSaleOrDeductionChange({ sale: Number(val) || 0, autoRecomputeComm: true });
+                        }}
+                        className="w-full h-9 px-3 border border-emerald-300 rounded-xl font-mono font-black text-gray-900 bg-white outline-none focus:ring-1 focus:ring-[#064D2B]"
+                        required
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-bold text-gray-800 mb-1">Total Boxes</label>
+                      <input
+                        type="number"
+                        min="0"
+                        value={safalTotalBoxes}
+                        onChange={(e) => {
+                          const bVal = e.target.value;
+                          setSafalTotalBoxes(bVal);
+                          const rateNum = safalTransportRate.trim() !== '' ? (Number(safalTransportRate) || 0) : null;
+                          applySafalSaleOrDeductionChange({ boxes: Number(bVal) || 0, tRate: rateNum });
+                        }}
+                        className="w-full h-9 px-3 border border-gray-300 rounded-xl font-mono font-bold text-gray-900 bg-white outline-none focus:ring-1 focus:ring-[#064D2B]"
+                      />
+                    </div>
+                  </div>
+
+                  {showLotwiseEditor && (
+                    <div className="space-y-2 pt-2 border-t border-emerald-200/80">
+                      <div className="max-h-40 overflow-y-auto space-y-1.5">
+                        {safalLotwiseRows.map((row, idx) => (
+                          <div key={idx} className="grid grid-cols-12 gap-1.5 items-center">
+                            <input
+                              type="text"
+                              placeholder="Item / Grade"
+                              value={row.itemGrade}
+                              onChange={(e) => {
+                                const next = [...safalLotwiseRows];
+                                next[idx] = { ...next[idx], itemGrade: e.target.value };
+                                setSafalLotwiseRows(next);
+                              }}
+                              className="col-span-5 h-8 px-2 border border-gray-300 rounded-lg bg-white text-[11px]"
+                            />
+                            <input
+                              type="number"
+                              placeholder="Boxes"
+                              value={row.boxes}
+                              onChange={(e) => {
+                                const next = [...safalLotwiseRows];
+                                next[idx] = { ...next[idx], boxes: e.target.value };
+                                setSafalLotwiseRows(next);
+                                const bSum = next.reduce((s, r) => s + (Number(r.boxes) || 0), 0);
+                                const aSum = next.reduce((s, r) => s + Math.round((Number(r.boxes) || 0) * (Number(r.ratePerBox) || 0)), 0);
+                                setSafalTotalBoxes(String(bSum));
+                                setSafalSaleValue(String(aSum));
+                                applySafalSaleOrDeductionChange({ sale: aSum, boxes: bSum, autoRecomputeComm: true });
+                              }}
+                              className="col-span-3 h-8 px-2 border border-gray-300 rounded-lg bg-white text-[11px] font-mono"
+                            />
+                            <input
+                              type="number"
+                              placeholder="Rate/Box"
+                              value={row.ratePerBox}
+                              onChange={(e) => {
+                                const next = [...safalLotwiseRows];
+                                next[idx] = { ...next[idx], ratePerBox: e.target.value };
+                                setSafalLotwiseRows(next);
+                                const bSum = next.reduce((s, r) => s + (Number(r.boxes) || 0), 0);
+                                const aSum = next.reduce((s, r) => s + Math.round((Number(r.boxes) || 0) * (Number(r.ratePerBox) || 0)), 0);
+                                setSafalTotalBoxes(String(bSum));
+                                setSafalSaleValue(String(aSum));
+                                applySafalSaleOrDeductionChange({ sale: aSum, boxes: bSum, autoRecomputeComm: true });
+                              }}
+                              className="col-span-3 h-8 px-2 border border-gray-300 rounded-lg bg-white text-[11px] font-mono"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const next = safalLotwiseRows.filter((_, i) => i !== idx);
+                                setSafalLotwiseRows(next);
+                              }}
+                              className="col-span-1 text-rose-600 font-bold text-xs cursor-pointer"
+                            >
+                              ✕
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setSafalLotwiseRows([...safalLotwiseRows, { itemGrade: '', boxes: '', ratePerBox: '' }])}
+                        className="px-2.5 py-1 rounded-lg bg-white border border-emerald-300 text-emerald-800 font-bold text-[11px] cursor-pointer"
+                      >
+                        + Add Lot Row
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                {/* 2. Deductions & Charges */}
+                <div className="p-3 rounded-xl bg-rose-50/50 border border-rose-200 space-y-2.5">
+                  <strong className="text-[11px] font-black uppercase text-rose-950 block">
+                    2. Deductions / Charges
+                  </strong>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                    <div>
+                      <label className="block font-bold text-gray-800 mb-1">APMC Commission (1%)</label>
+                      <input
+                        type="number"
+                        min="0"
+                        value={safalApmcComm}
+                        onChange={(e) => {
+                          setSafalApmcComm(e.target.value);
+                          applySafalSaleOrDeductionChange({ apmc: Number(e.target.value) || 0 });
+                        }}
+                        className="w-full h-8 px-2.5 border border-gray-300 rounded-lg font-mono font-bold bg-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-bold text-gray-800 mb-1">SAFAL Commission (5%)</label>
+                      <input
+                        type="number"
+                        min="0"
+                        value={safalPlatformComm}
+                        onChange={(e) => {
+                          setSafalPlatformComm(e.target.value);
+                          applySafalSaleOrDeductionChange({ safal: Number(e.target.value) || 0 });
+                        }}
+                        className="w-full h-8 px-2.5 border border-gray-300 rounded-lg font-mono font-bold bg-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-bold text-gray-800 mb-1">Insurance (₹)</label>
+                      <input
+                        type="number"
+                        min="0"
+                        value={safalInsuranceCost}
+                        onChange={(e) => {
+                          setSafalInsuranceCost(e.target.value);
+                          applySafalSaleOrDeductionChange({ ins: Number(e.target.value) || 0 });
+                        }}
+                        className="w-full h-8 px-2.5 border border-gray-300 rounded-lg font-mono font-bold bg-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-bold text-gray-800 mb-1">Transport Rate (₹/Box)</label>
+                      <input
+                        type="number"
+                        min="0"
+                        placeholder="e.g. 145"
+                        value={safalTransportRate}
+                        onChange={(e) => {
+                          setSafalTransportRate(e.target.value);
+                          const rate = e.target.value.trim() !== '' ? (Number(e.target.value) || 0) : null;
+                          if (rate !== null) {
+                            applySafalSaleOrDeductionChange({ tRate: rate });
+                          }
+                        }}
+                        className="w-full h-8 px-2.5 border border-gray-300 rounded-lg font-mono font-bold bg-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-bold text-gray-800 mb-1">Transportation Total (₹)</label>
+                      <input
+                        type="number"
+                        min="0"
+                        value={safalTransportCost}
+                        onChange={(e) => {
+                          setSafalTransportCost(e.target.value);
+                          applySafalSaleOrDeductionChange({ tCost: Number(e.target.value) || 0 });
+                        }}
+                        className="w-full h-8 px-2.5 border border-gray-300 rounded-lg font-mono font-bold bg-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-bold text-gray-800 mb-1">Other Charges (₹)</label>
+                      <input
+                        type="number"
+                        min="0"
+                        value={safalOtherCost}
+                        onChange={(e) => {
+                          setSafalOtherCost(e.target.value);
+                          applySafalSaleOrDeductionChange({ other: Number(e.target.value) || 0 });
+                        }}
+                        className="w-full h-8 px-2.5 border border-gray-300 rounded-lg font-mono font-bold bg-white"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Live Calculated Matrix */}
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-2 border-t border-rose-200 text-center">
+                    <div className="p-2 rounded-lg bg-white border border-rose-200">
+                      <span className="text-[10px] text-gray-500 block">Total Deductions</span>
+                      <strong className="font-mono text-rose-800 font-black">₹{deductions.toLocaleString('en-IN')}</strong>
+                    </div>
+                    <div className="p-2 rounded-lg bg-white border border-emerald-300">
+                      <span className="text-[10px] text-gray-500 block">Net Payable</span>
+                      <strong className="font-mono text-[#064D2B] font-black">₹{netPay.toLocaleString('en-IN')}</strong>
+                    </div>
+                    <div className="p-2 rounded-lg bg-white border border-gray-200">
+                      <span className="text-[10px] text-gray-500 block">Advance Paid</span>
+                      <strong className="font-mono text-emerald-700 font-bold">₹{paidAdv.toLocaleString('en-IN')}</strong>
+                    </div>
+                    <div className="p-2 rounded-lg bg-amber-50 border border-amber-300">
+                      <span className="text-[10px] text-amber-900 block font-bold">Balance Payable</span>
+                      <strong className="font-mono text-amber-900 font-black">₹{bal.toLocaleString('en-IN')}</strong>
+                    </div>
+                  </div>
+                </div>
+
+                {/* 3. Payment & Statement Pic Upload for Vendor */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="block font-bold text-gray-800 mb-1">Final Settlement Amount (₹) *</label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      value={safalSettlePaid}
+                      onChange={(e) => setSafalSettlePaid(e.target.value)}
+                      className="w-full h-9 px-3 border border-emerald-300 rounded-xl font-mono font-black text-gray-900 bg-white outline-none focus:ring-1 focus:ring-[#064D2B]"
+                      required
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-bold text-gray-800 mb-1">Settling Hub</label>
+                    <input
+                      type="text"
+                      value={safalSettleHub}
+                      onChange={(e) => setSafalSettleHub(e.target.value)}
+                      placeholder="e.g. Warangal Hub"
+                      className="w-full h-9 px-3 border border-gray-300 rounded-xl font-semibold text-gray-900 bg-white outline-none focus:ring-1 focus:ring-[#064D2B]"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  <div>
+                    <label className="block font-bold text-gray-800 mb-1">Payment Mode</label>
+                    <select
+                      value={safalSettleMode}
+                      onChange={(e) => setSafalSettleMode(e.target.value)}
+                      className="w-full h-9 px-2.5 border border-gray-300 rounded-xl font-medium text-gray-900 bg-white outline-none focus:ring-1 focus:ring-[#064D2B]"
+                    >
+                      <option value="Bank Transfer (RTGS / NEFT)">Bank (RTGS/NEFT)</option>
+                      <option value="UPI Direct Transfer">UPI Transfer</option>
+                      <option value="Cash / Mandi Counter Settlement">Cash / Counter</option>
+                      <option value="Manual Ledger Adjustment">Manual Adjustment</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block font-bold text-gray-800 mb-1">UTR / Ref (Optional)</label>
+                    <input
+                      type="text"
+                      value={safalSettleUtr}
+                      onChange={(e) => setSafalSettleUtr(e.target.value)}
+                      placeholder="Auto if manual"
+                      className="w-full h-9 px-2.5 border border-gray-300 rounded-xl font-mono text-gray-900 bg-white outline-none focus:ring-1 focus:ring-[#064D2B]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-bold text-gray-800 mb-1">Settlement Date</label>
+                    <input
+                      type="date"
+                      value={safalSettleDate}
+                      onChange={(e) => setSafalSettleDate(e.target.value)}
+                      className="w-full h-9 px-2.5 border border-gray-300 rounded-xl text-gray-900 bg-white outline-none focus:ring-1 focus:ring-[#064D2B]"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block font-bold text-gray-800 mb-1">
+                    Upload Lotwise Sales Statement Pic &amp; Settlement Slips (Sent to Vendor ✓)
+                  </label>
+                  <input
+                    type="file"
+                    accept="image/*,application/pdf"
+                    multiple
+                    onChange={(e) => {
+                      if (e.target.files) setSafalSettleSlipFiles(Array.from(e.target.files));
+                    }}
+                    className="w-full text-xs text-gray-600 file:mr-2 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-emerald-50 file:text-[#064D2B] cursor-pointer"
+                  />
+                  {safalSettleSlipFiles.length > 0 && (
+                    <span className="text-[11px] font-bold text-emerald-700 mt-1 block">
+                      {safalSettleSlipFiles.length} statement/receipt file(s) attached (will be visible to Vendor)
+                    </span>
+                  )}
+                </div>
+
+                <div>
+                  <label className="block font-bold text-gray-800 mb-1">Notes / Remarks</label>
+                  <input
+                    type="text"
+                    value={safalSettleNotes}
+                    onChange={(e) => setSafalSettleNotes(e.target.value)}
+                    placeholder="Lotwise sales realization notes..."
+                    className="w-full h-9 px-3 border border-gray-300 rounded-xl text-gray-900 bg-white outline-none focus:ring-1 focus:ring-[#064D2B]"
+                  />
+                </div>
+
+                <label className="flex items-center gap-2 p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={safalSettleClosePO}
+                    onChange={(e) => setSafalSettleClosePO(e.target.checked)}
+                    className="rounded text-[#064D2B]"
+                  />
+                  <span className="font-bold text-emerald-950">
+                    Close this PO immediately &amp; mark status as CLEARED ✓ ({sBoxes.toLocaleString('en-IN')} Boxes)
+                  </span>
+                </label>
+
+                <div className="flex items-center justify-end gap-2 pt-3 border-t border-gray-100">
+                  <button
+                    type="button"
+                    onClick={() => setShowSafalSettleModal(false)}
+                    className="px-4 py-2 rounded-xl border border-gray-300 text-gray-700 font-bold hover:bg-gray-100 cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={isSubmittingSafalSettle}
+                    className="px-5 py-2.5 rounded-xl bg-[#064D2B] hover:bg-[#087A3E] text-white font-black shadow-md inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                  >
+                    <ShieldCheck size={15} className="text-emerald-300" />
+                    {isSubmittingSafalSettle ? 'Saving & Closing PO...' : 'Save Statement, Send to Vendor & Close PO'}
+                  </button>
+                </div>
+              </form>
+            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* Payment Proof Viewer Modal */}
       {showProofViewer && (order.paymentProofUrl || orderProofs.length > 0) && (

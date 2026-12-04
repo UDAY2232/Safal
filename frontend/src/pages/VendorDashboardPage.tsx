@@ -3220,11 +3220,12 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
                   filteredOrders.map((po, idx) => {
                     const total = Number(po.grandTotal || 0);
                     const settle = (po as any).settlementDetails || {};
+                    const realizedTotal = Number(settle.totalSaleValue ?? total);
                     const advance = Number(settle.advanceAmount ?? po.advanceAmount ?? Math.round(total * 0.70));
-                    const adminShare = Number(settle.adminShareAmount ?? Math.round(total * 0.05));
-                    const apmcShare = Number(settle.apmcShareAmount ?? Math.round(total * 0.01));
-                    const totalDeductions = adminShare + apmcShare;
-                    const netVendorPayable = Number(settle.netVendorPayable ?? Math.max(0, total - totalDeductions));
+                    const adminShare = Number(settle.adminShareAmount ?? Math.round(realizedTotal * 0.05));
+                    const apmcShare = Number(settle.apmcShareAmount ?? Math.round(realizedTotal * 0.01));
+                    const totalDeductions = Number(settle.totalMandiDeductions ?? (adminShare + apmcShare));
+                    const netVendorPayable = Number(settle.netVendorPayable ?? Math.max(0, realizedTotal - totalDeductions));
 
                     // Collect all advance proof URLs for this consignment
                     const advProofList: string[] = extractAllProofUrls(po);

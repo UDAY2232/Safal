@@ -26,12 +26,19 @@ export interface ConsignmentSettlementDetails {
   hasSettlementEntry: boolean; // True once Safal Admin records Mandi sales realization settlement
   settlementCompleted: boolean;
   grossConsignmentTotal: number;
+  totalSaleValue: number;
+  totalBoxes: number;
   adminSharePercent: number; // 5%
   adminShareAmount: number;
   apmcSharePercent: number;  // 1%
   apmcShareAmount: number;
-  totalMandiDeductions: number; // 6%
+  transportRatePerBox: number;
+  transportationCost: number;
+  insuranceCost: number;
+  otherDeductions: number;
+  totalMandiDeductions: number;
   netVendorPayable: number;
+  lotwiseSalesItems?: Array<{ itemGrade: string; boxes: number; ratePerBox: number; amount: number }>;
   advanceAlreadyPaid: number;
   finalBalanceDue: number;
   finalBalancePaid: number;
@@ -84,22 +91,10 @@ export function enrichPOWithSettlementDetails(po: any): any {
   const isVendorPO = !isCD && creatorRole === 'VENDOR';
 
   // Role-based Commission Rule:
-  // Vendor-created PO: SAFAL 5%, APMC 1% (deducted from vendor payable)
+  // Vendor-created PO: SAFAL 5%, APMC 1% (plus optional Transportation / Insurance from Lotwise Sales Statement)
   // Admin-created PO: SAFAL 0%, APMC 0%
   const adminSharePercent = isVendorPO ? Number(po.safalCommissionRate ?? 5) : 0;
   const apmcSharePercent = isVendorPO ? Number(po.apmcCommissionRate ?? 1) : 0;
-  const adminShareAmount = isVendorPO
-    ? (po.safalCommissionAmount !== undefined && po.safalCommissionAmount !== null
-        ? Number(po.safalCommissionAmount)
-        : Math.round(grandTotal * (adminSharePercent / 100) * 100) / 100)
-    : 0;
-  const apmcShareAmount = isVendorPO
-    ? (po.apmcCommissionAmount !== undefined && po.apmcCommissionAmount !== null
-        ? Number(po.apmcCommissionAmount)
-        : Math.round(grandTotal * (apmcSharePercent / 100) * 100) / 100)
-    : 0;
-  const totalDeductions = adminShareAmount + apmcShareAmount;
-  const netVendorPayable = isVendorPO ? Math.max(0, grandTotal - totalDeductions) : grandTotal;
 
   let storedAdvance: any = null;
   let storedSettlement: any = null;
@@ -119,6 +114,40 @@ export function enrichPOWithSettlementDetails(po: any): any {
       }
     } catch {}
   }
+
+  const totalSaleValue = Number(storedSettlement?.totalSaleValue ?? grandTotal);
+  const itemSumBoxes = Array.isArray(po.items)
+    ? po.items.reduce((sum: number, it: any) => sum + (Number(it.quantity) || 0), 0)
+    : 0;
+  const totalBoxes = Number(storedSettlement?.totalBoxes ?? itemSumBoxes);
+
+  const adminShareAmount = storedSettlement?.adminShareAmount !== undefined
+    ? Number(storedSettlement.adminShareAmount)
+    : isVendorPO
+    ? (po.safalCommissionAmount !== undefined && po.safalCommissionAmount !== null
+        ? Number(po.safalCommissionAmount)
+        : Math.round(totalSaleValue * (adminSharePercent / 100) * 100) / 100)
+    : 0;
+  const apmcShareAmount = storedSettlement?.apmcShareAmount !== undefined
+    ? Number(storedSettlement.apmcShareAmount)
+    : isVendorPO
+    ? (po.apmcCommissionAmount !== undefined && po.apmcCommissionAmount !== null
+        ? Number(po.apmcCommissionAmount)
+        : Math.round(totalSaleValue * (apmcSharePercent / 100) * 100) / 100)
+    : 0;
+  const transportRatePerBox = Number(storedSettlement?.transportRatePerBox || 0);
+  const transportationCost = Number(storedSettlement?.transportationCost || 0);
+  const insuranceCost = Number(storedSettlement?.insuranceCost || 0);
+  const otherDeductions = Number(storedSettlement?.otherDeductions || 0);
+
+  const totalDeductions =
+    storedSettlement?.totalMandiDeductions !== undefined
+      ? Number(storedSettlement.totalMandiDeductions)
+      : adminShareAmount + apmcShareAmount + transportationCost + insuranceCost + otherDeductions;
+  const netVendorPayable =
+    storedSettlement?.netVendorPayable !== undefined
+      ? Number(storedSettlement.netVendorPayable)
+      : (isVendorPO ? Math.max(0, totalSaleValue - totalDeductions) : totalSaleValue);
 
   // If advance was set at 55% previously, upgrade to 70% as requested by user
   const rawAdv = storedAdvance?.advanceAmount !== undefined ? Number(storedAdvance.advanceAmount) : Number(po.advanceAmount || 0);
@@ -222,12 +251,19 @@ export function enrichPOWithSettlementDetails(po: any): any {
     hasSettlementEntry,
     settlementCompleted,
     grossConsignmentTotal: grandTotal,
+    totalSaleValue,
+    totalBoxes,
     adminSharePercent,
     adminShareAmount,
     apmcSharePercent,
     apmcShareAmount,
+    transportRatePerBox,
+    transportationCost,
+    insuranceCost,
+    otherDeductions,
     totalMandiDeductions: totalDeductions,
     netVendorPayable,
+    lotwiseSalesItems: Array.isArray(storedSettlement?.lotwiseSalesItems) ? storedSettlement.lotwiseSalesItems : undefined,
     advanceAlreadyPaid: advanceAmount,
     finalBalanceDue: settlementCompleted ? 0 : finalBalanceDue,
     finalBalancePaid,
