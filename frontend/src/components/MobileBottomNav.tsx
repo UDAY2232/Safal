@@ -60,6 +60,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
     : isEmployee
     ? [
         { label: 'Dashboard', shortLabel: 'Dashboard', icon: Home, page: 'Dashboard' },
+        { label: 'Live Truck Tracking', shortLabel: 'Live Map', icon: Truck, page: 'Live Truck Tracking' },
         { label: 'Customer Due', shortLabel: 'CD', icon: CreditCard, page: 'Customer Due (CD)' },
         { label: 'Attendance', shortLabel: 'Attendance', icon: Clock, page: 'Attendance' },
         { label: 'Expenses', shortLabel: 'Expenses', icon: ReceiptIndianRupee, page: 'Employee Expenses' },

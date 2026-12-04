@@ -1,5 +1,7 @@
 import { Request, Response } from 'express';
 import crypto from 'crypto';
+import fs from 'fs';
+import path from 'path';
 import { prisma } from '../config/db.js';
 import { AuthRequest } from '../middleware/auth.js';
 import { notifyLiveSync } from '../services/liveSyncService.js';
@@ -40,6 +42,50 @@ export async function generateNextTripNumber(): Promise<string> {
   const lastSeq = parseInt(parts[parts.length - 1], 10);
   const nextSeq = isNaN(lastSeq) ? 1 : lastSeq + 1;
   return `${prefix}${String(nextSeq).padStart(3, '0')}`;
+}
+
+interface TripLoadItem {
+  fruitName: string;
+  varietyGrade: string;
+  quantity: number;
+  unit: string;
+}
+
+function buildTripLoadDetails(trip: any): {
+  loadItems: TripLoadItem[];
+  totalBoxes: number | null;
+  cargoSummary: string;
+} {
+  const rawItems: any[] = Array.isArray(trip?.purchaseOrder?.items) ? trip.purchaseOrder.items : [];
+  const loadItems: TripLoadItem[] = rawItems.map((it: any) => ({
+    fruitName: String(it.fruitName || 'Fresh Produce'),
+    varietyGrade: String(it.varietyGrade || ''),
+    quantity: Number(it.quantity || 0),
+    unit: String(it.unit || 'BOX'),
+  }));
+
+  const sumQty = loadItems.reduce((sum, item) => sum + (Number.isFinite(item.quantity) ? item.quantity : 0), 0);
+  const totalBoxes = trip?.totalBoxes ? Number(trip.totalBoxes) : sumQty > 0 ? Math.round(sumQty) : null;
+
+  const derivedSummary = loadItems
+    .map((item) => (item.varietyGrade ? `${item.fruitName} (${item.varietyGrade})` : item.fruitName))
+    .filter(Boolean)
+    .join(', ');
+
+  return {
+    loadItems,
+    totalBoxes,
+    cargoSummary: trip?.cargoSummary || derivedSummary || 'Fresh Wholesale Fruits',
+  };
+}
+
+function sanitizeMilestonesForEmployee(milestones: any[] = []) {
+  return milestones.map((m: any) => ({
+    ...m,
+    description: m?.description
+      ? String(m.description).replace(/\ballotted to PO\s+[A-Z0-9\/-]+/gi, 'allotted for consignment delivery')
+      : m?.description,
+  }));
 }
 
 /**
@@ -274,12 +320,14 @@ export async function createTruckTrip(req: AuthRequest, res: Response) {
 export async function getActiveTrips(req: AuthRequest, res: Response) {
   try {
     const user = req.user;
+    const isEmployee = user?.role === 'EMPLOYEE';
+    const isVendor = user?.role === 'VENDOR';
     const whereClause: any = {
       hiddenFromMap: false,
     };
 
     // Vendor can ONLY see trips associated with their vendor profile or their POs
-    if (user?.role === 'VENDOR') {
+    if (isVendor) {
       const vendorProfile = await prisma.vendorProfile.findUnique({
         where: { userId: user.id },
       });
@@ -308,6 +356,14 @@ export async function getActiveTrips(req: AuthRequest, res: Response) {
             grandTotal: true,
             supplier: { select: { name: true } },
             vendorProfile: { select: { businessName: true, vendorId: true } },
+            items: {
+              select: {
+                fruitName: true,
+                varietyGrade: true,
+                quantity: true,
+                unit: true,
+              },
+            },
           },
         },
         trackingTokens: {
@@ -403,6 +459,11 @@ export async function getActiveTrips(req: AuthRequest, res: Response) {
           remainingMin = computeDynamicEtaMinutes(remainingKm, t.currentSpeed, plannedKm, plannedMin);
         }
 
+        const loadDetails = buildTripLoadDetails(t);
+        const sanitizedMilestones = isEmployee
+          ? sanitizeMilestonesForEmployee(t.milestones)
+          : t.milestones;
+
         return {
           ...t,
           originLat,
@@ -410,11 +471,18 @@ export async function getActiveTrips(req: AuthRequest, res: Response) {
           originName,
           plannedDistanceKm: plannedKm,
           plannedDurationMin: plannedMin,
-          trackingTokens: user?.role === 'VENDOR' ? [] : t.trackingTokens,
+          cargoSummary: loadDetails.cargoSummary,
+          totalBoxes: loadDetails.totalBoxes,
+          loadItems: loadDetails.loadItems,
+          milestones: sanitizedMilestones,
+          purchaseOrderId: isEmployee ? null : t.purchaseOrderId,
+          vendorProfileId: isEmployee ? null : t.vendorProfileId,
+          purchaseOrder: isEmployee ? null : t.purchaseOrder,
+          trackingTokens: isVendor || isEmployee ? [] : t.trackingTokens,
           condition: liveCondition,
           remainingKm,
           remainingMin,
-          activeToken: user?.role === 'VENDOR' ? null : (t.trackingTokens[0]?.token || null),
+          activeToken: isVendor || isEmployee ? null : (t.trackingTokens[0]?.token || null),
           routeGeometry: parsedGeom,
         };
       })
@@ -435,6 +503,9 @@ export async function getTripById(req: AuthRequest, res: Response) {
     const { id } = req.params;
     const user = req.user;
 
+    const isEmployee = user?.role === 'EMPLOYEE';
+    const isVendor = user?.role === 'VENDOR';
+
     const trip = await prisma.truckTrip.findFirst({
       where: {
         OR: [{ id }, { tripNumber: id }],
@@ -447,7 +518,16 @@ export async function getTripById(req: AuthRequest, res: Response) {
             poDate: true,
             grandTotal: true,
             orderPersonPlace: true,
-            items: true,
+            items: {
+              select: {
+                id: true,
+                fruitName: true,
+                category: true,
+                varietyGrade: true,
+                quantity: true,
+                unit: true,
+              },
+            },
             supplier: { select: { name: true, phone: true } },
             vendorProfile: { select: { businessName: true, vendorId: true, contactPerson: true, phone: true } },
           },
@@ -507,11 +587,19 @@ export async function getTripById(req: AuthRequest, res: Response) {
             trip.plannedDurationMin
           );
 
+    const loadDetails = buildTripLoadDetails(trip);
     return res.json({
       ...trip,
+      cargoSummary: loadDetails.cargoSummary,
+      totalBoxes: loadDetails.totalBoxes,
+      loadItems: loadDetails.loadItems,
+      milestones: isEmployee ? sanitizeMilestonesForEmployee(trip.milestones) : trip.milestones,
+      purchaseOrderId: isEmployee ? null : trip.purchaseOrderId,
+      vendorProfileId: isEmployee ? null : trip.vendorProfileId,
+      purchaseOrder: isEmployee ? null : trip.purchaseOrder,
       remainingKm,
       remainingMin,
-      trackingTokens: user?.role === 'VENDOR' ? [] : trip.trackingTokens,
+      trackingTokens: isVendor || isEmployee ? [] : trip.trackingTokens,
       routeGeometry: parsedRoute,
     });
   } catch (error: any) {
@@ -697,6 +785,9 @@ export async function driverGetTrip(req: Request, res: Response) {
         temperature: trip.temperature,
         cargoSummary: trip.cargoSummary,
         totalBoxes: trip.totalBoxes,
+        apkDownloadedAt: trip.apkDownloadedAt,
+        apkActiveAt: trip.apkActiveAt,
+        gpsSource: trip.gpsSource,
         routeGeometry: trip.routeGeometry ? JSON.parse(trip.routeGeometry) : null,
         milestones: trip.milestones,
         deliveryProofs: trip.deliveryProofs,
@@ -966,7 +1057,7 @@ export async function driverPostAction(req: Request, res: Response) {
 export async function driverPingGPS(req: Request, res: Response) {
   try {
     const { token } = req.params;
-    const { lat, lng, accuracy, speed, bearing, batteryLevel, temperature } = req.body;
+    const { lat, lng, accuracy, speed, bearing, batteryLevel, temperature, source } = req.body;
 
     const nLat = Number(lat);
     const nLng = Number(lng);
@@ -1083,6 +1174,15 @@ export async function driverPingGPS(req: Request, res: Response) {
       } catch {}
     }
 
+    const isAndroidApk = source === 'ANDROID_APK';
+    const apkUpdateFields: Record<string, any> = isAndroidApk
+      ? {
+          apkDownloadedAt: trip.apkDownloadedAt ?? nowTime,
+          apkActiveAt: trip.apkActiveAt ?? nowTime,
+          gpsSource: 'ANDROID_APK',
+        }
+      : {};
+
     // Update current location on Trip
     const updatedTrip = await prisma.truckTrip.update({
       where: { id: trip.id },
@@ -1095,9 +1195,19 @@ export async function driverPingGPS(req: Request, res: Response) {
         lastPingAt: nowTime,
         temperature: nTemp,
         condition: trip.condition === 'DELAYED_GPS' ? 'NORMAL' : trip.condition,
+        ...apkUpdateFields,
         ...dynamicRouteData,
       },
     });
+
+    if (isAndroidApk && !trip.apkActiveAt) {
+      await ensureApkMilestone(
+        trip.id,
+        'APK_INSTALLED',
+        'SAFAL Driver App Active',
+        'Driver opened SAFAL Driver Android APK with background GPS enabled.'
+      );
+    }
 
     const activeRouteCoords: Array<[number, number]> | null = parsedCurrentRoute?.coordinates || null;
     const remainingKm = computeRouteRemainingKm(
@@ -1134,6 +1244,9 @@ export async function driverPingGPS(req: Request, res: Response) {
         routeGeometry: rerouted ? parsedCurrentRoute : undefined,
         status: updatedTrip.status,
         condition: updatedTrip.condition,
+        apkDownloadedAt: updatedTrip.apkDownloadedAt,
+        apkActiveAt: updatedTrip.apkActiveAt,
+        gpsSource: updatedTrip.gpsSource,
         timestamp: Date.now(),
       },
     });
@@ -1273,6 +1386,128 @@ export async function verifyDeliveryProof(req: AuthRequest, res: Response) {
     return res.json({ success: true, trip: updatedTrip });
   } catch (error: any) {
     console.error('verifyDeliveryProof error:', error);
+    return res.status(500).json({ error: error.message });
+  }
+}
+
+async function ensureApkMilestone(tripId: string, type: string, title: string, description: string) {
+  const existing = await prisma.tripMilestone.findFirst({
+    where: { tripId, type },
+    select: { id: true },
+  });
+  if (!existing) {
+    await prisma.tripMilestone.create({
+      data: { tripId, type, title, description },
+    });
+  }
+}
+
+async function recordTripApkEvent(trip: any, event: 'DOWNLOAD_CLICKED' | 'APK_ACTIVE') {
+  const now = new Date();
+  const isActive = event === 'APK_ACTIVE';
+  const updated = await prisma.truckTrip.update({
+    where: { id: trip.id },
+    data: isActive
+      ? {
+          apkDownloadedAt: trip.apkDownloadedAt ?? now,
+          apkActiveAt: trip.apkActiveAt ?? now,
+          gpsSource: 'ANDROID_APK',
+        }
+      : {
+          apkDownloadedAt: trip.apkDownloadedAt ?? now,
+        },
+  });
+
+  if (isActive && !trip.apkActiveAt) {
+    await ensureApkMilestone(
+      trip.id,
+      'APK_INSTALLED',
+      'SAFAL Driver App Active',
+      'Driver opened SAFAL Driver Android APK with background GPS enabled.'
+    );
+  } else if (!isActive && !trip.apkDownloadedAt) {
+    await ensureApkMilestone(
+      trip.id,
+      'APK_DOWNLOADED',
+      'Driver APK Downloaded',
+      'Driver clicked the SAFAL Driver Android APK download link.'
+    );
+  }
+
+  notifyLiveSync({
+    type: 'TRUCK_STATUS_UPDATE',
+    entityId: trip.id,
+    metadata: {
+      tripId: trip.id,
+      apkDownloadedAt: updated.apkDownloadedAt,
+      apkActiveAt: updated.apkActiveAt,
+      gpsSource: updated.gpsSource,
+    },
+  });
+
+  return updated;
+}
+
+function resolveApkFilePath(): string | null {
+  const candidates = [
+    path.resolve(process.cwd(), '../frontend/public/downloads/safal-driver.apk'),
+    path.resolve(process.cwd(), '../frontend/dist/downloads/safal-driver.apk'),
+    '/var/www/safal/downloads/safal-driver.apk',
+  ];
+  return candidates.find((p) => fs.existsSync(p)) || null;
+}
+
+/**
+ * Public: Token-tracked SAFAL Driver APK download (logs download on trip, then serves/redirects APK)
+ */
+export async function driverDownloadApk(req: Request, res: Response) {
+  try {
+    const { token } = req.params;
+    const trackingToken = await prisma.driverTrackingToken.findUnique({
+      where: { token },
+      include: { trip: true },
+    });
+
+    if (trackingToken && !trackingToken.revoked) {
+      await recordTripApkEvent(trackingToken.trip, 'DOWNLOAD_CLICKED');
+    }
+  } catch (error) {
+    console.warn('driverDownloadApk tracking log warning:', error);
+  }
+
+  const apkPath = resolveApkFilePath();
+  if (apkPath) {
+    return res.download(apkPath, 'safal-driver.apk');
+  }
+  return res.redirect('/downloads/safal-driver.apk');
+}
+
+/**
+ * Public: Record driver APK download click or native APK active status
+ */
+export async function driverPostApkStatus(req: Request, res: Response) {
+  try {
+    const { token } = req.params;
+    const event = req.body?.event === 'APK_ACTIVE' ? 'APK_ACTIVE' : 'DOWNLOAD_CLICKED';
+
+    const trackingToken = await prisma.driverTrackingToken.findUnique({
+      where: { token },
+      include: { trip: true },
+    });
+
+    if (!trackingToken || trackingToken.revoked) {
+      return res.status(404).json({ error: 'Invalid or revoked tracking token' });
+    }
+
+    const updated = await recordTripApkEvent(trackingToken.trip, event);
+    return res.json({
+      success: true,
+      apkDownloadedAt: updated.apkDownloadedAt,
+      apkActiveAt: updated.apkActiveAt,
+      gpsSource: updated.gpsSource,
+    });
+  } catch (error: any) {
+    console.error('driverPostApkStatus error:', error);
     return res.status(500).json({ error: error.message });
   }
 }

@@ -17,6 +17,8 @@ import {
   driverUploadDeliveryProof,
   verifyDeliveryProof,
   removeTripFromMap,
+  driverDownloadApk,
+  driverPostApkStatus,
 } from '../controllers/trackingController.js';
 
 const router = Router();
@@ -25,6 +27,8 @@ const router = Router();
 // PUBLIC DRIVER TOKEN ROUTES (NO LOGIN NEEDED)
 // ==========================================
 router.get('/driver/:token', driverGetTrip);
+router.get('/driver/:token/download-apk', driverDownloadApk);
+router.post('/driver/:token/apk-status', driverPostApkStatus);
 router.post('/driver/:token/consent', driverRecordConsent);
 router.post('/driver/:token/action', driverPostAction);
 router.post('/driver/:token/ping', driverPingGPS);

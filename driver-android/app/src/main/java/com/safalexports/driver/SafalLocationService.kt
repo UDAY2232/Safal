@@ -227,6 +227,7 @@ class SafalLocationService : Service() {
                     if (battery != null) {
                         put("batteryLevel", battery)
                     }
+                    put("source", "ANDROID_APK")
                 }
 
                 OutputStreamWriter(conn.outputStream).use { writer ->

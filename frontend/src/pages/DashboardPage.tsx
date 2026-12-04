@@ -40,6 +40,8 @@ import {
   ArrowUpRight,
   ArrowDownRight,
   Smartphone,
+  Package,
+  Navigation,
 } from 'lucide-react';
 import { VENDOR_WHITELISTED_LOCATIONS, MySalaryData } from '../types';
 import { getMobilePushStatus, requestMobileNotificationPermission, PushPermissionStatus } from '../utils/mobilePush';
@@ -184,6 +186,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate, onCrea
   // Personal Employee Salary State (Self-Only)
   const [showMySalaryModal, setShowMySalaryModal] = useState(false);
   const [mySalaryData, setMySalaryData] = useState<MySalaryData | null>(null);
+  const [employeeLiveTrips, setEmployeeLiveTrips] = useState<any[]>([]);
 
   // Mobile Push Notification Prompt State
   const [pushStatus, setPushStatus] = useState<PushPermissionStatus>('default');
@@ -446,12 +449,20 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate, onCrea
           } catch {}
         }
 
-        // For employee accounts, fetch fresh personal wage/salary records
+        // For employee accounts, fetch fresh personal wage/salary records + live truck & load feed
         if (user?.role === 'EMPLOYEE' || user?.role === 'SALES_EMPLOYEE') {
           try {
             const wageRes = await api.getMySalary();
             if (isMounted && wageRes?.mySalary) {
               setMySalaryData(wageRes.mySalary);
+            }
+          } catch {}
+        }
+        if (user?.role === 'EMPLOYEE') {
+          try {
+            const tripsRes = await api.getActiveTruckTrips();
+            if (isMounted && Array.isArray(tripsRes)) {
+              setEmployeeLiveTrips(tripsRes);
             }
           } catch {}
         }
@@ -564,6 +575,14 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate, onCrea
                 className="inline-flex items-center gap-2 px-4 py-2.5 bg-emerald-800/80 hover:bg-emerald-800 text-white rounded-xl text-xs font-bold transition border border-emerald-600/40 shadow-sm"
               >
                 <CreditCard size={15} /> Customer Due (CD)
+              </button>
+            )}
+            {isEmployee && (
+              <button
+                onClick={() => onNavigate('Live Truck Tracking')}
+                className="inline-flex items-center gap-2 px-4 py-2.5 bg-[#FC8019] hover:bg-[#ea700c] text-white rounded-xl text-xs font-bold transition shadow-sm cursor-pointer"
+              >
+                <Navigation size={15} /> Live Truck Maps ({employeeLiveTrips.length})
               </button>
             )}
             <button
@@ -714,6 +733,119 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate, onCrea
             onClick={() => onNavigate(isAccountant ? 'Bill Clearance' : 'Employee Expenses')}
           />
         </section>
+
+        {/* Incoming Trucks, Live Routes & Load Varieties (Employee Operations Feed - Zero PO/Vendor Info) */}
+        {isEmployee && (
+          <section className="bg-white rounded-2xl border border-emerald-200 p-4 sm:p-5 shadow-sm space-y-3.5">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-gray-100 pb-3">
+              <div>
+                <div className="flex items-center gap-2">
+                  <span className="w-2 h-2 rounded-full bg-[#0C831F] animate-pulse" />
+                  <span className="text-[10px] font-black uppercase tracking-widest text-[#0C831F]">
+                    Live Fleet &amp; Load Arrival Feed
+                  </span>
+                </div>
+                <h2 className="text-base font-extrabold text-gray-900 mt-0.5 flex items-center gap-2">
+                  <Truck size={18} className="text-[#FC8019]" /> Incoming Trucks, Boxes &amp; Varieties ({employeeLiveTrips.length})
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => onNavigate('Live Truck Tracking')}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#064D2B] hover:bg-[#086333] text-white text-xs font-bold transition shadow-xs self-start sm:self-auto cursor-pointer"
+              >
+                <Navigation size={14} /> Open Live Highway Map <ArrowRight size={13} />
+              </button>
+            </div>
+
+            {employeeLiveTrips.length === 0 ? (
+              <div className="py-6 text-center text-xs text-gray-400">
+                No active trucks dispatched at the moment. Live routes, box counts, and fruit varieties appear here automatically.
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+                {employeeLiveTrips.slice(0, 6).map((trip: any) => (
+                  <div
+                    key={trip.id}
+                    onClick={() => onNavigate('Live Truck Tracking', { orderNumber: trip.tripNumber })}
+                    className="p-3.5 rounded-xl border border-gray-200 hover:border-emerald-400 hover:bg-emerald-50/20 transition cursor-pointer flex flex-col gap-2 bg-gray-50/50"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <div className="text-sm font-black font-mono text-gray-900">{trip.vehicleNumber}</div>
+                        <div className="text-[11px] font-semibold text-gray-600">
+                          {trip.driverName} • {trip.driverPhone}
+                        </div>
+                      </div>
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[9px] font-black uppercase ${
+                          trip.status === 'IN_TRANSIT'
+                            ? 'bg-emerald-100 text-[#0C831F] border border-emerald-300'
+                            : trip.status === 'ARRIVED'
+                            ? 'bg-blue-100 text-blue-800 border border-blue-300'
+                            : 'bg-orange-50 text-[#FC8019] border border-orange-200'
+                        }`}
+                      >
+                        {String(trip.status || '').replace(/_/g, ' ')}
+                      </span>
+                    </div>
+
+                    <div className="text-[11px] text-gray-700 bg-white px-2.5 py-1.5 rounded-lg border border-gray-200 flex items-center justify-between gap-2">
+                      <span className="truncate font-semibold flex items-center gap-1">
+                        <MapPin size={12} className="text-[#FC8019] shrink-0" />
+                        {trip.originName || 'Pickup'} ➔ {trip.destName}
+                      </span>
+                      <span className="font-mono font-black text-[#0C831F] shrink-0">
+                        {trip.lastPingAt && trip.remainingKm !== null && trip.remainingKm !== undefined
+                          ? `${trip.remainingKm} km`
+                          : '--'}
+                      </span>
+                    </div>
+
+                    <div className="p-2 rounded-lg bg-emerald-50/70 border border-emerald-200/80 text-[11px] space-y-1">
+                      <div className="flex items-center justify-between font-bold text-emerald-950">
+                        <span className="flex items-center gap-1">
+                          <Package size={12} className="text-[#087A3E]" /> Load &amp; Varieties
+                        </span>
+                        <span className="font-mono text-[#087A3E]">
+                          {trip.totalBoxes ? `${trip.totalBoxes} Boxes` : 'Produce Load'}
+                        </span>
+                      </div>
+                      {Array.isArray(trip.loadItems) && trip.loadItems.length > 0 ? (
+                        <div className="flex flex-wrap gap-1">
+                          {trip.loadItems.map((it: any, idx: number) => (
+                            <span
+                              key={idx}
+                              className="px-1.5 py-0.5 rounded bg-white border border-emerald-200 text-[10px] font-semibold text-gray-800"
+                            >
+                              {it.fruitName}
+                              {it.varietyGrade ? ` (${it.varietyGrade})` : ''} • {it.quantity} {it.unit}
+                            </span>
+                          ))}
+                        </div>
+                      ) : (
+                        <div className="text-[10px] text-gray-700 truncate font-medium">
+                          {trip.cargoSummary || 'Fresh Wholesale Produce'}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="flex items-center justify-between text-[10px] text-gray-500 pt-1 border-t border-gray-200/70">
+                      <span>
+                        {trip.lastPingAt
+                          ? `Speed: ${Math.round(Number(trip.currentSpeed || 0))} km/h`
+                          : 'Waiting Driver GPS'}
+                      </span>
+                      <span className="font-bold text-[#087A3E] inline-flex items-center gap-0.5">
+                        Track on Map <ArrowRight size={11} />
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+        )}
 
         {/* Workload Breakdown */}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">

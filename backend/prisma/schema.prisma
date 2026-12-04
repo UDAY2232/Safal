@@ -1067,6 +1067,9 @@ model TruckTrip {
   startedAt            DateTime?
   completedAt          DateTime?
   hiddenFromMap        Boolean               @default(false)
+  apkDownloadedAt      DateTime?
+  apkActiveAt          DateTime?
+  gpsSource            String?               @default("BROWSER") // 'BROWSER', 'ANDROID_APK'
   createdById          String?
   trackingTokens       DriverTrackingToken[]
   gpsHistory           TripGPSHistory[]

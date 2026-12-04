@@ -2,6 +2,7 @@ package com.safalexports.driver
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -39,6 +40,7 @@ class MainActivity : AppCompatActivity() {
 
     private var pendingToken: String? = null
     private var pendingApiBase: String = SafalLocationService.DEFAULT_API_BASE
+    private var bgPromptShown: Boolean = false
 
     private val fileChooserLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -56,20 +58,20 @@ class MainActivity : AppCompatActivity() {
         val coarse = grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true
         if (fine || coarse) {
             pendingToken?.let { startForegroundLocationService(it, pendingApiBase) }
-            // Also request background location on Android 10+ so screen-off tracking stays reliable
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
-                ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_BACKGROUND_LOCATION) != PackageManager.PERMISSION_GRANTED
-            ) {
-                bgLocationLauncher.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
-            }
+            notifyWebPermissionState()
+            promptAllTimeLocationIfNeeded(force = false)
         } else {
+            notifyWebPermissionState()
             Toast.makeText(this, "Please allow Location permission for SAFAL Live Tracking", Toast.LENGTH_LONG).show()
         }
     }
 
     private val bgLocationLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
-    ) { /* Service already works with foregroundServiceType="location" when started in foreground */ }
+    ) {
+        notifyWebPermissionState()
+        pendingToken?.let { startForegroundLocationService(it, pendingApiBase) }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -254,7 +256,59 @@ class MainActivity : AppCompatActivity() {
         webView.loadUrl("https://safalexports.com/track/$token")
     }
 
-    private fun requestBasePermissions() {
+    private fun hasLocationPermissionInternal(): Boolean {
+        val fine = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        val coarse = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        return fine || coarse
+    }
+
+    private fun hasAllTimeLocationInternal(): Boolean {
+        if (!hasLocationPermissionInternal()) return false
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_BACKGROUND_LOCATION) == PackageManager.PERMISSION_GRANTED
+        } else {
+            true
+        }
+    }
+
+    private fun notifyWebPermissionState() {
+        val fg = hasLocationPermissionInternal()
+        val bg = hasAllTimeLocationInternal()
+        if (::webView.isInitialized) {
+            webView.post {
+                webView.evaluateJavascript(
+                    "window.onSafalNativePermissionResult && window.onSafalNativePermissionResult($fg, $bg);",
+                    null
+                )
+            }
+        }
+    }
+
+    private fun promptAllTimeLocationIfNeeded(force: Boolean) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
+        if (hasAllTimeLocationInternal()) return
+        if (!hasLocationPermissionInternal()) return
+        if (!force && bgPromptShown) return
+        bgPromptShown = true
+
+        if (Build.VERSION.SDK_INT == Build.VERSION_CODES.Q) {
+            bgLocationLauncher.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+            return
+        }
+
+        // Android 11+ requires directing the user to Settings to select "Allow all the time"
+        AlertDialog.Builder(this)
+            .setTitle("Allow Location All the Time")
+            .setMessage("Tap \"Allow All Time\" below, then select \"Allow all the time\" so SAFAL shows your live route continuously.")
+            .setCancelable(true)
+            .setPositiveButton("Allow All Time") { _, _ ->
+                bgLocationLauncher.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+            }
+            .setNegativeButton("Later", null)
+            .show()
+    }
+
+    private fun requestBasePermissions(forceAllTimePrompt: Boolean = false) {
         val needed = mutableListOf<String>()
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
             needed.add(Manifest.permission.ACCESS_FINE_LOCATION)
@@ -272,6 +326,8 @@ class MainActivity : AppCompatActivity() {
         }
         if (needed.isNotEmpty()) {
             permissionLauncher.launch(needed.toTypedArray())
+        } else {
+            promptAllTimeLocationIfNeeded(force = forceAllTimePrompt)
         }
     }
 
@@ -302,6 +358,19 @@ class MainActivity : AppCompatActivity() {
     inner class NativeBridge {
         @JavascriptInterface
         fun isNativeApp(): Boolean = true
+
+        @JavascriptInterface
+        fun hasLocationPermission(): Boolean = hasLocationPermissionInternal()
+
+        @JavascriptInterface
+        fun hasAllTimeLocation(): Boolean = hasAllTimeLocationInternal()
+
+        @JavascriptInterface
+        fun requestAllTimeLocation() {
+            runOnUiThread {
+                requestBasePermissions(forceAllTimePrompt = true)
+            }
+        }
 
         @JavascriptInterface
         fun startForegroundTracking(token: String, apiBase: String) {

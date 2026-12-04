@@ -20,6 +20,10 @@ import {
   ChevronRight,
   Check,
   Trash2,
+  Smartphone,
+  ShieldCheck,
+  Download,
+  Package,
 } from 'lucide-react';
 import { api } from '../services/api';
 import { MapboxTruckMap, TripMapItem } from '../components/tracking/MapboxTruckMap';
@@ -34,6 +38,36 @@ interface LiveTrackingPageProps {
   initialSearch?: string;
 }
 
+function getApkStatusMeta(trip: any) {
+  if (trip?.apkActiveAt || trip?.gpsSource === 'ANDROID_APK') {
+    return {
+      state: 'ACTIVE' as const,
+      shortLabel: 'APK Installed',
+      badgeClass: 'bg-emerald-50 text-[#0C831F] border-emerald-200',
+      title: 'SAFAL Driver APK Active',
+      subtitle: trip?.apkActiveAt
+        ? `App active since ${new Date(trip.apkActiveAt).toLocaleString()} • Screen-off background GPS`
+        : 'Running inside SAFAL Driver Android APK • Screen-off background GPS',
+    };
+  }
+  if (trip?.apkDownloadedAt) {
+    return {
+      state: 'DOWNLOADED' as const,
+      shortLabel: 'APK Downloaded',
+      badgeClass: 'bg-sky-50 text-sky-700 border-sky-200',
+      title: 'APK Downloaded (Waiting Open)',
+      subtitle: `Downloaded at ${new Date(trip.apkDownloadedAt).toLocaleString()} — waiting for driver to open link in App`,
+    };
+  }
+  return {
+    state: 'PENDING' as const,
+    shortLabel: 'APK Not Downloaded',
+    badgeClass: 'bg-gray-100 text-gray-600 border-gray-200',
+    title: 'APK Not Downloaded Yet',
+    subtitle: 'Driver is on browser only (or has not opened APK download link yet)',
+  };
+}
+
 export const LiveTrackingPage: React.FC<LiveTrackingPageProps> = ({
   onNotify,
   initialOrderId,
@@ -42,6 +76,7 @@ export const LiveTrackingPage: React.FC<LiveTrackingPageProps> = ({
   const { user } = useAuth();
   const isAdmin = user?.role === 'ADMIN' || user?.role === 'ACCOUNTANT';
   const isStrictAdmin = user?.role === 'ADMIN';
+  const isEmployee = user?.role === 'EMPLOYEE';
 
   const [trips, setTrips] = useState<TripMapItem[]>([]);
   const [deletingTripId, setDeletingTripId] = useState<string | null>(null);
@@ -156,6 +191,9 @@ export const LiveTrackingPage: React.FC<LiveTrackingPageProps> = ({
                   routeGeometry: m.routeGeometry ?? t.routeGeometry,
                   status: m.status ?? t.status,
                   condition: m.condition ?? t.condition,
+                  apkDownloadedAt: m.apkDownloadedAt ?? t.apkDownloadedAt,
+                  apkActiveAt: m.apkActiveAt ?? t.apkActiveAt,
+                  gpsSource: m.gpsSource ?? t.gpsSource,
                 }
               : t
           )
@@ -172,6 +210,9 @@ export const LiveTrackingPage: React.FC<LiveTrackingPageProps> = ({
                   remainingKm: m.remainingKm ?? prev.remainingKm,
                   remainingMin: m.remainingMin ?? prev.remainingMin,
                   routeGeometry: m.routeGeometry ?? prev.routeGeometry,
+                  apkDownloadedAt: m.apkDownloadedAt ?? prev.apkDownloadedAt,
+                  apkActiveAt: m.apkActiveAt ?? prev.apkActiveAt,
+                  gpsSource: m.gpsSource ?? prev.gpsSource,
                 }
               : prev
           );
@@ -445,24 +486,17 @@ export const LiveTrackingPage: React.FC<LiveTrackingPageProps> = ({
 
   const handleShareWhatsApp = (token: string, phone: string, veh: string, tripNum: string, origin: string = '', dest: string = '') => {
     const fullUrl = buildDriverTrackingUrl(token);
-    const apkUrl = buildDriverApkUrl();
+    const apkUrl = buildDriverApkUrl(token);
     const text = encodeURIComponent(
       `SAFAL EXPORT AND IMPORT PVT LTD\n\n` +
-      `A new truck trip has been assigned to you.\n\n` +
-      `Trip ID: ${tripNum}\n` +
-      `Vehicle Number: ${veh}\n` +
-      `Pickup: ${origin || 'Your Starting Location'}\n` +
-      `Destination: ${dest || 'Drop Hub'}\n\n` +
-      `First-time setup (Recommended for uninterrupted background GPS):\n` +
-      `Install SAFAL Driver App (APK): ${apkUrl}\n\n` +
-      `Trip Steps:\n` +
-      `1. Open the Tracking Link below on your mobile phone (opens in SAFAL Driver App once installed).\n` +
-      `2. Allow Location permission (All the time / Always).\n` +
-      `3. Keep device GPS enabled.\n` +
-      `4. Tap ACCEPT TRIP & then START TRIP when starting.\n` +
-      `5. Live route to destination starts automatically from your location.\n\n` +
-      `Tracking Link: ${fullUrl}\n\n` +
-      `SAFAL EXPORT AND IMPORT PVT LTD`
+      `New Trip Assigned: ${tripNum} (${veh})\n` +
+      `Route: ${origin || 'Pickup'} -> ${dest || 'Drop Hub'}\n\n` +
+      `Install SAFAL Driver App (One-time): ${apkUrl}\n\n` +
+      `Easy 3 Steps:\n` +
+      `1. Open link & tap "Allow all the time" Location\n` +
+      `2. Tap "START TRIP"\n` +
+      `3. Tap "COMPLETE TRIP" when you reach hub\n\n` +
+      `Tracking Link: ${fullUrl}`
     );
     const cleanPhone = phone.replace(/[^0-9]/g, '');
     const targetPhone = cleanPhone.length === 10 ? `91${cleanPhone}` : cleanPhone;
@@ -638,7 +672,7 @@ export const LiveTrackingPage: React.FC<LiveTrackingPageProps> = ({
                   {trips.map((t: any) => {
                     const isFocused = t.id === activeMapTripId;
                     const isLive = t.status !== 'COMPLETED' && Boolean(t.lastPingAt);
-                    const poBadge = t.purchaseOrder?.poNumber || t.tripNumber;
+                    const poBadge = isEmployee ? t.tripNumber : (t.purchaseOrder?.poNumber || t.tripNumber);
                     return (
                       <button
                         key={t.id}
@@ -729,6 +763,7 @@ export const LiveTrackingPage: React.FC<LiveTrackingPageProps> = ({
                       ? t.originName
                       : 'Driver GPS'
                     : 'Awaiting Start';
+                const apkMeta = getApkStatusMeta(t);
                 return (
                   <div
                     key={t.id}
@@ -756,19 +791,36 @@ export const LiveTrackingPage: React.FC<LiveTrackingPageProps> = ({
                         </div>
                       </div>
 
-                      <span
-                        className={`px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider shrink-0 ${
-                          t.status === 'IN_TRANSIT'
-                            ? 'bg-emerald-100 text-[#0C831F] border border-emerald-300'
-                            : t.status === 'ARRIVED'
-                            ? 'bg-blue-100 text-blue-800 border border-blue-300'
-                            : t.condition === 'DELAYED_GPS'
-                            ? 'bg-amber-100 text-amber-800 border border-amber-300'
-                            : 'bg-orange-50 text-[#FC8019] border border-orange-200'
-                        }`}
-                      >
-                        {t.status.replace(/_/g, ' ')}
-                      </span>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {isAdmin && (
+                          <span
+                            className={`px-1.5 py-0.5 rounded-full text-[9px] font-bold border inline-flex items-center gap-1 ${apkMeta.badgeClass}`}
+                            title={apkMeta.subtitle}
+                          >
+                            {apkMeta.state === 'ACTIVE' ? (
+                              <ShieldCheck size={10} />
+                            ) : apkMeta.state === 'DOWNLOADED' ? (
+                              <Download size={10} />
+                            ) : (
+                              <Smartphone size={10} />
+                            )}
+                            {apkMeta.shortLabel}
+                          </span>
+                        )}
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider shrink-0 ${
+                            t.status === 'IN_TRANSIT'
+                              ? 'bg-emerald-100 text-[#0C831F] border border-emerald-300'
+                              : t.status === 'ARRIVED'
+                              ? 'bg-blue-100 text-blue-800 border border-blue-300'
+                              : t.condition === 'DELAYED_GPS'
+                              ? 'bg-amber-100 text-amber-800 border border-amber-300'
+                              : 'bg-orange-50 text-[#FC8019] border border-orange-200'
+                          }`}
+                        >
+                          {t.status.replace(/_/g, ' ')}
+                        </span>
+                      </div>
                     </div>
 
                     <div className="flex items-center justify-between text-[11px] text-gray-700 bg-gray-50 px-2.5 py-1.5 rounded-lg">
@@ -777,6 +829,16 @@ export const LiveTrackingPage: React.FC<LiveTrackingPageProps> = ({
                       </span>
                       <span className="font-mono text-[#0C831F] font-black shrink-0 ml-1">
                         {hasLiveGps && t.remainingKm !== null && t.remainingKm !== undefined ? `${t.remainingKm} km` : '--'}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2 text-[10px] bg-emerald-50/60 border border-emerald-200/70 px-2.5 py-1 rounded-lg text-emerald-950">
+                      <span className="flex items-center gap-1 font-semibold truncate">
+                        <Package size={11} className="text-[#0C831F] shrink-0" />
+                        {t.cargoSummary || 'Fresh Wholesale Produce'}
+                      </span>
+                      <span className="font-mono font-black text-[#0C831F] shrink-0">
+                        {t.totalBoxes ? `${t.totalBoxes} Boxes` : '--'}
                       </span>
                     </div>
 
@@ -930,6 +992,29 @@ export const LiveTrackingPage: React.FC<LiveTrackingPageProps> = ({
             </div>
 
             <div className="p-3.5 rounded-xl bg-gray-50 border border-gray-200 space-y-2.5">
+              {isAdmin && (() => {
+                const drawerApk = getApkStatusMeta(drawerTrip);
+                return (
+                  <div className={`p-2.5 rounded-xl border flex items-start justify-between gap-2 ${drawerApk.badgeClass}`}>
+                    <div className="flex items-start gap-2 min-w-0">
+                      <div className="mt-0.5 shrink-0">
+                        {drawerApk.state === 'ACTIVE' ? (
+                          <ShieldCheck size={15} />
+                        ) : drawerApk.state === 'DOWNLOADED' ? (
+                          <Download size={15} />
+                        ) : (
+                          <Smartphone size={15} />
+                        )}
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-[11px] font-black leading-tight">{drawerApk.title}</div>
+                        <div className="text-[10px] opacity-90 mt-0.5 leading-snug">{drawerApk.subtitle}</div>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })()}
+
               <div className={`flex items-center justify-between text-xs ${isAdmin ? 'border-b border-gray-200 pb-2' : ''}`}>
                 <span className="font-bold text-gray-700">Driver Name &amp; Phone:</span>
                 <span className="font-black text-gray-900 font-mono flex items-center gap-1">
@@ -1020,7 +1105,42 @@ export const LiveTrackingPage: React.FC<LiveTrackingPageProps> = ({
               )}
             </div>
 
-            {drawerTrip.purchaseOrder && (
+            <div className="p-3.5 rounded-xl bg-emerald-50/60 border border-emerald-200 space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="font-bold text-emerald-950 flex items-center gap-1.5">
+                  <Package size={14} className="text-[#0C831F]" /> Load &amp; Fruit Varieties
+                </span>
+                <span className="px-2 py-0.5 rounded-full bg-white border border-emerald-300 font-mono font-black text-[#0C831F] text-[11px]">
+                  {drawerTrip.totalBoxes ? `${drawerTrip.totalBoxes} Total Boxes` : 'Produce Load'}
+                </span>
+              </div>
+              {Array.isArray(drawerTrip.loadItems) && drawerTrip.loadItems.length > 0 ? (
+                <div className="space-y-1">
+                  {drawerTrip.loadItems.map((item: any, idx: number) => (
+                    <div
+                      key={idx}
+                      className="flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-white border border-emerald-200/80 text-[11px]"
+                    >
+                      <span className="font-bold text-gray-900">
+                        {item.fruitName}
+                        {item.varietyGrade ? (
+                          <span className="text-gray-500 font-semibold"> • {item.varietyGrade}</span>
+                        ) : null}
+                      </span>
+                      <span className="font-mono font-black text-[#0C831F]">
+                        {item.quantity} {item.unit || 'BOX'}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="text-[11px] text-emerald-900 font-medium bg-white px-2.5 py-1.5 rounded-lg border border-emerald-200/80">
+                  {drawerTrip.cargoSummary || 'Fresh Wholesale Fruits'}
+                </div>
+              )}
+            </div>
+
+            {!isEmployee && drawerTrip.purchaseOrder && (
               <div className="p-3 rounded-xl bg-gray-50 border border-gray-200 space-y-1.5">
                 <div className="font-bold text-gray-800 flex items-center justify-between">
                   <span>Linked Purchase Order</span>

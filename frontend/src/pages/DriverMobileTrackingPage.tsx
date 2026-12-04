@@ -6,22 +6,14 @@ import {
   CheckCircle2,
   AlertTriangle,
   Play,
-  Pause,
   Clock,
   ShieldCheck,
-  Camera,
-  Upload,
   Phone,
   Battery,
   Gauge,
-  ArrowRight,
-  Info,
-  RefreshCw,
   FileText,
   AlertCircle,
   Check,
-  X,
-  ExternalLink,
   Milestone,
 } from 'lucide-react';
 import { api } from '../services/api';
@@ -31,9 +23,13 @@ declare global {
   interface Window {
     SafalNativeAndroid?: {
       isNativeApp?: () => boolean;
+      hasLocationPermission?: () => boolean;
+      hasAllTimeLocation?: () => boolean;
+      requestAllTimeLocation?: () => void;
       startForegroundTracking?: (token: string, apiBase: string) => void;
       stopForegroundTracking?: () => void;
     };
+    onSafalNativePermissionResult?: (fgGranted: boolean, bgGranted: boolean) => void;
   }
 }
 
@@ -46,7 +42,6 @@ export const DriverMobileTrackingPage: React.FC<DriverMobileTrackingPageProps> =
   const [error, setError] = useState<string | null>(null);
   const [trip, setTrip] = useState<any>(null);
   const [consentGiven, setConsentGiven] = useState(false);
-  const [showConsentModal, setShowConsentModal] = useState(false);
 
   // Live GPS tracking telemetry state
   const [isTracking, setIsTracking] = useState(false);
@@ -60,25 +55,17 @@ export const DriverMobileTrackingPage: React.FC<DriverMobileTrackingPageProps> =
   // GPS Verification & Permission Flow States
   const [permissionState, setPermissionState] = useState<'IDLE' | 'REQUESTING' | 'GRANTED' | 'DENIED' | 'UNAVAILABLE' | 'POOR_ACCURACY'>('IDLE');
   const [permissionErrorMsg, setPermissionErrorMsg] = useState<string>('');
-  const [testLocationAccepted, setTestLocationAccepted] = useState(false);
-
-  // Modals & Action Dialogs
-  const [activeModal, setActiveModal] = useState<string | null>(null);
-  const [modalInput, setModalInput] = useState('');
   const [submittingAction, setSubmittingAction] = useState(false);
   const [toastMessage, setToastMessage] = useState('');
   const [showConfirmAction, setShowConfirmAction] = useState<{ action: string; label: string } | null>(null);
-
-  // Delivery Proof state
-  const [proofPhotos, setProofPhotos] = useState<File[]>([]);
-  const [weighmentSlip, setWeighmentSlip] = useState<File | null>(null);
-  const [receivedGrossKg, setReceivedGrossKg] = useState('');
-  const [receivedTareKg, setReceivedTareKg] = useState('');
-  const [proofRemarks, setProofRemarks] = useState('');
+  const [hasAllTimeLocation, setHasAllTimeLocation] = useState<boolean>(() =>
+    Boolean(window.SafalNativeAndroid?.hasAllTimeLocation?.())
+  );
 
   const watchIdRef = useRef<number | null>(null);
   const pingIntervalRef = useRef<any>(null);
   const wakeLockRef = useRef<any>(null);
+  const autoActivatedRef = useRef<boolean>(false);
   const prevPingRef = useRef<{ lat: number; lng: number; time: number; speedMs: number } | null>(null);
   const isNativeDriverApp = Boolean(window.SafalNativeAndroid?.isNativeApp?.());
 
@@ -102,9 +89,6 @@ export const DriverMobileTrackingPage: React.FC<DriverMobileTrackingPageProps> =
         if (res.trip.currentLat && res.trip.currentLng) {
           setLastCoords({ lat: res.trip.currentLat, lng: res.trip.currentLng });
         }
-        if (!res.consentGiven && res.trip.status !== 'COMPLETED') {
-          setShowConsentModal(true);
-        }
       }
     } catch (err: any) {
       console.error('Failed to load driver trip:', err);
@@ -116,7 +100,34 @@ export const DriverMobileTrackingPage: React.FC<DriverMobileTrackingPageProps> =
 
   useEffect(() => {
     loadTripData();
+    if (isNativeDriverApp && token) {
+      api.driverReportApkStatus(token, 'APK_ACTIVE').catch(() => {});
+    }
   }, [token]);
+
+  // Listen for native Android "Allow all the time" permission completion and auto-activate GPS
+  useEffect(() => {
+    window.onSafalNativePermissionResult = (fgGranted: boolean, bgGranted: boolean) => {
+      setHasAllTimeLocation(bgGranted);
+      if (fgGranted && trip && trip.status !== 'COMPLETED' && trip.status !== 'CANCELLED') {
+        handleEnableLocationAndAcceptTrip();
+      }
+    };
+    return () => {
+      window.onSafalNativePermissionResult = undefined;
+    };
+  }, [trip?.id, trip?.status]);
+
+  // Auto-run Step 1 when native APK already has location permission so Admin sees driver immediately
+  useEffect(() => {
+    if (!trip || trip.status === 'COMPLETED' || trip.status === 'CANCELLED') return;
+    if (autoActivatedRef.current) return;
+    const needsStep1 = trip.status === 'ASSIGNED' || !consentGiven || !lastCoords;
+    if (needsStep1 && isNativeDriverApp && window.SafalNativeAndroid?.hasLocationPermission?.()) {
+      autoActivatedRef.current = true;
+      handleEnableLocationAndAcceptTrip();
+    }
+  }, [trip?.id, trip?.status, consentGiven]);
 
   // Read Battery API status if supported
   useEffect(() => {
@@ -178,6 +189,7 @@ export const DriverMobileTrackingPage: React.FC<DriverMobileTrackingPageProps> =
         speed: spdMs >= 0 ? spdMs : null,
         bearing: brg,
         batteryLevel,
+        source: isNativeDriverApp ? 'ANDROID_APK' : 'BROWSER',
       });
       if (pingRes && pingRes.speed !== undefined) {
         setSpeed(Math.round(Number(pingRes.speed) || 0));
@@ -278,11 +290,17 @@ export const DriverMobileTrackingPage: React.FC<DriverMobileTrackingPageProps> =
     };
   }, [trip?.status, consentGiven]);
 
-  // Handle Enable Location & Accept Trip Workflow (Section 5 requirement)
+  // Step 1: Allow Location (All the Time) -> capture GPS, register consent & accept trip immediately
   const handleEnableLocationAndAcceptTrip = async () => {
+    if (isNativeDriverApp && !window.SafalNativeAndroid?.hasAllTimeLocation?.()) {
+      try {
+        window.SafalNativeAndroid?.requestAllTimeLocation?.();
+      } catch {}
+    }
+
     if (!navigator.geolocation) {
       setPermissionState('UNAVAILABLE');
-      setPermissionErrorMsg('Your browser or mobile device does not support GPS Geolocation.');
+      setPermissionErrorMsg('Your mobile device does not support GPS Geolocation.');
       return;
     }
 
@@ -298,10 +316,9 @@ export const DriverMobileTrackingPage: React.FC<DriverMobileTrackingPageProps> =
           const spd = pos.coords.speed || 0;
           const brg = pos.coords.heading || 0;
 
-          // Check GPS accuracy
           if (acc > 1500) {
             setPermissionState('POOR_ACCURACY');
-            setPermissionErrorMsg(`GPS signal is weak (accuracy ±${Math.round(acc)}m). Please step outdoors away from tall obstacles and retry.`);
+            setPermissionErrorMsg(`GPS signal is weak (±${Math.round(acc)}m). Step outdoors and tap Retry.`);
             return;
           }
 
@@ -311,7 +328,6 @@ export const DriverMobileTrackingPage: React.FC<DriverMobileTrackingPageProps> =
           setBearing(brg);
           setLastPingTime(new Date());
 
-          // 1. Send test location ping to backend
           await api.driverPingGPS(token, {
             lat,
             lng,
@@ -319,17 +335,16 @@ export const DriverMobileTrackingPage: React.FC<DriverMobileTrackingPageProps> =
             speed: spd,
             bearing: brg,
             batteryLevel,
+            source: isNativeDriverApp ? 'ANDROID_APK' : 'BROWSER',
           });
 
-          // 2. Record consent
           await api.driverRecordConsent(token);
           setConsentGiven(true);
           try {
             window.SafalNativeAndroid?.startForegroundTracking?.(token, resolveTrackingApiBase());
           } catch {}
 
-          // 3. Accept trip if still in ASSIGNED status
-          if (trip.status === 'ASSIGNED') {
+          if (trip?.status === 'ASSIGNED') {
             const res = await api.driverPostAction(token, {
               action: 'ACCEPT_TRIP',
               lat,
@@ -340,104 +355,73 @@ export const DriverMobileTrackingPage: React.FC<DriverMobileTrackingPageProps> =
             }
           }
 
-          setTestLocationAccepted(true);
           setPermissionState('GRANTED');
-          showToast('✓ GPS Location Activated & Trip Accepted!');
+          showToast('Live GPS Activated — Your location is now visible on Admin Map!');
         } catch (err: any) {
           setPermissionState('UNAVAILABLE');
-          setPermissionErrorMsg('Could not register test location with SAFAL server: ' + err.message);
+          setPermissionErrorMsg('Could not connect to SAFAL server: ' + err.message);
         }
       },
       (err) => {
-        if (err.code === 1) { // PERMISSION_DENIED
+        if (err.code === 1) {
           setPermissionState('DENIED');
-          setPermissionErrorMsg('Location permission was denied. Tap the lock/tune icon in your browser address bar, set Location to "Allow", and tap Retry below.');
-        } else if (err.code === 2) { // POSITION_UNAVAILABLE
+          setPermissionErrorMsg('Location permission denied. Tap Allow Location (All the Time) and select Allow.');
+        } else if (err.code === 2) {
           setPermissionState('UNAVAILABLE');
-          setPermissionErrorMsg('Phone location is disabled. Please turn ON device location / GPS in your Android/iPhone settings, then tap Retry.');
-        } else { // TIMEOUT
+          setPermissionErrorMsg('Phone GPS is OFF. Turn ON Location in phone quick settings and tap Retry.');
+        } else {
           setPermissionState('UNAVAILABLE');
-          setPermissionErrorMsg('GPS location request timed out. Please ensure phone location is enabled and tap Retry.');
+          setPermissionErrorMsg('GPS timed out. Make sure Location is ON and tap Retry.');
         }
       },
       { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 }
     );
   };
 
-  // Handle Driver Action
-  const handleDriverAction = async (action: string, reason?: string) => {
+  // Handle Step 2 (START_TRIP) & Step 3 (COMPLETE_TRIP)
+  const handleDriverAction = async (action: string) => {
     try {
       setSubmittingAction(true);
       let actionLat = lastCoords?.lat;
       let actionLng = lastCoords?.lng;
 
-      // For START_TRIP, ensure we always capture exact current phone GPS coordinates
-      if (action === 'START_TRIP' && (!actionLat || !actionLng)) {
-        if (navigator.geolocation) {
-          const pos = await new Promise<GeolocationPosition>((resolve, reject) =>
-            navigator.geolocation.getCurrentPosition(resolve, reject, {
-              enableHighAccuracy: true,
-              timeout: 15000,
-              maximumAge: 0,
-            })
-          );
-          actionLat = pos.coords.latitude;
-          actionLng = pos.coords.longitude;
-          setLastCoords({ lat: actionLat, lng: actionLng });
-          setAccuracy(pos.coords.accuracy);
-          setLastPingTime(new Date());
-        }
+      if (action === 'START_TRIP' && (!actionLat || !actionLng) && navigator.geolocation) {
+        const pos = await new Promise<GeolocationPosition>((resolve, reject) =>
+          navigator.geolocation.getCurrentPosition(resolve, reject, {
+            enableHighAccuracy: true,
+            timeout: 15000,
+            maximumAge: 0,
+          })
+        );
+        actionLat = pos.coords.latitude;
+        actionLng = pos.coords.longitude;
+        setLastCoords({ lat: actionLat, lng: actionLng });
+        setAccuracy(pos.coords.accuracy);
+        setLastPingTime(new Date());
       }
 
       const res = await api.driverPostAction(token, {
         action,
-        reason,
         lat: actionLat,
         lng: actionLng,
       });
       if (res && res.trip) {
         setTrip(res.trip);
-        showToast(`Trip status updated: ${action.replace(/_/g, ' ')}`);
-        setActiveModal(null);
-        setModalInput('');
         setShowConfirmAction(null);
 
         if (action === 'START_TRIP') {
           startGPSWatcher();
+          showToast('Trip Started — Live route & speed tracking active!');
         } else if (action === 'COMPLETE_TRIP') {
           stopGPSWatcher();
+          try {
+            window.SafalNativeAndroid?.stopForegroundTracking?.();
+          } catch {}
+          showToast('Trip Completed — Tracking closed cleanly.');
         }
       }
     } catch (err: any) {
       alert('Error updating trip status: ' + err.message);
-    } finally {
-      setSubmittingAction(false);
-    }
-  };
-
-  // Submit Delivery Proof
-  const handleSubmitDeliveryProof = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (proofPhotos.length === 0 && !weighmentSlip) {
-      alert('Please upload at least one photo of unloaded vehicle or weighment slip.');
-      return;
-    }
-
-    try {
-      setSubmittingAction(true);
-      const formData = new FormData();
-      proofPhotos.forEach((file) => formData.append('photos', file));
-      if (weighmentSlip) formData.append('weighmentSlip', weighmentSlip);
-      if (receivedGrossKg) formData.append('receivedGrossKg', receivedGrossKg);
-      if (receivedTareKg) formData.append('receivedTareKg', receivedTareKg);
-      if (proofRemarks) formData.append('remarks', proofRemarks);
-
-      await api.driverUploadProof(token, formData);
-      showToast('Delivery proof and weighment records uploaded successfully.');
-      setActiveModal(null);
-      await loadTripData();
-    } catch (err: any) {
-      alert('Upload failed: ' + err.message);
     } finally {
       setSubmittingAction(false);
     }
@@ -633,14 +617,126 @@ export const DriverMobileTrackingPage: React.FC<DriverMobileTrackingPageProps> =
               </span>
             </div>
             <a
-              href="/downloads/safal-driver.apk"
+              href={`/api/tracking/driver/${encodeURIComponent(token)}/download-apk`}
               download="safal-driver.apk"
+              onClick={() => {
+                api.driverReportApkStatus(token, 'DOWNLOAD_CLICKED').catch(() => {});
+              }}
               className="px-3 py-1.5 rounded-lg bg-[#FC8019] hover:bg-[#ea700c] text-white font-black text-[11px] shrink-0 whitespace-nowrap shadow-xs"
             >
               Install APK
             </a>
           </div>
         )}
+
+        {/* =========================================================================
+            1.5 QUICK 3-STEP DRIVER CONTROL (Right at top for instant 1-tap access)
+           ========================================================================= */}
+        {(() => {
+          const step1Done = Boolean(consentGiven && lastCoords && trip.status !== 'ASSIGNED');
+          const step2Done = ['IN_TRANSIT', 'DELAYED', 'ARRIVED', 'DELIVERED', 'COMPLETED'].includes(trip.status);
+          const step3Done = trip.status === 'COMPLETED';
+          return (
+            <section className="bg-white rounded-xl border border-[#CFD8DC] p-4 shadow-xs flex flex-col gap-3">
+              <div className="flex items-center justify-between border-b border-[#E0E6E4] pb-2">
+                <h3 className="text-xs font-bold uppercase tracking-wider text-[#263238] flex items-center gap-1.5">
+                  <ShieldCheck size={14} className="text-[#075B3B]" /> Quick 3-Step Trip Control
+                </h3>
+                <span className="text-[10px] font-bold text-[#075B3B]">
+                  {step3Done ? '3/3 Done' : step2Done ? 'Step 3 Active' : step1Done ? 'Step 2 Ready' : 'Step 1 Pending'}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-3 gap-1.5 text-center text-[10px] font-bold">
+                <div className={`p-2 rounded-lg border ${step1Done ? 'bg-emerald-50 border-emerald-300 text-[#075B3B]' : 'bg-orange-50 border-orange-300 text-[#EA580C]'}`}>
+                  <div>{step1Done ? '✓ Step 1' : 'Step 1'}</div>
+                  <div className="font-semibold mt-0.5 truncate">Allow Location</div>
+                </div>
+                <div className={`p-2 rounded-lg border ${step2Done ? 'bg-emerald-50 border-emerald-300 text-[#075B3B]' : step1Done ? 'bg-orange-50 border-orange-300 text-[#EA580C]' : 'bg-gray-50 border-gray-200 text-gray-400'}`}>
+                  <div>{step2Done ? '✓ Step 2' : 'Step 2'}</div>
+                  <div className="font-semibold mt-0.5 truncate">Start Trip</div>
+                </div>
+                <div className={`p-2 rounded-lg border ${step3Done ? 'bg-emerald-50 border-emerald-300 text-[#075B3B]' : step2Done ? 'bg-blue-50 border-blue-300 text-[#142B3D]' : 'bg-gray-50 border-gray-200 text-gray-400'}`}>
+                  <div>{step3Done ? '✓ Step 3' : 'Step 3'}</div>
+                  <div className="font-semibold mt-0.5 truncate">Complete Trip</div>
+                </div>
+              </div>
+
+              {permissionErrorMsg && (
+                <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-red-900 text-xs flex items-start gap-2">
+                  <AlertCircle size={16} className="text-red-600 shrink-0 mt-0.5" />
+                  <p className="text-[11px]">{permissionErrorMsg}</p>
+                </div>
+              )}
+
+              {!step1Done && !step3Done && (
+                <button
+                  type="button"
+                  onClick={handleEnableLocationAndAcceptTrip}
+                  disabled={permissionState === 'REQUESTING'}
+                  className="w-full py-3.5 px-4 rounded-xl bg-[#075B3B] hover:bg-[#064e32] text-white font-black text-sm shadow-md flex items-center justify-center gap-2 cursor-pointer transition active:scale-98 disabled:opacity-50"
+                >
+                  <Navigation size={17} className={permissionState === 'REQUESTING' ? 'animate-spin' : ''} />
+                  {permissionState === 'REQUESTING'
+                    ? 'Activating Live Location...'
+                    : '1. ALLOW LOCATION (ALL THE TIME)'}
+                </button>
+              )}
+
+              {isNativeDriverApp && step1Done && !hasAllTimeLocation && !step3Done && (
+                <button
+                  type="button"
+                  onClick={() => window.SafalNativeAndroid?.requestAllTimeLocation?.()}
+                  className="w-full py-2.5 px-3 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-900 font-bold text-xs flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <Navigation size={14} className="text-amber-700" />
+                  Tap to Allow Background Location (&quot;Allow all the time&quot;)
+                </button>
+              )}
+
+              {step1Done && !step2Done && !step3Done && (
+                <button
+                  type="button"
+                  onClick={() => handleDriverAction('START_TRIP')}
+                  disabled={submittingAction}
+                  className="w-full py-3.5 px-4 rounded-xl bg-[#075B3B] hover:bg-[#064e32] disabled:opacity-40 text-white font-black text-sm shadow-md flex items-center justify-center gap-2 cursor-pointer transition active:scale-98"
+                >
+                  <Play size={17} fill="currentColor" />
+                  {submittingAction ? 'Starting Trip...' : '2. START TRIP'}
+                </button>
+              )}
+
+              {step2Done && !step3Done && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setShowConfirmAction({
+                      action: 'COMPLETE_TRIP',
+                      label: `Complete Trip & Close Tracking at ${trip.destName}`,
+                    })
+                  }
+                  disabled={submittingAction}
+                  className="w-full py-3.5 px-4 rounded-xl bg-[#142B3D] hover:bg-[#0e1e2b] disabled:opacity-40 text-white font-black text-sm shadow-md flex items-center justify-center gap-2 cursor-pointer transition active:scale-98"
+                >
+                  <CheckCircle2 size={17} />
+                  3. COMPLETE TRIP (REACHED HUB)
+                </button>
+              )}
+
+              {step3Done && (
+                <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-center flex flex-col items-center gap-1">
+                  <div className="w-9 h-9 rounded-full bg-emerald-100 text-[#075B3B] flex items-center justify-center">
+                    <CheckCircle2 size={20} />
+                  </div>
+                  <h4 className="text-sm font-bold text-[#075B3B]">Trip Completed Successfully</h4>
+                  <p className="text-xs text-[#546E7A]">
+                    Delivered at {trip.destName} Hub. GPS tracking is closed. Thank you!
+                  </p>
+                </div>
+              )}
+            </section>
+          );
+        })()}
 
         {/* =========================================================================
             2. DRIVER AND VEHICLE INFORMATION
@@ -851,221 +947,6 @@ export const DriverMobileTrackingPage: React.FC<DriverMobileTrackingPageProps> =
           </div>
         </section>
 
-        {/* =========================================================================
-            8. DRIVER ACTION BUTTONS
-           ========================================================================= */}
-        <section className="flex flex-col gap-2.5">
-          <div className="flex items-center justify-between">
-            <h3 className="text-xs font-bold uppercase tracking-wider text-[#263238] flex items-center gap-1.5">
-              <ShieldCheck size={14} className="text-[#075B3B]" /> Driver Operations &amp; Actions
-            </h3>
-            <span className="text-[10px] text-[#546E7A]">Step-by-step verified action</span>
-          </div>
-
-          {/* Phase 1: GPS Permission & Trip Acceptance (Section 5 requirement) */}
-          {(trip.status === 'ASSIGNED' || !consentGiven || !lastCoords) && (
-            <div className="bg-white rounded-xl border border-emerald-300 p-4 shadow-sm flex flex-col gap-3">
-              <div className="flex items-center gap-2 pb-2 border-b border-gray-100">
-                <div className="w-8 h-8 rounded-lg bg-emerald-100 text-[#075B3B] flex items-center justify-center shrink-0">
-                  <Navigation size={18} />
-                </div>
-                <div>
-                  <h4 className="text-xs font-bold text-gray-900">Step 1: Enable Location &amp; Accept Trip</h4>
-                  <p className="text-[11px] text-gray-500">Live GPS tracking required for authorized highway transit</p>
-                </div>
-              </div>
-
-              {/* Instructions */}
-              <div className="text-[11px] text-gray-600 space-y-1 bg-gray-50 p-2.5 rounded-lg border border-gray-200">
-                <p className="font-semibold text-gray-800">Please follow these steps on your phone:</p>
-                <ol className="list-decimal ml-4 space-y-0.5 text-gray-700">
-                  <li>Turn ON device location / GPS in phone quick settings</li>
-                  <li>Tap the button below and tap <strong>Allow</strong> when prompted</li>
-                  <li>Keep this browser page open during your trip</li>
-                </ol>
-              </div>
-
-              {/* Error / Denial Feedback Banner */}
-              {permissionErrorMsg && (
-                <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-red-900 text-xs flex items-start gap-2">
-                  <AlertCircle size={16} className="text-red-600 shrink-0 mt-0.5" />
-                  <div className="space-y-1">
-                    <div className="font-bold">
-                      {permissionState === 'DENIED' ? 'Location Permission Denied' : 'Location Not Available'}
-                    </div>
-                    <p className="text-[11px] text-red-800">{permissionErrorMsg}</p>
-                  </div>
-                </div>
-              )}
-
-              {/* Verification Success Banner */}
-              {testLocationAccepted && lastCoords && (
-                <div className="p-2.5 rounded-lg bg-emerald-50 border border-emerald-300 text-[#075B3B] text-xs font-bold flex items-center gap-2">
-                  <CheckCircle2 size={16} />
-                  <span>GPS ACTIVATED — Location registered at ±{Math.round(accuracy || 10)}m accuracy</span>
-                </div>
-              )}
-
-              {/* Primary Action Button */}
-              {(!consentGiven || !lastCoords || trip.status === 'ASSIGNED') && (
-                <button
-                  type="button"
-                  onClick={handleEnableLocationAndAcceptTrip}
-                  disabled={permissionState === 'REQUESTING'}
-                  className="w-full py-3.5 px-4 rounded-lg bg-[#075B3B] hover:bg-[#064e32] text-white font-bold text-sm shadow-md flex items-center justify-center gap-2 cursor-pointer transition active:scale-98 disabled:opacity-50"
-                >
-                  <Navigation size={16} className={permissionState === 'REQUESTING' ? 'animate-spin' : ''} />
-                  {permissionState === 'REQUESTING'
-                    ? 'Acquiring & Verifying GPS Position...'
-                    : permissionState === 'DENIED' || permissionState === 'UNAVAILABLE' || permissionState === 'POOR_ACCURACY'
-                    ? 'Retry Location Permission'
-                    : 'ENABLE LOCATION & ACCEPT TRIP'}
-                </button>
-              )}
-            </div>
-          )}
-
-          {/* Phase 2: ACCEPTED / LOADING -> START TRIP Condition Check */}
-          {(trip.status === 'ACCEPTED' || trip.status === 'VEHICLE_CONFIRMED' || trip.status === 'LOADING') && (
-            <div className="flex flex-col gap-2">
-              {/* Check condition for START TRIP */}
-              {!lastCoords || !consentGiven ? (
-                <div className="p-3 rounded-lg bg-amber-50 border border-amber-300 text-amber-900 text-xs flex items-center gap-2">
-                  <AlertTriangle size={15} className="text-amber-600 shrink-0" />
-                  <span>GPS coordinates not registered yet. Tap <strong>Enable Location</strong> above first.</span>
-                </div>
-              ) : null}
-
-              {trip.status === 'ACCEPTED' && (
-                <button
-                  type="button"
-                  onClick={() => handleDriverAction('CONFIRM_VEHICLE')}
-                  disabled={submittingAction}
-                  className="w-full py-3 px-4 rounded-lg bg-white border border-gray-300 hover:bg-gray-50 text-gray-800 font-bold text-xs shadow-xs flex items-center justify-center gap-2 cursor-pointer"
-                >
-                  <Truck size={15} /> Confirm Vehicle Plate: {trip.vehicleNumber}
-                </button>
-              )}
-
-              {trip.status === 'VEHICLE_CONFIRMED' && (
-                <button
-                  type="button"
-                  onClick={() => handleDriverAction('START_LOADING')}
-                  disabled={submittingAction}
-                  className="w-full py-3 px-4 rounded-lg bg-white border border-gray-300 hover:bg-gray-50 text-gray-800 font-bold text-xs shadow-xs flex items-center justify-center gap-2 cursor-pointer"
-                >
-                  <Upload size={15} /> Confirm Loading at Farm
-                </button>
-              )}
-
-              {/* START HIGHWAY TRANSIT — Only enabled when all conditions pass (Section 6) */}
-              <button
-                type="button"
-                onClick={() => handleDriverAction('START_TRIP')}
-                disabled={submittingAction || !lastCoords || !consentGiven}
-                className="w-full py-3.5 px-4 rounded-lg bg-[#075B3B] hover:bg-[#064e32] disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold text-sm shadow-md flex items-center justify-center gap-2 cursor-pointer transition active:scale-98"
-              >
-                <Play size={16} fill="currentColor" /> START TRIP (Start Highway Transit)
-              </button>
-            </div>
-          )}
-
-          {/* Active Highway Transit Controls */}
-          {(trip.status === 'IN_TRANSIT' || trip.status === 'DELAYED') && (
-            <div className="flex flex-col gap-2">
-              <div className="grid grid-cols-2 gap-2">
-                {trip.condition === 'PAUSED' ? (
-                  <button
-                    type="button"
-                    onClick={() => handleDriverAction('RESUME_TRIP')}
-                    disabled={submittingAction}
-                    className="py-3 px-3 rounded-lg bg-[#075B3B] hover:bg-[#064e32] text-white font-semibold text-xs flex items-center justify-center gap-1.5 shadow-xs cursor-pointer"
-                  >
-                    <Play size={13} fill="currentColor" /> Resume Transit
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => setActiveModal('PAUSE')}
-                    disabled={submittingAction}
-                    className="py-3 px-3 rounded-lg bg-white border border-[#CFD8DC] hover:bg-gray-50 text-[#263238] font-semibold text-xs flex items-center justify-center gap-1.5 shadow-xs cursor-pointer"
-                  >
-                    <Pause size={13} /> Pause (Rest / Fuel)
-                  </button>
-                )}
-
-                <button
-                  type="button"
-                  onClick={() => setActiveModal('DELAY')}
-                  disabled={submittingAction}
-                  className="py-3 px-3 rounded-lg bg-white border border-[#CFD8DC] hover:bg-gray-50 text-[#263238] font-semibold text-xs flex items-center justify-center gap-1.5 shadow-xs cursor-pointer"
-                >
-                  <Clock size={13} className="text-[#E6A23C]" /> Report Delay
-                </button>
-              </div>
-
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={() => setActiveModal('BREAKDOWN')}
-                  disabled={submittingAction}
-                  className="py-3 px-3 rounded-lg bg-red-50 border border-[#D64545]/40 hover:bg-red-100 text-[#D64545] font-semibold text-xs flex items-center justify-center gap-1.5 shadow-xs cursor-pointer"
-                >
-                  <AlertTriangle size={13} /> Report Breakdown
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setShowConfirmAction({ action: 'ARRIVED', label: 'Confirm Arrival at Hub' })}
-                  disabled={submittingAction}
-                  className="py-3 px-3 rounded-lg bg-[#142B3D] hover:bg-[#0e1e2b] text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-xs cursor-pointer"
-                >
-                  <MapPin size={13} /> Arrived at Hub
-                </button>
-              </div>
-            </div>
-          )}
-        </section>
-
-        {/* =========================================================================
-            9. DELIVERY PROOF AND COMPLETION CONTROLS
-           ========================================================================= */}
-        <section className="flex flex-col gap-2.5">
-          {(trip.status === 'ARRIVED' || trip.status === 'DELIVERED') && (
-            <div className="flex flex-col gap-2">
-              <button
-                type="button"
-                onClick={() => setActiveModal('PROOF')}
-                disabled={submittingAction}
-                className="w-full py-3.5 px-4 rounded-lg bg-[#075B3B] hover:bg-[#064e32] text-white font-bold text-sm shadow-xs flex items-center justify-center gap-2 cursor-pointer transition active:scale-98"
-              >
-                <Camera size={16} /> Upload Delivery Proof &amp; Weighment Slip
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setShowConfirmAction({ action: 'COMPLETE_TRIP', label: 'Complete Consignment Trip' })}
-                disabled={submittingAction}
-                className="w-full py-3.5 px-4 rounded-lg bg-[#142B3D] hover:bg-[#0e1e2b] text-white font-bold text-sm shadow-xs flex items-center justify-center gap-2 cursor-pointer transition active:scale-98"
-              >
-                <CheckCircle2 size={16} /> Complete Trip &amp; Close Tracking
-              </button>
-            </div>
-          )}
-
-          {trip.status === 'COMPLETED' && (
-            <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 text-center flex flex-col items-center gap-1.5 shadow-xs">
-              <div className="w-10 h-10 rounded-full bg-emerald-100 text-[#075B3B] flex items-center justify-center">
-                <CheckCircle2 size={24} />
-              </div>
-              <h4 className="text-sm font-bold text-[#075B3B]">Trip Completed Successfully</h4>
-              <p className="text-xs text-[#546E7A] max-w-sm">
-                Consignment has been delivered at {trip.destName} Hub and GPS tracking is officially closed. Thank you!
-              </p>
-            </div>
-          )}
-        </section>
-
         {/* Emergency Helpline & Footer */}
         <footer className="mt-auto pt-4 pb-2 border-t border-[#CFD8DC] text-center text-xs text-[#546E7A] flex flex-col items-center gap-1.5">
           <div className="flex items-center gap-1.5">
@@ -1085,9 +966,9 @@ export const DriverMobileTrackingPage: React.FC<DriverMobileTrackingPageProps> =
       {showConfirmAction && (
         <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="max-w-sm w-full bg-white border border-[#CFD8DC] rounded-xl p-5 shadow-xl flex flex-col gap-3">
-            <h3 className="text-sm font-bold text-[#263238]">Please Confirm Action</h3>
+            <h3 className="text-sm font-bold text-[#263238]">Confirm Complete Trip</h3>
             <p className="text-xs text-[#546E7A] leading-relaxed">
-              Are you sure you want to proceed with: <strong className="text-[#075B3B]">{showConfirmAction.label}</strong>?
+              <strong className="text-[#075B3B]">{showConfirmAction.label}</strong>?
             </p>
             <div className="flex items-center gap-2 pt-2 border-t border-[#E0E6E4]">
               <button
@@ -1096,7 +977,7 @@ export const DriverMobileTrackingPage: React.FC<DriverMobileTrackingPageProps> =
                 disabled={submittingAction}
                 className="flex-1 py-2.5 rounded-lg bg-[#075B3B] hover:bg-[#064e32] text-white font-bold text-xs cursor-pointer"
               >
-                {submittingAction ? 'Processing...' : 'Yes, Confirm'}
+                {submittingAction ? 'Completing...' : 'Yes, Complete Trip'}
               </button>
               <button
                 type="button"
@@ -1107,241 +988,6 @@ export const DriverMobileTrackingPage: React.FC<DriverMobileTrackingPageProps> =
               </button>
             </div>
           </div>
-        </div>
-      )}
-
-      {/* GPS Consent Modal */}
-      {showConsentModal && (
-        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="max-w-md w-full bg-white border border-[#CFD8DC] rounded-xl p-5 shadow-2xl flex flex-col gap-3">
-            <div className="flex items-center gap-3 pb-2 border-b border-[#E0E6E4]">
-              <div className="w-10 h-10 rounded-lg bg-emerald-50 text-[#075B3B] flex items-center justify-center shrink-0 border border-emerald-100">
-                <Navigation size={20} />
-              </div>
-              <div>
-                <h3 className="text-sm font-bold text-[#263238]">Location Permission Required</h3>
-                <p className="text-[11px] text-[#546E7A]">SAFAL Highway Fleet Telemetry</p>
-              </div>
-            </div>
-
-            <div className="text-xs text-[#546E7A] space-y-2 leading-relaxed">
-              <p>
-                To provide accurate mandi arrival times and verify highway transit, SAFAL requests GPS coordinates from your device during this consignment trip.
-              </p>
-              <div className="p-2.5 bg-[#F5F7F6] rounded-lg border border-[#CFD8DC] text-[11px] space-y-1">
-                <div className="flex items-start gap-1.5 text-[#263238]">
-                  <Check size={12} className="text-[#075B3B] shrink-0 mt-0.5" />
-                  <span>Tracking is active ONLY during the consignment trip.</span>
-                </div>
-                <div className="flex items-start gap-1.5 text-[#263238]">
-                  <Check size={12} className="text-[#075B3B] shrink-0 mt-0.5" />
-                  <span>Automatically stops once delivery is completed.</span>
-                </div>
-                <div className="flex items-start gap-1.5 text-[#263238]">
-                  <Check size={12} className="text-[#075B3B] shrink-0 mt-0.5" />
-                  <span>Enables rapid support during breakdown or delay.</span>
-                </div>
-              </div>
-            </div>
-
-            <div className="flex flex-col gap-2 pt-2 border-t border-[#E0E6E4]">
-              <button
-                type="button"
-                onClick={() => {
-                  setShowConsentModal(false);
-                  handleEnableLocationAndAcceptTrip();
-                }}
-                disabled={submittingAction}
-                className="w-full py-2.5 rounded-lg bg-[#075B3B] hover:bg-[#064e32] text-white font-bold text-xs shadow-xs flex items-center justify-center gap-2 cursor-pointer"
-              >
-                <CheckCircle2 size={16} /> Allow GPS Access &amp; Proceed
-              </button>
-              <button
-                type="button"
-                onClick={() => setShowConsentModal(false)}
-                className="w-full py-2 rounded-lg bg-white border border-[#CFD8DC] hover:bg-gray-50 text-[#546E7A] font-semibold text-xs cursor-pointer"
-              >
-                Decide Later
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Action Dialog Modal (Pause / Delay / Breakdown) */}
-      {(activeModal === 'PAUSE' || activeModal === 'DELAY' || activeModal === 'BREAKDOWN') && (
-        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="max-w-md w-full bg-white border border-[#CFD8DC] rounded-xl p-5 shadow-2xl flex flex-col gap-3">
-            <div className="flex items-center justify-between pb-2 border-b border-[#E0E6E4]">
-              <h3 className="text-sm font-bold text-[#263238]">
-                {activeModal === 'PAUSE' && 'Pause Highway Transit'}
-                {activeModal === 'DELAY' && 'Report Transit Delay'}
-                {activeModal === 'BREAKDOWN' && 'Emergency Breakdown Alert'}
-              </h3>
-              <button
-                type="button"
-                onClick={() => {
-                  setActiveModal(null);
-                  setModalInput('');
-                }}
-                className="text-[#546E7A] hover:text-[#263238] p-1 cursor-pointer"
-              >
-                <X size={16} />
-              </button>
-            </div>
-
-            <p className="text-xs text-[#546E7A]">
-              {activeModal === 'PAUSE' && 'Enter reason for stopping (e.g. Dinner, Fuel, Driver Rest, Toll Plaza):'}
-              {activeModal === 'DELAY' && 'Describe the delay condition (e.g. Traffic Congestion, Checkpoint, Weather):'}
-              {activeModal === 'BREAKDOWN' && 'Describe vehicle mechanical issue (e.g. Tyre puncture, Engine overheating, Transmission issue):'}
-            </p>
-
-            <input
-              type="text"
-              value={modalInput}
-              onChange={(e) => setModalInput(e.target.value)}
-              placeholder="Enter brief description..."
-              className="w-full p-2.5 rounded-lg bg-[#F5F7F6] border border-[#CFD8DC] text-[#263238] text-xs focus:ring-1 focus:ring-[#075B3B] focus:bg-white outline-none"
-            />
-
-            <div className="flex items-center gap-2 pt-2 border-t border-[#E0E6E4]">
-              <button
-                type="button"
-                onClick={() =>
-                  handleDriverAction(
-                    activeModal === 'PAUSE' ? 'PAUSE_TRIP' : activeModal === 'DELAY' ? 'REPORT_DELAY' : 'REPORT_BREAKDOWN',
-                    modalInput
-                  )
-                }
-                disabled={submittingAction || !modalInput.trim()}
-                className="flex-1 py-2.5 rounded-lg bg-[#075B3B] hover:bg-[#064e32] disabled:opacity-50 text-white font-bold text-xs cursor-pointer"
-              >
-                Submit Report
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setActiveModal(null);
-                  setModalInput('');
-                }}
-                className="px-4 py-2.5 rounded-lg bg-[#F5F7F6] border border-[#CFD8DC] hover:bg-gray-100 text-[#546E7A] font-semibold text-xs cursor-pointer"
-              >
-                Cancel
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Upload Delivery Proof Modal */}
-      {activeModal === 'PROOF' && (
-        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
-          <form
-            onSubmit={handleSubmitDeliveryProof}
-            className="max-w-md w-full bg-white border border-[#CFD8DC] rounded-xl p-5 shadow-2xl flex flex-col gap-3 my-auto max-h-[90vh] overflow-y-auto"
-          >
-            <div className="flex items-center justify-between pb-2 border-b border-[#E0E6E4]">
-              <h3 className="text-sm font-bold text-[#263238] flex items-center gap-2">
-                <Camera size={16} className="text-[#075B3B]" /> Upload Delivery Proof
-              </h3>
-              <button
-                type="button"
-                onClick={() => setActiveModal(null)}
-                className="text-[#546E7A] hover:text-[#263238] p-1 cursor-pointer"
-              >
-                <X size={16} />
-              </button>
-            </div>
-
-            <div className="space-y-3 text-xs">
-              <div>
-                <label className="block text-[#263238] font-bold mb-1">
-                  1. Unloaded Truck Photos (Multiple) *
-                </label>
-                <input
-                  type="file"
-                  accept="image/*"
-                  multiple
-                  capture="environment"
-                  onChange={(e) => {
-                    if (e.target.files) setProofPhotos(Array.from(e.target.files));
-                  }}
-                  className="w-full text-xs text-[#546E7A] file:mr-2 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-[#075B3B] file:text-white cursor-pointer"
-                />
-                {proofPhotos.length > 0 && (
-                  <span className="text-[11px] text-[#075B3B] font-medium mt-1 block">
-                    {proofPhotos.length} photo(s) selected
-                  </span>
-                )}
-              </div>
-
-              <div>
-                <label className="block text-[#263238] font-bold mb-1">
-                  2. Mandi Weighment Scale Slip (Optional)
-                </label>
-                <input
-                  type="file"
-                  accept="image/*,application/pdf"
-                  capture="environment"
-                  onChange={(e) => {
-                    if (e.target.files?.[0]) setWeighmentSlip(e.target.files[0]);
-                  }}
-                  className="w-full text-xs text-[#546E7A] file:mr-2 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-[#13845B] file:text-white cursor-pointer"
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-2">
-                <div>
-                  <label className="block text-[#263238] font-bold mb-1">Gross Weight (kg)</label>
-                  <input
-                    type="number"
-                    value={receivedGrossKg}
-                    onChange={(e) => setReceivedGrossKg(e.target.value)}
-                    placeholder="e.g. 18500"
-                    className="w-full p-2.5 rounded-lg bg-[#F5F7F6] border border-[#CFD8DC] text-[#263238] text-xs outline-none focus:bg-white focus:ring-1 focus:ring-[#075B3B]"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[#263238] font-bold mb-1">Tare Weight (kg)</label>
-                  <input
-                    type="number"
-                    value={receivedTareKg}
-                    onChange={(e) => setReceivedTareKg(e.target.value)}
-                    placeholder="e.g. 6200"
-                    className="w-full p-2.5 rounded-lg bg-[#F5F7F6] border border-[#CFD8DC] text-[#263238] text-xs outline-none focus:bg-white focus:ring-1 focus:ring-[#075B3B]"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-[#263238] font-bold mb-1">Remarks / Unloading Note</label>
-                <input
-                  type="text"
-                  value={proofRemarks}
-                  onChange={(e) => setProofRemarks(e.target.value)}
-                  placeholder="e.g. Boxes unloaded safely in warehouse"
-                  className="w-full p-2.5 rounded-lg bg-[#F5F7F6] border border-[#CFD8DC] text-[#263238] text-xs outline-none focus:bg-white focus:ring-1 focus:ring-[#075B3B]"
-                />
-              </div>
-            </div>
-
-            <div className="flex items-center gap-2 pt-2 border-t border-[#E0E6E4]">
-              <button
-                type="submit"
-                disabled={submittingAction}
-                className="flex-1 py-2.5 rounded-lg bg-[#075B3B] hover:bg-[#064e32] text-white font-bold text-xs shadow-xs cursor-pointer"
-              >
-                {submittingAction ? 'Uploading Proofs...' : 'Submit Delivery Proof'}
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveModal(null)}
-                className="px-4 py-2.5 rounded-lg bg-[#F5F7F6] border border-[#CFD8DC] hover:bg-gray-100 text-[#546E7A] font-semibold text-xs cursor-pointer"
-              >
-                Cancel
-              </button>
-            </div>
-          </form>
         </div>
       )}
     </div>

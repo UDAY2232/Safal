@@ -98,7 +98,7 @@ const navItems: NavEntry[] = [
   { label: 'Field Work', icon: MapPin, roles: ['EMPLOYEE'] },
   { label: 'Buyer Business Tracking', icon: TrendingUp, roles: ['EMPLOYEE'] },
   { label: 'Vendors (KYC)', icon: ShieldCheck, roles: ['ADMIN', 'ACCOUNTANT'] },
-  { label: 'Live Truck Tracking', icon: Route, roles: ['ADMIN', 'ACCOUNTANT'] },
+  { label: 'Live Truck Tracking', icon: Route, roles: ['ADMIN', 'ACCOUNTANT', 'EMPLOYEE'] },
   { label: 'Field Work Management', icon: MapPin, roles: ['ADMIN', 'ACCOUNTANT'] },
   { label: 'Field Sales & Buyer Business', icon: TrendingUp, roles: ['ADMIN', 'ACCOUNTANT'] },
   { label: 'Attendance', icon: Clock, roles: ['ADMIN', 'ACCOUNTANT', 'EMPLOYEE', 'SALES_EMPLOYEE'] },

@@ -474,6 +474,15 @@ export const api = {
     }
     return res.json();
   },
+  driverReportApkStatus: async (token: string, event: 'DOWNLOAD_CLICKED' | 'APK_ACTIVE') => {
+    const res = await fetch(`${API_BASE}/tracking/driver/${token}/apk-status`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ event }),
+    });
+    if (!res.ok) return null;
+    return res.json();
+  },
   driverUploadProof: async (token: string, formData: FormData) => {
     const res = await fetch(`${API_BASE}/tracking/driver/${token}/delivery-proof`, {
       method: 'POST',
