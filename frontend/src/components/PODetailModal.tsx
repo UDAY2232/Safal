@@ -180,6 +180,23 @@ export const PODetailModal: React.FC<PODetailModalProps> = ({
     }
   };
 
+  useEffect(() => {
+    const needsVehicle =
+      !String(order.poNumber || '').startsWith('CD/') &&
+      user?.role === 'ADMIN' &&
+      order.status !== 'CLOSED' &&
+      order.status !== 'REJECTED' &&
+      (!order.dispatchVehicleNumber || order.dispatchVehicleNumber === '-');
+    if (!needsVehicle) return;
+    api.getRemovedVehicles()
+      .then((res) => {
+        if (Array.isArray(res) && res.length > 0) {
+          setRemovedVehiclesList(res);
+        }
+      })
+      .catch(() => {});
+  }, [order.id, order.dispatchVehicleNumber, order.status, order.poNumber, user?.role]);
+
   const [showBoxCountEditor, setShowBoxCountEditor] = useState(false);
   const [boxCountRows, setBoxCountRows] = useState<Array<{
     id?: string;
@@ -957,6 +974,43 @@ export const PODetailModal: React.FC<PODetailModalProps> = ({
                   </button>
                 </div>
               </div>
+
+              {removedVehiclesList.length > 0 && !showRestorePanel && (
+                <div className="p-3 bg-indigo-50 border border-indigo-300 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+                  <div>
+                    <strong className="text-indigo-950 block">
+                      Removed Vehicle Ready to Resume Live: <span className="font-mono">{removedVehiclesList[0].vehicleNumber}</span>
+                      {removedVehiclesList[0].sourcePoNumber ? ` (Previously on ${removedVehiclesList[0].sourcePoNumber})` : ''}
+                    </strong>
+                    <span className="text-[11px] text-indigo-800">
+                      Restores truck, driver phone ({removedVehiclesList[0].driverPhone || 'Saved'}), tracking link &amp; live GPS straight onto <strong>{order.poNumber}</strong>.
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={isProcessing}
+                    onClick={async () => {
+                      const rv = removedVehiclesList[0];
+                      try {
+                        setIsProcessing(true);
+                        const res = await api.restoreRemovedVehicleToPO(order.id, {
+                          tripId: rv.tripId,
+                          sourcePoId: rv.sourcePoId || undefined,
+                        });
+                        onNotify(res?.message || `Restored ${rv.vehicleNumber} & resumed live tracking on ${order.poNumber}!`);
+                        onRefresh();
+                      } catch (err: any) {
+                        onNotify(err.message || 'Failed to restore removed vehicle');
+                      } finally {
+                        setIsProcessing(false);
+                      }
+                    }}
+                    className="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-black cursor-pointer shadow-xs shrink-0 inline-flex items-center gap-1.5"
+                  >
+                    <ArrowRightLeft size={13} /> Restore &amp; Run on {order.poNumber} Now
+                  </button>
+                </div>
+              )}
 
               {showAllotForm && (
                 <form onSubmit={handleSubmitAdminAllotVehicle} className="p-3.5 bg-white border border-amber-200 rounded-xl space-y-3">

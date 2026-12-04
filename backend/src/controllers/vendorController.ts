@@ -2683,18 +2683,20 @@ export async function executeShiftVehicleToPO(params: {
     resolvedSourcePoId = sourceTrip.purchaseOrderId;
   }
 
-  if (resolvedSourcePoId && resolvedSourcePoId === targetPoId) {
+  const isTripRemovedOrCancelled = Boolean(sourceTrip && (sourceTrip.hiddenFromMap || sourceTrip.status === 'CANCELLED'));
+  if (resolvedSourcePoId && resolvedSourcePoId === targetPoId && !isTripRemovedOrCancelled) {
     return { status: 400, body: { error: 'This vehicle/trip is already assigned to the selected Purchase Order' } };
   }
 
-  const sourcePO = resolvedSourcePoId
+  const shouldClearSourcePO = Boolean(resolvedSourcePoId && resolvedSourcePoId !== targetPoId);
+  const sourcePO = shouldClearSourcePO
     ? await prisma.purchaseOrder.findUnique({
-        where: { id: resolvedSourcePoId },
+        where: { id: resolvedSourcePoId! },
         include: { vendorProfile: { include: { user: true } } },
       })
     : null;
 
-  if (resolvedSourcePoId && !sourcePO) {
+  if (shouldClearSourcePO && !sourcePO) {
     return { status: 404, body: { error: 'Source Purchase Order not found' } };
   }
 
@@ -2862,7 +2864,8 @@ export async function executeShiftVehicleToPO(params: {
       tripUpdateData.destLng = resolvedDestLng;
     }
 
-    // Re-activate revoked driver tracking token if this trip was recovered from removal
+    // Re-activate revoked driver tracking token & extend expiry so driver GPS keeps running seamlessly
+    const freshExpiry = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
     const activeToken = await prisma.driverTrackingToken.findFirst({
       where: { tripId: tr.id, revoked: false },
     });
@@ -2874,9 +2877,23 @@ export async function executeShiftVehicleToPO(params: {
       if (latestToken) {
         await prisma.driverTrackingToken.update({
           where: { id: latestToken.id },
-          data: { revoked: false, revokedAt: null },
+          data: { revoked: false, revokedAt: null, expiresAt: freshExpiry },
+        });
+      } else {
+        await prisma.driverTrackingToken.create({
+          data: {
+            tripId: tr.id,
+            token: crypto.randomBytes(20).toString('hex'),
+            driverPhone: phone || tr.driverPhone || 'Pending',
+            expiresAt: freshExpiry,
+          },
         });
       }
+    } else if (activeToken.expiresAt < new Date()) {
+      await prisma.driverTrackingToken.update({
+        where: { id: activeToken.id },
+        data: { expiresAt: freshExpiry },
+      });
     }
 
     const updatedTrip = await prisma.truckTrip.update({
@@ -2966,14 +2983,21 @@ export async function getRemovedVehicles(req: AuthRequest, res: Response) {
     const [removedTrips, removalLogs] = await Promise.all([
       prisma.truckTrip.findMany({
         where: {
-          purchaseOrderId: null,
-          OR: [{ hiddenFromMap: true }, { status: 'CANCELLED' }],
+          OR: [
+            { purchaseOrderId: null, hiddenFromMap: true },
+            { purchaseOrderId: null, status: 'CANCELLED' },
+            { hiddenFromMap: true },
+            { status: 'CANCELLED' },
+          ],
+        },
+        include: {
+          purchaseOrder: { select: { id: true, poNumber: true } },
         },
         orderBy: { updatedAt: 'desc' },
         take: 15,
       }),
       prisma.auditLog.findMany({
-        where: { action: 'VENDOR_VEHICLE_REMOVED' },
+        where: { action: { in: ['VENDOR_VEHICLE_REMOVED', 'TRIP_REMOVED_FROM_MAP'] } },
         orderBy: { createdAt: 'desc' },
         take: 15,
       }),
@@ -2993,8 +3017,8 @@ export async function getRemovedVehicles(req: AuthRequest, res: Response) {
         originName: t.originName,
         destName: t.destName,
         hasLiveGps: Boolean(t.currentLat && t.currentLng),
-        sourcePoId: matchedLog?.entityId || null,
-        sourcePoNumber: poMatch?.[1] || null,
+        sourcePoId: t.purchaseOrder?.id || matchedLog?.entityId || null,
+        sourcePoNumber: t.purchaseOrder?.poNumber || poMatch?.[1] || null,
         removedAt: t.updatedAt,
       };
     });
@@ -3018,7 +3042,7 @@ export async function restoreRemovedVehicleToPO(req: AuthRequest, res: Response)
     const { tripId, sourcePoId } = req.body || {};
 
     const result = await executeShiftVehicleToPO({
-      sourcePoId: sourcePoId || undefined,
+      sourcePoId: sourcePoId && sourcePoId !== id ? sourcePoId : undefined,
       tripId: tripId || undefined,
       targetPoId: id,
       actor: { id: req.user.id, name: req.user.name, role: req.user.role },
