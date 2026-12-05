@@ -393,9 +393,49 @@ export const api = {
   getFieldAdminDashboard: () => request<any>('/field/dashboard/admin'),
   getFieldAreas: () => request<any[]>('/field/areas'),
   createFieldArea: (data: any) => request<any>('/field/areas', { method: 'POST', body: JSON.stringify(data) }),
-  assignFieldArea: (data: { employeeId: string; areaId: string; notes?: string }) =>
+  updateFieldArea: (id: string, data: any) => request<any>(`/field/areas/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(data) }),
+  assignFieldArea: (data: { employeeId: string; areaId?: string; areaIds?: string[]; notes?: string }) =>
     request<any>('/field/areas/assign', { method: 'POST', body: JSON.stringify(data) }),
   removeFieldAreaAssignment: (id: string) => request<any>(`/field/areas/assignment/${id}`, { method: 'DELETE' }),
+  getMyFieldTrackingSession: () => request<any>('/field/tracking/my-session'),
+  startFieldTracking: (data: any) =>
+    request<any>('/field/tracking/start', { method: 'POST', body: JSON.stringify(data) }),
+  pingFieldTracking: (data: any) =>
+    request<any>('/field/tracking/ping', { method: 'POST', body: JSON.stringify(data) }),
+  stopFieldTracking: (data?: { sessionId?: string; employeeId?: string }) =>
+    request<any>('/field/tracking/stop', { method: 'POST', body: JSON.stringify(data || {}) }),
+  getActiveEmployeeFieldSessions: () => request<any>('/field/tracking/active'),
+  getFieldWorkTargets: (params?: { date?: string; employeeId?: string; status?: string }) => {
+    const qs = new URLSearchParams();
+    if (params?.date) qs.set('date', params.date);
+    if (params?.employeeId) qs.set('employeeId', params.employeeId);
+    if (params?.status) qs.set('status', params.status);
+    const query = qs.toString();
+    return request<any>(`/field/targets${query ? `?${query}` : ''}`);
+  },
+  upsertFieldWorkTarget: (data: {
+    id?: string;
+    employeeId: string;
+    areaId: string;
+    title: string;
+    targetDate?: string;
+    targetShops?: number;
+    targetOrders?: number;
+    targetAmount?: number;
+    notes?: string;
+  }) => request<any>('/field/targets', { method: 'POST', body: JSON.stringify(data) }),
+  completeFieldWorkTarget: (
+    id: string,
+    data: {
+      lat?: number;
+      lng?: number;
+      completedShops?: number;
+      achievedAmount?: number;
+      completionRemarks?: string;
+    }
+  ) => request<any>(`/field/targets/${id}/complete`, { method: 'POST', body: JSON.stringify(data) }),
+  deleteFieldWorkTarget: (id: string) =>
+    request<any>(`/field/targets/${id}`, { method: 'DELETE' }),
   getFieldSellers: (params: string = '') => request<any[]>(`/field/sellers${params}`),
   createFieldSeller: (data: any) => request<any>('/field/sellers', { method: 'POST', body: JSON.stringify(data) }),
   verifyFieldSeller: (id: string) => request<any>(`/field/sellers/${id}/verify`, { method: 'POST' }),

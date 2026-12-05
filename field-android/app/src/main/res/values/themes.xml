@@ -1,0 +1,9 @@
+<resources>
+    <style name="Theme.SafalField" parent="Theme.MaterialComponents.DayNight.NoActionBar">
+        <item name="colorPrimary">#064D2B</item>
+        <item name="colorPrimaryVariant">#0C831F</item>
+        <item name="colorOnPrimary">#FFFFFF</item>
+        <item name="colorSecondary">#10B981</item>
+        <item name="android:statusBarColor">#064D2B</item>
+    </style>
+</resources>

@@ -5,8 +5,18 @@ import { upload } from '../middleware/upload.js';
 import {
   getFieldAreas,
   createFieldArea,
+  updateFieldArea,
   assignAreaToEmployee,
   removeAreaAssignment,
+  getMyActiveFieldSession,
+  startFieldTrackingSession,
+  pingFieldTracking,
+  stopFieldTrackingSession,
+  getActiveEmployeeFieldSessions,
+  getFieldWorkTargets,
+  upsertFieldWorkTarget,
+  completeFieldWorkTarget,
+  deleteFieldWorkTarget,
   getFieldSellers,
   createFieldSeller,
   verifyFieldSeller,
@@ -50,8 +60,16 @@ router.get('/dashboard/admin', getAdminFieldDashboard);
 // Area Allocation & Management
 router.get('/areas', getFieldAreas);
 router.post('/areas', createFieldArea);
+router.put('/areas/:id', updateFieldArea);
 router.post('/areas/assign', assignAreaToEmployee);
 router.delete('/areas/assignment/:id', removeAreaAssignment);
+
+// Live Employee Field Location Tracking
+router.get('/tracking/my-session', getMyActiveFieldSession);
+router.post('/tracking/start', startFieldTrackingSession);
+router.post('/tracking/ping', pingFieldTracking);
+router.post('/tracking/stop', stopFieldTrackingSession);
+router.get('/tracking/active', getActiveEmployeeFieldSessions);
 
 // Sellers & Leads
 router.get('/sellers', getFieldSellers);
@@ -93,5 +111,11 @@ router.post('/seller-business/admin/transfer-seller', transferSellerAttribution)
 router.get('/points/my', getMyPerformancePoints);
 router.get('/points/leaderboard', getPointsAndLeaderboard);
 router.post('/points/adjust', adjustPointsManually);
+
+// Manual Field Work Targets & Completion
+router.get('/targets', getFieldWorkTargets);
+router.post('/targets', upsertFieldWorkTarget);
+router.post('/targets/:id/complete', completeFieldWorkTarget);
+router.delete('/targets/:id', deleteFieldWorkTarget);
 
 export default router;

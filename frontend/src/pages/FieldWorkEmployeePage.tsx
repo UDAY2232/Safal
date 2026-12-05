@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   MapPin,
   Users,
@@ -28,7 +28,12 @@ import {
   ChevronRight,
   ShieldCheck,
   Check,
-  AlertTriangle
+  AlertTriangle,
+  Radio,
+  Navigation,
+  Gauge,
+  Download,
+  Smartphone,
 } from 'lucide-react';
 import { api } from '../services/api';
 import { useAuth } from '../context/AuthContext';
@@ -131,6 +136,229 @@ export const FieldWorkEmployeePage: React.FC<FieldWorkEmployeePageProps> = ({ on
   const [submittingReport, setSubmittingReport] = useState(false);
   const [reportError, setReportError] = useState('');
 
+  // Live Field Shift GPS Tracking State
+  const [fieldSession, setFieldSession] = useState<any | null>(null);
+  const [trackingAreaId, setTrackingAreaId] = useState<string>('');
+  const [startingShift, setStartingShift] = useState(false);
+  const [stoppingShift, setStoppingShift] = useState(false);
+  const [lastLiveFix, setLastLiveFix] = useState<{ lat: number; lng: number; acc: number; speedKmh: number; time: Date } | null>(null);
+  const [gpsErrorMsg, setGpsErrorMsg] = useState('');
+  const watchIdRef = useRef<number | null>(null);
+  const wakeLockRef = useRef<any>(null);
+  const lastCoordsRef = useRef<GeolocationCoordinates | null>(null);
+
+  const getFieldNativeBridge = () => (window as any)?.SafalFieldBridge || null;
+  const isFieldNativeApk = Boolean(getFieldNativeBridge()?.isNativeApp?.());
+
+  const syncNativeApkTracking = (sessionObj: any | null) => {
+    try {
+      const bridge = getFieldNativeBridge();
+      if (!bridge) return;
+      if (sessionObj && sessionObj.status === 'ACTIVE') {
+        const authToken = localStorage.getItem('safal_token') || '';
+        const rawBase = (import.meta.env.VITE_API_URL || window.location.origin).replace(/\/$/, '');
+        const apiBase = `${rawBase}/api`;
+        if (authToken) {
+          bridge.startFieldTracking(
+            authToken,
+            apiBase,
+            sessionObj.id || '',
+            sessionObj.areaName || ''
+          );
+        }
+      } else {
+        bridge.stopFieldTracking();
+      }
+    } catch {}
+  };
+
+  // Assigned Area Work Targets State
+  const [myTargets, setMyTargets] = useState<any[]>([]);
+  const [completeTargetModal, setCompleteTargetModal] = useState<any | null>(null);
+  const [completeForm, setCompleteForm] = useState({
+    completedShops: 0,
+    achievedAmount: 0,
+    completionRemarks: '',
+  });
+  const [completingTarget, setCompletingTarget] = useState(false);
+
+  const loadMyFieldSession = async () => {
+    try {
+      const [res, tgtRes] = await Promise.all([
+        api.getMyFieldTrackingSession(),
+        api.getFieldWorkTargets().catch(() => null),
+      ]);
+      if (res?.activeSession) {
+        setFieldSession(res.activeSession);
+        setTrackingAreaId(res.activeSession.areaId || '');
+      } else {
+        setFieldSession(null);
+      }
+      if (Array.isArray(tgtRes?.targets)) {
+        setMyTargets(tgtRes.targets);
+      }
+    } catch {}
+  };
+
+  const getBatteryPct = async (): Promise<number | undefined> => {
+    try {
+      if ((navigator as any).getBattery) {
+        const b = await (navigator as any).getBattery();
+        return Math.round((b.level || 0) * 100);
+      }
+    } catch {}
+    return undefined;
+  };
+
+  const sendLiveFieldPing = async (coords: GeolocationCoordinates, explicitSessionId?: string) => {
+    try {
+      const spdKmh = coords.speed && coords.speed > 0.2 ? Math.round(coords.speed * 3.6) : 0;
+      setLastLiveFix({
+        lat: coords.latitude,
+        lng: coords.longitude,
+        acc: Math.round(coords.accuracy || 15),
+        speedKmh: spdKmh,
+        time: new Date(),
+      });
+      const batteryLevel = await getBatteryPct();
+      const res = await api.pingFieldTracking({
+        sessionId: explicitSessionId || fieldSession?.id,
+        lat: coords.latitude,
+        lng: coords.longitude,
+        accuracy: coords.accuracy,
+        speed: coords.speed || 0,
+        bearing: coords.heading || 0,
+        batteryLevel,
+        source: 'BROWSER',
+      });
+      if (res?.session) {
+        setFieldSession(res.session);
+      }
+    } catch {}
+  };
+
+  const stopBrowserWatcher = () => {
+    if (watchIdRef.current !== null && navigator.geolocation) {
+      navigator.geolocation.clearWatch(watchIdRef.current);
+      watchIdRef.current = null;
+    }
+    try {
+      wakeLockRef.current?.release?.();
+      wakeLockRef.current = null;
+    } catch {}
+  };
+
+  const handleStartFieldShift = async (explicitAreaId?: string) => {
+    if (!navigator.geolocation) {
+      setGpsErrorMsg('GPS Geolocation is not supported on this device/browser.');
+      return;
+    }
+    const chosenAreaId = explicitAreaId || trackingAreaId || assignedAreas[0]?.id || undefined;
+    if (explicitAreaId) setTrackingAreaId(explicitAreaId);
+    setGpsErrorMsg('');
+    setStartingShift(true);
+
+    navigator.geolocation.getCurrentPosition(
+      async (pos) => {
+        try {
+          lastCoordsRef.current = pos.coords;
+          const batteryLevel = await getBatteryPct();
+          const session = await api.startFieldTracking({
+            areaId: chosenAreaId,
+            lat: pos.coords.latitude,
+            lng: pos.coords.longitude,
+            accuracy: pos.coords.accuracy,
+            speed: pos.coords.speed || 0,
+            bearing: pos.coords.heading || 0,
+            batteryLevel,
+            source: 'BROWSER',
+          });
+          setFieldSession(session);
+          syncNativeApkTracking(session);
+          setLastLiveFix({
+            lat: pos.coords.latitude,
+            lng: pos.coords.longitude,
+            acc: Math.round(pos.coords.accuracy || 15),
+            speedKmh: pos.coords.speed && pos.coords.speed > 0.2 ? Math.round(pos.coords.speed * 3.6) : 0,
+            time: new Date(),
+          });
+          onNotify(`Live Field Tracking started for ${session.areaName}!`);
+        } catch (err: any) {
+          setGpsErrorMsg(err.message || 'Failed to start field tracking.');
+        } finally {
+          setStartingShift(false);
+        }
+      },
+      (err) => {
+        setStartingShift(false);
+        setGpsErrorMsg(err.message || 'Location permission denied. Allow GPS in browser settings and retry.');
+      },
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 5000 }
+    );
+  };
+
+  const handleEndFieldShift = async () => {
+    try {
+      setStoppingShift(true);
+      await api.stopFieldTracking({ sessionId: fieldSession?.id });
+      stopBrowserWatcher();
+      syncNativeApkTracking(null);
+      setFieldSession(null);
+      onNotify('Field shift live tracking ended.');
+    } catch (err: any) {
+      onNotify(err.message || 'Failed to end field shift');
+    } finally {
+      setStoppingShift(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!fieldSession || fieldSession.status !== 'ACTIVE') {
+      stopBrowserWatcher();
+      syncNativeApkTracking(null);
+      return;
+    }
+    syncNativeApkTracking(fieldSession);
+    if (!navigator.geolocation) return;
+
+    try {
+      if ((navigator as any).wakeLock?.request && !wakeLockRef.current) {
+        (navigator as any).wakeLock.request('screen').then((s: any) => {
+          wakeLockRef.current = s;
+        }).catch(() => {});
+      }
+    } catch {}
+
+    watchIdRef.current = navigator.geolocation.watchPosition(
+      (pos) => {
+        lastCoordsRef.current = pos.coords;
+        sendLiveFieldPing(pos.coords, fieldSession.id);
+      },
+      () => {},
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 8000 }
+    );
+
+    const hb = setInterval(() => {
+      if (lastCoordsRef.current) {
+        sendLiveFieldPing(lastCoordsRef.current, fieldSession.id);
+      } else {
+        navigator.geolocation.getCurrentPosition(
+          (pos) => {
+            lastCoordsRef.current = pos.coords;
+            sendLiveFieldPing(pos.coords, fieldSession.id);
+          },
+          () => {},
+          { enableHighAccuracy: true, timeout: 10000, maximumAge: 10000 }
+        );
+      }
+    }, 15000);
+
+    return () => {
+      clearInterval(hb);
+      stopBrowserWatcher();
+    };
+  }, [fieldSession?.id, fieldSession?.status]);
+
   const loadData = async () => {
     setLoading(true);
     try {
@@ -149,11 +377,13 @@ export const FieldWorkEmployeePage: React.FC<FieldWorkEmployeePageProps> = ({ on
         const areaList = Array.isArray(areasRes.value) ? areasRes.value : [];
         setAssignedAreas(areaList);
         if (areaList.length > 0) {
+          setTrackingAreaId((prev) => prev || areaList[0].id);
           setNewSeller((prev) => ({ ...prev, areaId: prev.areaId || areaList[0].id }));
           setNewReport((prev) => ({ ...prev, areaId: prev.areaId || areaList[0].id }));
           setNewVisit((prev) => ({ ...prev, manualAreaId: prev.manualAreaId || areaList[0].id }));
         }
       }
+      loadMyFieldSession();
       if (sellersRes.status === 'fulfilled') setSellers(Array.isArray(sellersRes.value) ? sellersRes.value : []);
       if (visitsRes.status === 'fulfilled') setVisits(Array.isArray(visitsRes.value) ? visitsRes.value : []);
       if (reportsRes.status === 'fulfilled') setDailyReports(Array.isArray(reportsRes.value) ? reportsRes.value : []);
@@ -168,7 +398,78 @@ export const FieldWorkEmployeePage: React.FC<FieldWorkEmployeePageProps> = ({ on
 
   useEffect(() => {
     loadData();
+    const onLiveSync = (e: any) => {
+      if (e?.detail?.type === 'FIELD_TARGET_UPDATED') {
+        loadMyFieldSession();
+      } else if (e?.detail?.type === 'FIELD_AREA_UPDATED') {
+        loadData();
+      }
+    };
+    window.addEventListener('safal_live_sync', onLiveSync);
+    return () => window.removeEventListener('safal_live_sync', onLiveSync);
   }, []);
+
+  const openCompleteTargetModal = (t: any) => {
+    setCompleteTargetModal(t);
+    setCompleteForm({
+      completedShops: Math.max(t.completedShops || 0, t.targetShops || 1),
+      achievedAmount: Number(t.achievedAmount || t.targetAmount || 0),
+      completionRemarks: '',
+    });
+  };
+
+  const handleConfirmCompleteTarget = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!completeTargetModal) return;
+    setCompletingTarget(true);
+
+    const submitWithCoords = async (lat?: number, lng?: number) => {
+      try {
+        const res = await api.completeFieldWorkTarget(completeTargetModal.id, {
+          lat,
+          lng,
+          completedShops: Number(completeForm.completedShops) || 0,
+          achievedAmount: Number(completeForm.achievedAmount) || 0,
+          completionRemarks: completeForm.completionRemarks.trim() || undefined,
+        });
+        const distMsg =
+          res?.distanceFromAreaKm !== null && res?.distanceFromAreaKm !== undefined
+            ? res.completedInsideArea
+              ? `Verified inside ${completeTargetModal.area?.name} (${res.distanceFromAreaKm} km from center)!`
+              : `Submitted (${res.distanceFromAreaKm} km from ${completeTargetModal.area?.name} center).`
+            : 'Target marked as Completed!';
+        onNotify(`Work Completed ✓ ${distMsg}`);
+        setCompleteTargetModal(null);
+        await loadMyFieldSession();
+        loadData();
+      } catch (err: any) {
+        onNotify(err.message || 'Failed to mark work completed');
+      } finally {
+        setCompletingTarget(false);
+      }
+    };
+
+    if (navigator.geolocation) {
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          lastCoordsRef.current = pos.coords;
+          submitWithCoords(pos.coords.latitude, pos.coords.longitude);
+        },
+        () => {
+          submitWithCoords(
+            lastCoordsRef.current?.latitude ?? fieldSession?.currentLat ?? undefined,
+            lastCoordsRef.current?.longitude ?? fieldSession?.currentLng ?? undefined
+          );
+        },
+        { enableHighAccuracy: true, timeout: 8000, maximumAge: 10000 }
+      );
+    } else {
+      await submitWithCoords(
+        lastCoordsRef.current?.latitude ?? fieldSession?.currentLat ?? undefined,
+        lastCoordsRef.current?.longitude ?? fieldSession?.currentLng ?? undefined
+      );
+    }
+  };
 
   // Format currency
   const fmt = (num: number = 0) => '₹' + Number(num || 0).toLocaleString('en-IN');
@@ -447,6 +748,262 @@ export const FieldWorkEmployeePage: React.FC<FieldWorkEmployeePageProps> = ({ on
           </div>
         </div>
       </div>
+
+      {/* Live Field Work GPS Tracking Shift Bar */}
+      <div
+        className={`rounded-2xl border-2 p-4 shadow-sm flex flex-col lg:flex-row lg:items-center justify-between gap-3 ${
+          fieldSession?.status === 'ACTIVE'
+            ? fieldSession.isInsideAssignedArea
+              ? 'bg-emerald-50/80 border-emerald-300'
+              : 'bg-amber-50/80 border-amber-300'
+            : 'bg-white border-gray-200'
+        }`}
+      >
+        <div className="flex items-start gap-3">
+          <div
+            className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
+              fieldSession?.status === 'ACTIVE'
+                ? 'bg-[#0C831F] text-white'
+                : 'bg-emerald-100 text-[#064D2B]'
+            }`}
+          >
+            <Radio size={20} className={fieldSession?.status === 'ACTIVE' ? 'animate-pulse' : ''} />
+          </div>
+          <div className="space-y-0.5">
+            <div className="flex items-center gap-2 flex-wrap">
+              <strong className="text-sm font-black text-gray-900">
+                {fieldSession?.status === 'ACTIVE'
+                  ? `Live Field GPS Active • ${fieldSession.areaName}`
+                  : 'Field Work Live GPS Check-In'}
+              </strong>
+              {fieldSession?.status === 'ACTIVE' && (
+                <span
+                  className={`px-2 py-0.5 rounded-full text-[10px] font-black border ${
+                    fieldSession.isInsideAssignedArea
+                      ? 'bg-emerald-100 text-emerald-900 border-emerald-300'
+                      : 'bg-rose-100 text-rose-800 border-rose-300'
+                  }`}
+                >
+                  {fieldSession.isInsideAssignedArea
+                    ? 'Inside Assigned Area ✓'
+                    : `Outside Assigned Area (${Number(fieldSession.distanceFromAreaKm || 0).toFixed(2)} km away)`}
+                </span>
+              )}
+            </div>
+            <p className="text-xs text-gray-600">
+              {fieldSession?.status === 'ACTIVE' ? (
+                <span>
+                  Covering <strong>{Number(fieldSession.totalDistanceKm || 0).toFixed(2)} km</strong> today
+                  {lastLiveFix ? ` · Speed: ${lastLiveFix.speedKmh} km/h · ±${lastLiveFix.acc}m · Sent ${lastLiveFix.time.toLocaleTimeString()}` : ''}
+                </span>
+              ) : (
+                <span>
+                  Tap <strong>Start Field Shift Tracking</strong> before starting buyer visits so Admin can track your allotted territory coverage live on the map.
+                </span>
+              )}
+            </p>
+            {gpsErrorMsg && (
+              <p className="text-xs font-bold text-rose-700 mt-1">{gpsErrorMsg}</p>
+            )}
+            {assignedAreas.length > 0 && (
+              <div className="flex items-center gap-1.5 flex-wrap pt-1">
+                <span className="text-[11px] font-bold text-gray-500">
+                  Allotted Areas ({assignedAreas.length}):
+                </span>
+                {assignedAreas.map((a: any) => {
+                  const isCurrentArea = fieldSession?.status === 'ACTIVE' && fieldSession?.areaId === a.id;
+                  return (
+                    <button
+                      key={a.id}
+                      type="button"
+                      onClick={() => handleStartFieldShift(a.id)}
+                      title={
+                        fieldSession?.status === 'ACTIVE'
+                          ? `Switch active focus to ${a.name}`
+                          : `Select ${a.name} and start GPS`
+                      }
+                      className={`px-2 py-0.5 rounded-full text-[11px] font-bold border transition cursor-pointer inline-flex items-center gap-1 ${
+                        isCurrentArea
+                          ? 'bg-[#064D2B] text-white border-[#064D2B]'
+                          : 'bg-emerald-50 text-emerald-900 border-emerald-200 hover:bg-emerald-100'
+                      }`}
+                    >
+                      <MapPin size={10} /> {a.name} ({((a.radiusMeters || 3000) / 1000).toFixed(1)} km)
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2 flex-wrap shrink-0">
+          {isFieldNativeApk ? (
+            <span className="px-2.5 py-1.5 rounded-xl bg-emerald-100 text-emerald-900 border border-emerald-300 text-[11px] font-black inline-flex items-center gap-1">
+              <Smartphone size={13} className="text-[#0C831F]" /> Field APK Active • Screen-OFF GPS ON
+            </span>
+          ) : (
+            <a
+              href="/downloads/safal-field.apk"
+              download="safal-field.apk"
+              className="px-3 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-[#064D2B] border border-emerald-300 text-xs font-extrabold inline-flex items-center gap-1.5 transition"
+              title="Download SAFAL Field Staff Android APK so GPS continues tracking even when your phone screen is OFF"
+            >
+              <Download size={13} /> Field Staff APK
+            </a>
+          )}
+          {!fieldSession || fieldSession.status !== 'ACTIVE' ? (
+            <>
+              {assignedAreas.length > 0 && (
+                <select
+                  value={trackingAreaId}
+                  onChange={(e) => setTrackingAreaId(e.target.value)}
+                  className="h-10 px-3 border border-gray-300 rounded-xl text-xs font-bold text-gray-900 bg-white"
+                >
+                  {assignedAreas.map((a: any) => (
+                    <option key={a.id} value={a.id}>
+                      📍 {a.name} ({((a.radiusMeters || 3000) / 1000).toFixed(1)} km)
+                    </option>
+                  ))}
+                </select>
+              )}
+              <button
+                type="button"
+                disabled={startingShift}
+                onClick={() => handleStartFieldShift()}
+                className="px-4 py-2.5 bg-[#064D2B] hover:bg-[#087A3E] text-white rounded-xl font-black text-xs inline-flex items-center gap-1.5 shadow-sm cursor-pointer active:scale-95 disabled:opacity-50"
+              >
+                <Navigation size={14} /> {startingShift ? 'Starting GPS...' : 'Start Field Shift Tracking'}
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              disabled={stoppingShift}
+              onClick={handleEndFieldShift}
+              className="px-4 py-2.5 bg-rose-600 hover:bg-rose-700 text-white rounded-xl font-black text-xs inline-flex items-center gap-1.5 shadow-sm cursor-pointer active:scale-95 disabled:opacity-50"
+            >
+              <Gauge size={14} /> {stoppingShift ? 'Ending...' : 'End Field Shift'}
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Assigned Area Work Targets & Completion Checklist */}
+      {myTargets.length > 0 && (
+        <div className="bg-white rounded-2xl border border-emerald-200 shadow-sm p-4 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-black text-gray-900 flex items-center gap-1.5">
+                <Target size={16} className="text-[#0C831F]" /> My Assigned Area Work &amp; Targets ({myTargets.length})
+              </h3>
+              <p className="text-xs text-gray-500">
+                Go to your allotted area, turn on Live GPS, log shop visits, and tap <strong>Complete Work ✓</strong> once finished inside the area.
+              </p>
+            </div>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {myTargets.map((t: any) => {
+              const isCompleted = t.status === 'COMPLETED';
+              const pct = t.targetShops > 0 ? Math.min(100, Math.round((t.completedShops / t.targetShops) * 100)) : 100;
+              const gpsInThisArea = fieldSession?.status === 'ACTIVE' && fieldSession?.areaId === t.areaId;
+              return (
+                <div
+                  key={t.id}
+                  className={`p-3.5 rounded-xl border space-y-2.5 ${
+                    isCompleted
+                      ? 'bg-emerald-50/70 border-emerald-300'
+                      : 'bg-gray-50/70 border-gray-200'
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <span className="text-[11px] font-bold text-emerald-800 inline-flex items-center gap-1">
+                        <MapPin size={12} /> Allotted Area: {t.area?.name} ({((t.area?.radiusMeters || 3000) / 1000).toFixed(1)} km)
+                      </span>
+                      <h4 className="text-sm font-black text-gray-900 mt-0.5">{t.title}</h4>
+                      {t.notes && <p className="text-xs text-gray-600 mt-0.5">{t.notes}</p>}
+                    </div>
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-black shrink-0 ${
+                        isCompleted
+                          ? 'bg-emerald-600 text-white'
+                          : t.status === 'IN_PROGRESS'
+                          ? 'bg-sky-600 text-white'
+                          : 'bg-amber-100 text-amber-900 border border-amber-300'
+                      }`}
+                    >
+                      {isCompleted ? 'COMPLETED ✓' : t.status === 'IN_PROGRESS' ? 'IN PROGRESS' : 'PENDING'}
+                    </span>
+                  </div>
+
+                  {/* Progress bar */}
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between text-xs font-bold">
+                      <span className="text-gray-700">
+                        Shops Visited: {t.completedShops} / {t.targetShops}
+                      </span>
+                      {t.targetAmount > 0 && (
+                        <span className="text-emerald-800">Target Value: {fmt(t.targetAmount)}</span>
+                      )}
+                    </div>
+                    <div className="w-full h-2 bg-gray-200 rounded-full overflow-hidden">
+                      <div
+                        className={`h-full rounded-full transition-all ${isCompleted ? 'bg-emerald-600' : 'bg-[#0C831F]'}`}
+                        style={{ width: `${pct}%` }}
+                      />
+                    </div>
+                  </div>
+
+                  {isCompleted ? (
+                    <div className="p-2 rounded-lg bg-white border border-emerald-200 text-xs text-emerald-900 flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1 font-bold">
+                        <ShieldCheck size={14} className="text-emerald-600" />
+                        {t.completedInsideArea ? `Verified inside ${t.area?.name}` : 'Completed'}
+                      </span>
+                      {t.completedAt && (
+                        <span className="text-[11px] text-gray-500">
+                          {new Date(t.completedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                        </span>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="flex items-center gap-2 flex-wrap pt-1">
+                      {!gpsInThisArea && (
+                        <button
+                          type="button"
+                          disabled={startingShift}
+                          onClick={() => handleStartFieldShift(t.areaId)}
+                          className="px-3 py-1.5 rounded-lg bg-[#064D2B] hover:bg-[#087A3E] text-white text-xs font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                        >
+                          <Navigation size={12} /> Start GPS in {t.area?.name}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setNewVisit((prev) => ({ ...prev, manualAreaId: t.areaId }));
+                          setShowRecordVisitModal(true);
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-white hover:bg-emerald-50 border border-emerald-300 text-emerald-900 text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Store size={12} /> Log Shop Visit
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openCompleteTargetModal(t)}
+                        className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black inline-flex items-center gap-1 cursor-pointer ml-auto"
+                      >
+                        <CheckCircle2 size={13} /> Complete Work ✓
+                      </button>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {/* Navigation Tabs */}
       <div className="flex items-center gap-2 border-b border-gray-200 overflow-x-auto pb-1 scrollbar-none">
@@ -2134,6 +2691,97 @@ export const FieldWorkEmployeePage: React.FC<FieldWorkEmployeePageProps> = ({ on
                 Close
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Complete Assigned Area Work Target */}
+      {completeTargetModal && (
+        <div className="fixed inset-0 bg-black/50 backdrop-blur-xs z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl shadow-2xl w-full max-w-md overflow-hidden border border-emerald-200">
+            <div className="p-4 bg-[#064D2B] text-white flex items-center justify-between">
+              <h3 className="text-base font-black flex items-center gap-2">
+                <CheckCircle2 size={18} /> Complete Assigned Area Work
+              </h3>
+              <button
+                type="button"
+                onClick={() => setCompleteTargetModal(null)}
+                className="p-1 rounded-full hover:bg-white/20 cursor-pointer"
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <form onSubmit={handleConfirmCompleteTarget} className="p-5 space-y-3.5 text-sm">
+              <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200">
+                <span className="text-[11px] font-bold text-emerald-800 block">
+                  📍 {completeTargetModal.area?.name}
+                </span>
+                <strong className="text-sm font-black text-gray-900">{completeTargetModal.title}</strong>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="text-xs font-bold text-gray-700 block mb-1">Shops Completed</label>
+                  <input
+                    type="number"
+                    min={0}
+                    required
+                    value={completeForm.completedShops}
+                    onChange={(e) =>
+                      setCompleteForm({ ...completeForm, completedShops: Number(e.target.value) })
+                    }
+                    className="w-full h-10 px-3 rounded-xl border border-gray-300 text-xs font-bold text-gray-900"
+                  />
+                </div>
+                <div>
+                  <label className="text-xs font-bold text-gray-700 block mb-1">Business Achieved (₹)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={completeForm.achievedAmount}
+                    onChange={(e) =>
+                      setCompleteForm({ ...completeForm, achievedAmount: Number(e.target.value) })
+                    }
+                    className="w-full h-10 px-3 rounded-xl border border-gray-300 text-xs font-bold text-gray-900"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="text-xs font-bold text-gray-700 block mb-1">Work Completion Remarks</label>
+                <textarea
+                  rows={2}
+                  placeholder="Summary of shops visited, orders confirmed, or feedback..."
+                  value={completeForm.completionRemarks}
+                  onChange={(e) =>
+                    setCompleteForm({ ...completeForm, completionRemarks: e.target.value })
+                  }
+                  className="w-full p-2.5 rounded-xl border border-gray-300 text-xs text-gray-900"
+                />
+              </div>
+
+              <p className="text-[11px] text-emerald-800 bg-emerald-50/70 p-2.5 rounded-xl border border-emerald-100">
+                Your live GPS location will be checked automatically against{' '}
+                <strong>{completeTargetModal.area?.name}</strong> boundary when submitting.
+              </p>
+
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-gray-100">
+                <button
+                  type="button"
+                  onClick={() => setCompleteTargetModal(null)}
+                  className="px-4 py-2 rounded-xl bg-gray-100 hover:bg-gray-200 text-gray-700 text-xs font-bold cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={completingTarget}
+                  className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black cursor-pointer disabled:opacity-50"
+                >
+                  {completingTarget ? 'Verifying GPS & Saving...' : 'Confirm Work Completed ✓'}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

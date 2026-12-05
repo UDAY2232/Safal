@@ -33,10 +33,12 @@ import {
   Trash2,
   DollarSign,
   AlertTriangle,
+  Radio,
 } from 'lucide-react';
 import { api } from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import { SellerBusinessAnalyticsAdmin } from '../components/field/SellerBusinessAnalyticsAdmin';
+import { EmployeeFieldTrackingPanel } from '../components/tracking/EmployeeFieldTrackingPanel';
 
 interface FieldWorkAdminPageProps {
   onNotify: (msg: string) => void;
@@ -45,7 +47,7 @@ interface FieldWorkAdminPageProps {
 
 export const FieldWorkAdminPage: React.FC<FieldWorkAdminPageProps> = ({ onNotify, initialTab }) => {
   const { user } = useAuth();
-  const [activeTab, setActiveTab] = useState<'overview' | 'business' | 'employees' | 'areas' | 'sellers' | 'reports' | 'settings'>(
+  const [activeTab, setActiveTab] = useState<'overview' | 'live_map' | 'business' | 'employees' | 'areas' | 'sellers' | 'reports' | 'settings'>(
     (initialTab as any) || 'overview'
   );
 
@@ -81,8 +83,20 @@ export const FieldWorkAdminPage: React.FC<FieldWorkAdminPageProps> = ({ onNotify
   const [selectedEmployeeForDossier, setSelectedEmployeeForDossier] = useState<any>(null);
 
   // Forms
-  const [newArea, setNewArea] = useState({ name: '', district: '', state: 'Telangana' });
-  const [assignForm, setAssignForm] = useState({ employeeId: '', areaId: '', notes: '' });
+  const [newArea, setNewArea] = useState({
+    id: '',
+    name: '',
+    district: '',
+    state: 'Telangana',
+    address: '',
+    centerLat: '' as number | '',
+    centerLng: '' as number | '',
+    radiusMeters: '3000',
+  });
+  const [areaGeoQuery, setAreaGeoQuery] = useState('');
+  const [areaGeoResults, setAreaGeoResults] = useState<any[]>([]);
+  const [searchingAreaGeo, setSearchingAreaGeo] = useState(false);
+  const [assignForm, setAssignForm] = useState({ employeeId: '', areaIds: [] as string[], notes: '' });
   const [purchaseForm, setPurchaseForm] = useState({ orderId: '', purchaseAmount: '' });
   const [reviewForm, setReviewForm] = useState({ status: 'APPROVED' as 'APPROVED' | 'REJECTED', reviewComments: '' });
   const [adjustForm, setAdjustForm] = useState({ employeeId: '', points: 0, reason: '', monthYear: '' });
@@ -121,7 +135,24 @@ export const FieldWorkAdminPage: React.FC<FieldWorkAdminPageProps> = ({ onNotify
 
   const fmt = (num: number = 0) => '₹' + Number(num || 0).toLocaleString('en-IN');
 
-  // Handle Add Area
+  const handleSearchAreaGeo = async (query: string) => {
+    setAreaGeoQuery(query);
+    if (query.trim().length < 2) {
+      setAreaGeoResults([]);
+      return;
+    }
+    try {
+      setSearchingAreaGeo(true);
+      const matches = await api.searchTrackingLocations(query.trim());
+      setAreaGeoResults(Array.isArray(matches) ? matches : []);
+    } catch {
+      setAreaGeoResults([]);
+    } finally {
+      setSearchingAreaGeo(false);
+    }
+  };
+
+  // Handle Add / Edit Area
   const handleAddArea = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError('');
@@ -131,13 +162,38 @@ export const FieldWorkAdminPage: React.FC<FieldWorkAdminPageProps> = ({ onNotify
     }
     setSubmitting(true);
     try {
-      await api.createFieldArea(newArea);
-      onNotify(`Territory "${newArea.name}" added successfully.`);
+      const payload = {
+        name: newArea.name.trim(),
+        district: newArea.district.trim(),
+        state: newArea.state.trim() || 'Telangana',
+        address: newArea.address.trim() || undefined,
+        centerLat: newArea.centerLat !== '' ? Number(newArea.centerLat) : undefined,
+        centerLng: newArea.centerLng !== '' ? Number(newArea.centerLng) : undefined,
+        radiusMeters: Number(newArea.radiusMeters) || 3000,
+      };
+      if (newArea.id) {
+        await api.updateFieldArea(newArea.id, payload);
+        onNotify(`Territory "${newArea.name}" updated successfully.`);
+      } else {
+        await api.createFieldArea(payload);
+        onNotify(`Territory "${newArea.name}" added successfully.`);
+      }
       setShowAddAreaModal(false);
-      setNewArea({ name: '', district: '', state: 'Telangana' });
+      setNewArea({
+        id: '',
+        name: '',
+        district: '',
+        state: 'Telangana',
+        address: '',
+        centerLat: '',
+        centerLng: '',
+        radiusMeters: '3000',
+      });
+      setAreaGeoQuery('');
+      setAreaGeoResults([]);
       loadData();
     } catch (err: any) {
-      setFormError(err.message || 'Failed to create area.');
+      setFormError(err.message || 'Failed to save area.');
     } finally {
       setSubmitting(false);
     }
@@ -147,16 +203,20 @@ export const FieldWorkAdminPage: React.FC<FieldWorkAdminPageProps> = ({ onNotify
   const handleAssignArea = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError('');
-    if (!assignForm.employeeId || !assignForm.areaId) {
-      setFormError('Both Employee and Area must be selected.');
+    if (!assignForm.employeeId || assignForm.areaIds.length === 0) {
+      setFormError('Select an Employee and at least one Territory / Area.');
       return;
     }
     setSubmitting(true);
     try {
-      await api.assignFieldArea(assignForm);
-      onNotify('Territory successfully assigned to employee.');
+      await api.assignFieldArea({
+        employeeId: assignForm.employeeId,
+        areaIds: assignForm.areaIds,
+        notes: assignForm.notes,
+      });
+      onNotify(`Assigned ${assignForm.areaIds.length} territory area(s) to employee.`);
       setShowAssignAreaModal(false);
-      setAssignForm({ employeeId: '', areaId: '', notes: '' });
+      setAssignForm({ employeeId: '', areaIds: [], notes: '' });
       loadData();
     } catch (err: any) {
       setFormError(err.message || 'Failed to assign area.');
@@ -378,6 +438,16 @@ export const FieldWorkAdminPage: React.FC<FieldWorkAdminPageProps> = ({ onNotify
           <BarChart2 size={16} /> Overview KPIs
         </button>
         <button
+          onClick={() => setActiveTab('live_map')}
+          className={`px-4 py-2.5 font-bold text-sm rounded-t-xl transition whitespace-nowrap flex items-center gap-2 ${
+            activeTab === 'live_map'
+              ? 'bg-[#064D2B] text-white shadow-sm ring-2 ring-emerald-400'
+              : 'text-emerald-800 bg-emerald-50 hover:bg-emerald-100 font-extrabold'
+          }`}
+        >
+          <Radio size={16} /> Live Field Map
+        </button>
+        <button
           onClick={() => setActiveTab('business')}
           className={`px-4 py-2.5 font-bold text-sm rounded-t-xl transition whitespace-nowrap flex items-center gap-2 ${
             activeTab === 'business'
@@ -448,6 +518,11 @@ export const FieldWorkAdminPage: React.FC<FieldWorkAdminPageProps> = ({ onNotify
 
       {!loading && (
         <>
+          {/* TAB: LIVE FIELD MAP */}
+          {activeTab === 'live_map' && (
+            <EmployeeFieldTrackingPanel onNotify={onNotify} />
+          )}
+
           {/* TAB 1: OVERVIEW */}
           {activeTab === 'overview' && (
             <div className="space-y-6">
@@ -679,7 +754,22 @@ export const FieldWorkAdminPage: React.FC<FieldWorkAdminPageProps> = ({ onNotify
                 </div>
                 <div className="flex items-center gap-2">
                   <button
-                    onClick={() => setShowAddAreaModal(true)}
+                    onClick={() => {
+                      setFormError('');
+                      setAreaGeoQuery('');
+                      setAreaGeoResults([]);
+                      setNewArea({
+                        id: '',
+                        name: '',
+                        district: '',
+                        state: 'Telangana',
+                        address: '',
+                        centerLat: '',
+                        centerLng: '',
+                        radiusMeters: '3000',
+                      });
+                      setShowAddAreaModal(true);
+                    }}
                     className="px-3.5 py-2 bg-white border border-gray-300 hover:bg-gray-50 text-gray-800 rounded-xl text-xs font-bold flex items-center gap-1.5"
                   >
                     <Plus size={15} /> Add Territory
@@ -711,12 +801,40 @@ export const FieldWorkAdminPage: React.FC<FieldWorkAdminPageProps> = ({ onNotify
                           </div>
                           <div>
                             <h3 className="font-extrabold text-sm text-gray-900">{a.name}</h3>
-                            <span className="text-[11px] text-gray-500">{a.district || 'Telangana'}</span>
+                            <span className="text-[11px] text-gray-500">
+                              {a.district || 'Telangana'} • {((a.radiusMeters || 3000) / 1000).toFixed(1)} km Zone
+                              {a.centerLat ? ' · GPS Set ✓' : ' · Auto-Geocode'}
+                            </span>
                           </div>
                         </div>
-                        <span className="px-2 py-0.5 bg-gray-100 text-gray-600 rounded text-[10px] font-bold">
-                          {areaSellers.length} Sellers
-                        </span>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setFormError('');
+                              setAreaGeoQuery(a.address || a.name || '');
+                              setAreaGeoResults([]);
+                              setNewArea({
+                                id: a.id,
+                                name: a.name || '',
+                                district: a.district || '',
+                                state: a.state || 'Telangana',
+                                address: a.address || '',
+                                centerLat: a.centerLat ?? '',
+                                centerLng: a.centerLng ?? '',
+                                radiusMeters: String(a.radiusMeters || 3000),
+                              });
+                              setShowAddAreaModal(true);
+                            }}
+                            className="p-1.5 rounded-lg bg-gray-100 hover:bg-emerald-100 text-gray-700 hover:text-emerald-900 cursor-pointer"
+                            title="Edit territory geofence location & radius"
+                          >
+                            <Edit size={13} />
+                          </button>
+                          <span className="px-2 py-0.5 bg-gray-100 text-gray-600 rounded text-[10px] font-bold">
+                            {areaSellers.length} Sellers
+                          </span>
+                        </div>
                       </div>
 
                       {/* Active Assignments */}
@@ -1198,6 +1316,88 @@ export const FieldWorkAdminPage: React.FC<FieldWorkAdminPageProps> = ({ onNotify
                 />
               </div>
 
+              {/* Mapbox Geofence Center Picker + Radius */}
+              <div className="p-3 bg-emerald-50/60 border border-emerald-200 rounded-xl space-y-2.5">
+                <span className="text-[11px] font-black text-emerald-950 uppercase tracking-wider block">
+                  Geofence Location &amp; Radius (For Live Employee Tracking)
+                </span>
+                <div className="relative">
+                  <input
+                    type="text"
+                    placeholder="Search exact town / mandi / pin via Mapbox (e.g. Hanamkonda)"
+                    value={areaGeoQuery}
+                    onChange={(e) => handleSearchAreaGeo(e.target.value)}
+                    className="w-full px-3 py-2 border border-emerald-300 rounded-xl bg-white focus:outline-none focus:border-[#064D2B]"
+                  />
+                  {searchingAreaGeo && (
+                    <span className="text-[10px] text-emerald-700 font-semibold mt-1 block">Searching Mapbox...</span>
+                  )}
+                  {areaGeoResults.length > 0 && (
+                    <div className="mt-1 max-h-36 overflow-y-auto rounded-xl border border-emerald-200 bg-white divide-y divide-gray-100 shadow-sm">
+                      {areaGeoResults.map((r: any, i: number) => (
+                        <button
+                          key={i}
+                          type="button"
+                          onClick={() => {
+                            setNewArea((prev) => ({
+                              ...prev,
+                              centerLat: r.lat,
+                              centerLng: r.lng,
+                              address: r.placeName || r.name,
+                              name: prev.name || r.name,
+                            }));
+                            setAreaGeoQuery(r.placeName || r.name);
+                            setAreaGeoResults([]);
+                          }}
+                          className="w-full text-left px-3 py-1.5 text-[11px] hover:bg-emerald-50 cursor-pointer"
+                        >
+                          <strong className="text-gray-900 block">{r.name}</strong>
+                          <span className="text-[10px] text-gray-500">{r.placeName}</span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+                <div className="grid grid-cols-3 gap-2">
+                  <div>
+                    <label className="text-[10px] font-bold text-gray-600 block mb-0.5">Radius</label>
+                    <select
+                      value={newArea.radiusMeters}
+                      onChange={(e) => setNewArea({ ...newArea, radiusMeters: e.target.value })}
+                      className="w-full px-2 py-1.5 border border-emerald-300 rounded-lg bg-white font-bold text-xs"
+                    >
+                      <option value="1000">1 km</option>
+                      <option value="2000">2 km</option>
+                      <option value="3000">3 km</option>
+                      <option value="5000">5 km</option>
+                      <option value="10000">10 km</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="text-[10px] font-bold text-gray-600 block mb-0.5">Center Lat</label>
+                    <input
+                      type="number"
+                      step="any"
+                      placeholder="Auto"
+                      value={newArea.centerLat}
+                      onChange={(e) => setNewArea({ ...newArea, centerLat: e.target.value ? Number(e.target.value) : '' })}
+                      className="w-full px-2 py-1.5 border border-gray-200 rounded-lg bg-white text-xs font-mono"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[10px] font-bold text-gray-600 block mb-0.5">Center Lng</label>
+                    <input
+                      type="number"
+                      step="any"
+                      placeholder="Auto"
+                      value={newArea.centerLng}
+                      onChange={(e) => setNewArea({ ...newArea, centerLng: e.target.value ? Number(e.target.value) : '' })}
+                      className="w-full px-2 py-1.5 border border-gray-200 rounded-lg bg-white text-xs font-mono"
+                    />
+                  </div>
+                </div>
+              </div>
+
               <div className="pt-3 border-t border-gray-100 flex items-center justify-end gap-2">
                 <button
                   type="button"
@@ -1211,7 +1411,7 @@ export const FieldWorkAdminPage: React.FC<FieldWorkAdminPageProps> = ({ onNotify
                   disabled={submitting}
                   className="px-5 py-2 bg-[#064D2B] text-white rounded-xl font-bold shadow"
                 >
-                  {submitting ? 'Creating...' : 'Save Territory'}
+                  {submitting ? 'Saving...' : newArea.id ? 'Update Territory' : 'Save Territory'}
                 </button>
               </div>
             </form>
@@ -1262,19 +1462,40 @@ export const FieldWorkAdminPage: React.FC<FieldWorkAdminPageProps> = ({ onNotify
 
               <div>
                 <label className="block font-bold text-gray-700 mb-1">
-                  Territory / Area <span className="text-red-500">*</span>
+                  Territories / Areas ({assignForm.areaIds.length} selected) <span className="text-red-500">*</span>
                 </label>
-                <select
-                  required
-                  value={assignForm.areaId}
-                  onChange={(e) => setAssignForm({ ...assignForm, areaId: e.target.value })}
-                  className="w-full px-3 py-2 border border-gray-200 rounded-xl focus:outline-none focus:border-[#064D2B]"
-                >
-                  <option value="">-- Choose Area --</option>
-                  {areas.map((a: any) => (
-                    <option key={a.id} value={a.id}>{a.name} ({a.district || 'Telangana'})</option>
-                  ))}
-                </select>
+                <div className="max-h-44 overflow-y-auto p-2.5 border border-gray-200 rounded-xl bg-gray-50 space-y-1">
+                  {areas.map((a: any) => {
+                    const checked = assignForm.areaIds.includes(a.id);
+                    return (
+                      <label
+                        key={a.id}
+                        className={`flex items-center gap-2 px-2.5 py-1.5 rounded-lg cursor-pointer transition ${
+                          checked ? 'bg-emerald-100 text-[#064D2B] font-bold' : 'hover:bg-white text-gray-700'
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={(e) => {
+                            const nextIds = e.target.checked
+                              ? [...assignForm.areaIds, a.id]
+                              : assignForm.areaIds.filter((id) => id !== a.id);
+                            setAssignForm({ ...assignForm, areaIds: nextIds });
+                          }}
+                          className="rounded border-gray-300 text-[#064D2B]"
+                        />
+                        <span>{a.name}</span>
+                        <span className="text-[10px] text-gray-500 ml-auto">
+                          {a.district || 'Telangana'} • {((a.radiusMeters || 3000) / 1000).toFixed(1)} km
+                        </span>
+                      </label>
+                    );
+                  })}
+                </div>
+                <span className="text-[10px] text-gray-500 block mt-1">
+                  You can tick multiple areas (e.g., Bhupalpally + Parkal) for the same employee.
+                </span>
               </div>
 
               <div>

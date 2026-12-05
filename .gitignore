@@ -31,4 +31,9 @@ driver-android/.gradle/
 driver-android/build/
 driver-android/app/build/
 driver-android/local.properties
+field-android/.gradle/
+field-android/.kotlin/
+field-android/build/
+field-android/app/build/
+field-android/local.properties
 

@@ -25,9 +25,12 @@ import {
   Download,
   Package,
   ArrowRightLeft,
+  Users,
+  Radio,
 } from 'lucide-react';
 import { api } from '../services/api';
 import { MapboxTruckMap, TripMapItem } from '../components/tracking/MapboxTruckMap';
+import { EmployeeFieldTrackingPanel } from '../components/tracking/EmployeeFieldTrackingPanel';
 import { useAuth } from '../context/AuthContext';
 import { SAFAL_HUB_LOCATIONS, resolveSafalHubLocation } from '../types';
 import { buildDriverTrackingUrl, buildDriverApkUrl } from '../utils/trackingLinks';
@@ -80,6 +83,7 @@ export const LiveTrackingPage: React.FC<LiveTrackingPageProps> = ({
   const isEmployee = user?.role === 'EMPLOYEE';
 
   const [trips, setTrips] = useState<TripMapItem[]>([]);
+  const [trackingScope, setTrackingScope] = useState<'TRUCKS' | 'EMPLOYEES'>('TRUCKS');
   const [deletingTripId, setDeletingTripId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [selectedTripId, setSelectedTripId] = useState<string | null>(null);
@@ -574,27 +578,63 @@ export const LiveTrackingPage: React.FC<LiveTrackingPageProps> = ({
           </p>
         </div>
 
-        <div className="flex items-center gap-2 self-start sm:self-center">
-          <button
-            type="button"
-            onClick={loadTrips}
-            className="px-3.5 py-2 rounded-xl bg-gray-100 hover:bg-gray-200 text-gray-800 font-bold text-xs inline-flex items-center gap-1.5 border border-gray-200 transition cursor-pointer active:scale-95"
-            title="Refresh GPS telemetry"
-          >
-            <RefreshCw size={14} className={loading ? 'animate-spin' : ''} /> Refresh
-          </button>
-
+        <div className="flex items-center gap-2 flex-wrap self-start sm:self-center">
           {isAdmin && (
-            <button
-              type="button"
-              onClick={() => setShowAssignModal(true)}
-              className="px-4 py-2 rounded-xl bg-[#FC8019] hover:bg-[#ea700c] text-white font-black text-xs inline-flex items-center gap-1.5 shadow-sm transition cursor-pointer active:scale-95"
-            >
-              <Plus size={16} strokeWidth={2.5} /> Assign &amp; Dispatch Truck
-            </button>
+            <div className="inline-flex rounded-xl bg-gray-100 p-1 border border-gray-200 text-xs font-bold">
+              <button
+                type="button"
+                onClick={() => setTrackingScope('TRUCKS')}
+                className={`px-3 py-1.5 rounded-lg transition cursor-pointer inline-flex items-center gap-1.5 ${
+                  trackingScope === 'TRUCKS'
+                    ? 'bg-[#064D2B] text-white shadow-xs'
+                    : 'text-gray-600 hover:text-gray-900'
+                }`}
+              >
+                <Truck size={14} /> Live Trucks
+              </button>
+              <button
+                type="button"
+                onClick={() => setTrackingScope('EMPLOYEES')}
+                className={`px-3 py-1.5 rounded-lg transition cursor-pointer inline-flex items-center gap-1.5 ${
+                  trackingScope === 'EMPLOYEES'
+                    ? 'bg-[#064D2B] text-white shadow-xs'
+                    : 'text-gray-600 hover:text-gray-900'
+                }`}
+              >
+                <Users size={14} /> Field Employees
+              </button>
+            </div>
+          )}
+
+          {trackingScope === 'TRUCKS' && (
+            <>
+              <button
+                type="button"
+                onClick={loadTrips}
+                className="px-3.5 py-2 rounded-xl bg-gray-100 hover:bg-gray-200 text-gray-800 font-bold text-xs inline-flex items-center gap-1.5 border border-gray-200 transition cursor-pointer active:scale-95"
+                title="Refresh GPS telemetry"
+              >
+                <RefreshCw size={14} className={loading ? 'animate-spin' : ''} /> Refresh
+              </button>
+
+              {isAdmin && (
+                <button
+                  type="button"
+                  onClick={() => setShowAssignModal(true)}
+                  className="px-4 py-2 rounded-xl bg-[#FC8019] hover:bg-[#ea700c] text-white font-black text-xs inline-flex items-center gap-1.5 shadow-sm transition cursor-pointer active:scale-95"
+                >
+                  <Plus size={16} strokeWidth={2.5} /> Assign &amp; Dispatch Truck
+                </button>
+              )}
+            </>
           )}
         </div>
       </div>
+
+      {isAdmin && trackingScope === 'EMPLOYEES' ? (
+        <EmployeeFieldTrackingPanel onNotify={onNotify} />
+      ) : (
+        <>
 
       {/* Crisp White KPI Stats Bar */}
       <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
@@ -1605,6 +1645,8 @@ export const LiveTrackingPage: React.FC<LiveTrackingPageProps> = ({
             </div>
           </form>
         </div>
+      )}
+        </>
       )}
     </div>
   );

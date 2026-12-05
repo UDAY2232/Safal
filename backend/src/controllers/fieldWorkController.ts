@@ -3,6 +3,57 @@ import { prisma } from '../config/db.js';
 import { AuthRequest } from '../middleware/auth.js';
 import { createAuditLog } from '../services/auditService.js';
 import { notifyLiveSync } from '../services/liveSyncService.js';
+import {
+  geocodeLocation,
+  calculateHaversineKm,
+  calculateBearing,
+  computeLiveSpeedKmH,
+} from '../services/mapboxService.js';
+
+function cleanFieldBreadcrumbs(
+  points: Array<{ lat: number; lng: number; speed?: number | null; bearing?: number | null; accuracy?: number | null; isInsideArea?: boolean; recordedAt?: any }>
+) {
+  if (!Array.isArray(points) || points.length <= 2) return points || [];
+  const highAcc = points.filter((p) => p.accuracy == null || Number(p.accuracy) <= 80);
+  let filtered = highAcc.length >= 2 ? [...highAcc] : [...points];
+  for (let pass = 0; pass < 3; pass++) {
+    if (filtered.length < 3) break;
+    const nextList = [filtered[0]];
+    let removedAny = false;
+    for (let i = 1; i < filtered.length - 1; i++) {
+      const a = nextList[nextList.length - 1];
+      const b = filtered[i];
+      const c = filtered[i + 1];
+      const ab = calculateHaversineKm(a.lat, a.lng, b.lat, b.lng);
+      const ac = calculateHaversineKm(a.lat, a.lng, c.lat, c.lng);
+      const bc = calculateHaversineKm(b.lat, b.lng, c.lat, c.lng);
+      if (ab > 0.08 && bc > 0.08 && ac < ab * 0.65) {
+        removedAny = true;
+        continue;
+      }
+      nextList.push(b);
+    }
+    nextList.push(filtered[filtered.length - 1]);
+    filtered = nextList;
+    if (!removedAny) break;
+  }
+  return filtered;
+}
+
+async function generateNextFieldSessionNumber(): Promise<string> {
+  const year = new Date().getFullYear();
+  const prefix = `EMP-TRK-${year}-`;
+  const existing = await prisma.employeeFieldSession.findMany({
+    where: { sessionNumber: { startsWith: prefix } },
+    select: { sessionNumber: true },
+  });
+  let maxSeq = 0;
+  for (const s of existing) {
+    const seq = parseInt(s.sessionNumber.split('-').pop() || '0', 10);
+    if (!isNaN(seq) && seq > maxSeq) maxSeq = seq;
+  }
+  return `${prefix}${String(maxSeq + 1).padStart(3, '0')}`;
+}
 
 // Helper to resolve current employee for logged-in user
 async function getEmployeeForUser(userId: string) {
@@ -67,6 +118,10 @@ export async function getFieldAreas(req: AuthRequest, res: Response) {
           name: area.name,
           district: area.district,
           state: area.state,
+          address: area.address,
+          centerLat: area.centerLat,
+          centerLng: area.centerLng,
+          radiusMeters: area.radiusMeters,
           isActive: area.isActive,
           assignedDate: a.assignedAt,
           assignmentId: a.id,
@@ -115,6 +170,10 @@ export async function getFieldAreas(req: AuthRequest, res: Response) {
         name: area.name,
         district: area.district,
         state: area.state,
+        address: area.address,
+        centerLat: area.centerLat,
+        centerLng: area.centerLng,
+        radiusMeters: area.radiusMeters,
         isActive: area.isActive,
         assignedEmployees: area.assignments.map((a) => ({
           assignmentId: a.id,
@@ -148,7 +207,7 @@ export async function createFieldArea(req: AuthRequest, res: Response) {
       return res.status(403).json({ error: 'Admin authorization required' });
     }
 
-    const { name, district, state = 'Telangana' } = req.body;
+    const { name, district, state = 'Telangana', address, centerLat, centerLng, radiusMeters } = req.body;
     if (!name || typeof name !== 'string' || !name.trim()) {
       return res.status(400).json({ error: 'Area name is required' });
     }
@@ -159,11 +218,32 @@ export async function createFieldArea(req: AuthRequest, res: Response) {
       return res.status(400).json({ error: `Area '${cleanName}' already exists` });
     }
 
+    let resolvedLat = centerLat !== undefined && centerLat !== null && centerLat !== '' ? Number(centerLat) : null;
+    let resolvedLng = centerLng !== undefined && centerLng !== null && centerLng !== '' ? Number(centerLng) : null;
+    let resolvedAddress = address ? String(address).trim() : null;
+    const cleanRadius = Math.min(25000, Math.max(250, Number(radiusMeters) || 3000));
+
+    if ((resolvedLat === null || resolvedLng === null || isNaN(resolvedLat) || isNaN(resolvedLng))) {
+      try {
+        const geoQuery = [cleanName, district, state].filter(Boolean).join(', ');
+        const matches = await geocodeLocation(geoQuery);
+        if (matches.length > 0) {
+          resolvedLat = matches[0].lat;
+          resolvedLng = matches[0].lng;
+          if (!resolvedAddress) resolvedAddress = matches[0].placeName;
+        }
+      } catch {}
+    }
+
     const area = await prisma.fieldArea.create({
       data: {
         name: cleanName,
         district: district ? String(district).trim() : null,
         state: String(state).trim(),
+        address: resolvedAddress,
+        centerLat: resolvedLat !== null && !isNaN(resolvedLat) ? resolvedLat : null,
+        centerLng: resolvedLng !== null && !isNaN(resolvedLng) ? resolvedLng : null,
+        radiusMeters: cleanRadius,
         isActive: true,
       },
     });
@@ -187,50 +267,105 @@ export async function createFieldArea(req: AuthRequest, res: Response) {
   }
 }
 
+export async function updateFieldArea(req: AuthRequest, res: Response) {
+  try {
+    if (req.user?.role !== 'ADMIN') {
+      return res.status(403).json({ error: 'Admin authorization required' });
+    }
+
+    const { id } = req.params;
+    const existing = await prisma.fieldArea.findUnique({ where: { id } });
+    if (!existing) {
+      return res.status(404).json({ error: 'Field area not found' });
+    }
+
+    const { name, district, state, address, centerLat, centerLng, radiusMeters, isActive } = req.body;
+    const updateData: any = {};
+    if (name !== undefined && String(name).trim()) updateData.name = String(name).trim();
+    if (district !== undefined) updateData.district = district ? String(district).trim() : null;
+    if (state !== undefined && String(state).trim()) updateData.state = String(state).trim();
+    if (address !== undefined) updateData.address = address ? String(address).trim() : null;
+    if (isActive !== undefined) updateData.isActive = Boolean(isActive);
+    if (radiusMeters !== undefined) {
+      updateData.radiusMeters = Math.min(25000, Math.max(250, Number(radiusMeters) || 3000));
+    }
+
+    if (centerLat !== undefined && centerLng !== undefined && centerLat !== '' && centerLng !== '') {
+      const nLat = Number(centerLat);
+      const nLng = Number(centerLng);
+      if (!isNaN(nLat) && !isNaN(nLng)) {
+        updateData.centerLat = nLat;
+        updateData.centerLng = nLng;
+      }
+    }
+
+    const updated = await prisma.fieldArea.update({
+      where: { id },
+      data: updateData,
+    });
+
+    notifyLiveSync({ type: 'FIELD_AREA_UPDATED', entityId: updated.id });
+    return res.json(updated);
+  } catch (err: any) {
+    console.error('Error updating field area:', err);
+    return res.status(500).json({ error: err.message || 'Failed to update field area' });
+  }
+}
+
 export async function assignAreaToEmployee(req: AuthRequest, res: Response) {
   try {
     if (req.user?.role !== 'ADMIN') {
       return res.status(403).json({ error: 'Admin authorization required' });
     }
 
-    const { employeeId, areaId, notes } = req.body;
-    if (!employeeId || !areaId) {
-      return res.status(400).json({ error: 'employeeId and areaId are required' });
+    const { employeeId, areaId, areaIds, notes } = req.body;
+    const targetAreaIds: string[] = Array.isArray(areaIds) && areaIds.length > 0
+      ? Array.from(new Set(areaIds.map((id: any) => String(id).trim()).filter(Boolean)))
+      : areaId
+      ? [String(areaId).trim()]
+      : [];
+
+    if (!employeeId || targetAreaIds.length === 0) {
+      return res.status(400).json({ error: 'employeeId and areaId/areaIds are required' });
     }
 
-    const [emp, area] = await Promise.all([
+    const [emp, foundAreas] = await Promise.all([
       prisma.employee.findUnique({ where: { id: employeeId } }),
-      prisma.fieldArea.findUnique({ where: { id: areaId } }),
+      prisma.fieldArea.findMany({ where: { id: { in: targetAreaIds } } }),
     ]);
 
     if (!emp) return res.status(404).json({ error: 'Employee not found' });
-    if (!area) return res.status(404).json({ error: 'Area not found' });
+    if (foundAreas.length === 0) return res.status(404).json({ error: 'Area not found' });
 
-    const assignment = await prisma.fieldAreaAssignment.upsert({
-      where: {
-        employeeId_areaId: {
-          employeeId,
-          areaId,
+    const createdAssignments = [];
+    for (const area of foundAreas) {
+      const assignment = await prisma.fieldAreaAssignment.upsert({
+        where: {
+          employeeId_areaId: {
+            employeeId,
+            areaId: area.id,
+          },
         },
-      },
-      update: {
-        isActive: true,
-        notes: notes ? String(notes).trim() : undefined,
-        assignedById: req.user?.id,
-        assignedAt: new Date(),
-      },
-      create: {
-        employeeId,
-        areaId,
-        notes: notes ? String(notes).trim() : undefined,
-        assignedById: req.user?.id,
-        isActive: true,
-      },
-      include: {
-        area: true,
-        employee: true,
-      },
-    });
+        update: {
+          isActive: true,
+          notes: notes ? String(notes).trim() : undefined,
+          assignedById: req.user?.id,
+          assignedAt: new Date(),
+        },
+        create: {
+          employeeId,
+          areaId: area.id,
+          notes: notes ? String(notes).trim() : undefined,
+          assignedById: req.user?.id,
+          isActive: true,
+        },
+        include: {
+          area: true,
+          employee: true,
+        },
+      });
+      createdAssignments.push(assignment);
+    }
 
     await createAuditLog({
       userId: req.user?.id,
@@ -238,13 +373,17 @@ export async function assignAreaToEmployee(req: AuthRequest, res: Response) {
       userRole: 'ADMIN',
       action: 'FIELD_AREA_ASSIGNED',
       entityType: 'FIELD_WORK',
-      entityId: assignment.id,
-      details: `Assigned area ${area.name} to employee ${emp.fullName}`,
+      entityId: createdAssignments[0].id,
+      details: `Assigned area(s) ${foundAreas.map((a) => a.name).join(', ')} to employee ${emp.fullName}`,
       ipAddress: req.ip,
     });
 
     notifyLiveSync({ type: 'FIELD_AREA_UPDATED' });
-    return res.json(assignment);
+    return res.json(
+      createdAssignments.length === 1
+        ? createdAssignments[0]
+        : { assignments: createdAssignments, count: createdAssignments.length }
+    );
   } catch (err: any) {
     console.error('Error assigning field area:', err);
     return res.status(500).json({ error: err.message || 'Failed to assign area' });
@@ -839,6 +978,27 @@ export async function createFieldVisit(req: AuthRequest, res: Response) {
       details: `Recorded visit to ${seller.shopName} (${seller.sellerCode}) by ${emp?.fullName || 'Staff'}`,
       ipAddress: req.ip,
     });
+
+    // Auto-increment today's active FieldWorkTarget progress for this employee & area
+    try {
+      const bizDate = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(
+        visitDate ? new Date(visitDate) : new Date()
+      );
+      await prisma.fieldWorkTarget.updateMany({
+        where: {
+          employeeId: targetEmployeeId,
+          areaId: seller.areaId,
+          targetDate: bizDate,
+          status: { in: ['PENDING', 'IN_PROGRESS'] },
+        },
+        data: {
+          completedShops: { increment: 1 },
+          status: 'IN_PROGRESS',
+        },
+      });
+    } catch (targetErr) {
+      console.warn('Could not auto-increment fieldWorkTarget:', targetErr);
+    }
 
     notifyLiveSync({ type: 'FIELD_VISIT_RECORDED', entityId: visit.id });
     return res.status(201).json(visit);
@@ -1612,5 +1772,964 @@ export async function getAdminFieldDashboard(req: AuthRequest, res: Response) {
   } catch (err: any) {
     console.error('Error in getAdminFieldDashboard:', err);
     return res.status(500).json({ error: 'Failed to fetch admin field metrics' });
+  }
+}
+
+// ==========================================
+// 7. EMPLOYEE LIVE FIELD LOCATION TRACKING
+// ==========================================
+
+export async function getMyActiveFieldSession(req: AuthRequest, res: Response) {
+  try {
+    if (!req.user?.id) return res.status(401).json({ error: 'Unauthorized' });
+    const emp = await getEmployeeForUser(req.user.id);
+    if (!emp) return res.status(404).json({ error: 'Employee profile not found' });
+
+    const [activeSession, assignments] = await Promise.all([
+      prisma.employeeFieldSession.findFirst({
+        where: { employeeId: emp.id, status: 'ACTIVE' },
+        include: {
+          area: true,
+          gpsHistory: {
+            orderBy: { recordedAt: 'asc' },
+            take: 250,
+            select: { lat: true, lng: true, accuracy: true, speed: true, bearing: true, isInsideArea: true, recordedAt: true },
+          },
+        },
+        orderBy: { startedAt: 'desc' },
+      }),
+      prisma.fieldAreaAssignment.findMany({
+        where: { employeeId: emp.id, isActive: true },
+        include: { area: true },
+        orderBy: { assignedAt: 'desc' },
+      }),
+    ]);
+
+    return res.json({
+      employee: {
+        id: emp.id,
+        employeeId: emp.employeeId,
+        fullName: emp.fullName,
+        phone: emp.phone,
+        designation: emp.designation,
+      },
+      activeSession: activeSession
+        ? { ...activeSession, gpsHistory: cleanFieldBreadcrumbs(activeSession.gpsHistory) }
+        : null,
+      assignedAreas: assignments.map((a) => a.area),
+    });
+  } catch (err: any) {
+    console.error('Error in getMyActiveFieldSession:', err);
+    return res.status(500).json({ error: err.message || 'Failed to load field tracking session' });
+  }
+}
+
+export async function startFieldTrackingSession(req: AuthRequest, res: Response) {
+  try {
+    if (!req.user?.id) return res.status(401).json({ error: 'Unauthorized' });
+    const emp = await getEmployeeForUser(req.user.id);
+    if (!emp) return res.status(404).json({ error: 'Employee profile not found' });
+
+    const { areaId, lat, lng, accuracy, speed, bearing, batteryLevel, source } = req.body || {};
+
+    // Resolve area (requested areaId -> employee's first assigned area -> fallback)
+    let targetArea = areaId
+      ? await prisma.fieldArea.findUnique({ where: { id: String(areaId) } })
+      : null;
+
+    if (!targetArea) {
+      const assignment = await prisma.fieldAreaAssignment.findFirst({
+        where: { employeeId: emp.id, isActive: true },
+        include: { area: true },
+        orderBy: { assignedAt: 'desc' },
+      });
+      if (assignment) targetArea = assignment.area;
+    }
+
+    // Backfill area center coords via geocoding if area exists without coordinates
+    if (targetArea && (targetArea.centerLat === null || targetArea.centerLng === null)) {
+      try {
+        const matches = await geocodeLocation([targetArea.name, targetArea.district, targetArea.state].filter(Boolean).join(', '));
+        if (matches.length > 0) {
+          targetArea = await prisma.fieldArea.update({
+            where: { id: targetArea.id },
+            data: {
+              centerLat: matches[0].lat,
+              centerLng: matches[0].lng,
+              address: targetArea.address || matches[0].placeName,
+            },
+          });
+        }
+      } catch {}
+    }
+
+    const nLat = lat !== undefined && lat !== null ? Number(lat) : null;
+    const nLng = lng !== undefined && lng !== null ? Number(lng) : null;
+    const hasCoords = nLat !== null && nLng !== null && !isNaN(nLat) && !isNaN(nLng);
+    const nAcc = accuracy !== undefined && accuracy !== null ? Number(accuracy) : 15;
+    let areaLat = targetArea?.centerLat ?? null;
+    let areaLng = targetArea?.centerLng ?? null;
+    let radiusMeters = targetArea?.radiusMeters ?? 3000;
+
+    // Evaluate against ALL active assigned areas so multi-area employees match any allotted zone
+    const allAssigned = await prisma.fieldAreaAssignment.findMany({
+      where: { employeeId: emp.id, isActive: true },
+      include: { area: true },
+    });
+    const candidateAreas: any[] = [];
+    const seenAreaIds = new Set<string>();
+    if (targetArea) {
+      candidateAreas.push(targetArea);
+      seenAreaIds.add(targetArea.id);
+    }
+    for (const a of allAssigned) {
+      if (a.area && !seenAreaIds.has(a.area.id)) {
+        candidateAreas.push(a.area);
+        seenAreaIds.add(a.area.id);
+      }
+    }
+
+    let distFromAreaKm: number | null =
+      hasCoords && areaLat !== null && areaLng !== null
+        ? Math.round(calculateHaversineKm(nLat!, nLng!, areaLat, areaLng) * 100) / 100
+        : null;
+    let isInside = distFromAreaKm !== null ? distFromAreaKm * 1000 <= radiusMeters : true;
+
+    if (hasCoords && candidateAreas.length > 0) {
+      let bestArea: any = null;
+      let bestDistKm = Infinity;
+      let insideAreaMatch: any = null;
+      let insideDistKm = Infinity;
+
+      for (const cand of candidateAreas) {
+        if (cand.centerLat == null || cand.centerLng == null) continue;
+        const dKm = Math.round(calculateHaversineKm(nLat!, nLng!, cand.centerLat, cand.centerLng) * 100) / 100;
+        const rM = cand.radiusMeters || 3000;
+        if (dKm < bestDistKm) {
+          bestDistKm = dKm;
+          bestArea = cand;
+        }
+        if (dKm * 1000 <= rM && dKm < insideDistKm) {
+          insideDistKm = dKm;
+          insideAreaMatch = cand;
+        }
+      }
+
+      const matched = insideAreaMatch || bestArea;
+      if (matched) {
+        if (!areaId || insideAreaMatch) {
+          targetArea = matched;
+          areaLat = matched.centerLat;
+          areaLng = matched.centerLng;
+          radiusMeters = matched.radiusMeters || 3000;
+        }
+        distFromAreaKm = insideAreaMatch ? insideDistKm : bestDistKm;
+        isInside = Boolean(insideAreaMatch);
+      }
+    }
+
+    // Complete any old active sessions from previous calendar day; resume if already started today
+    const startOfToday = new Date();
+    startOfToday.setHours(0, 0, 0, 0);
+
+    const existingActive = await prisma.employeeFieldSession.findFirst({
+      where: { employeeId: emp.id, status: 'ACTIVE' },
+      orderBy: { startedAt: 'desc' },
+    });
+
+    if (existingActive) {
+      if (new Date(existingActive.startedAt) < startOfToday) {
+        await prisma.employeeFieldSession.update({
+          where: { id: existingActive.id },
+          data: { status: 'COMPLETED', endedAt: new Date() },
+        });
+      } else {
+        const resumed = await prisma.employeeFieldSession.update({
+          where: { id: existingActive.id },
+          data: {
+            areaId: targetArea?.id ?? existingActive.areaId,
+            areaName: targetArea?.name ?? existingActive.areaName,
+            areaLat: areaLat ?? existingActive.areaLat,
+            areaLng: areaLng ?? existingActive.areaLng,
+            areaRadiusMeters: radiusMeters,
+            ...(hasCoords
+              ? {
+                  currentLat: nLat,
+                  currentLng: nLng,
+                  currentAccuracy: nAcc,
+                  currentSpeed: speed ? Number(speed) * 3.6 : existingActive.currentSpeed,
+                  currentBearing: bearing ? Number(bearing) : existingActive.currentBearing,
+                  distanceFromAreaKm: distFromAreaKm ?? existingActive.distanceFromAreaKm,
+                  isInsideAssignedArea: distFromAreaKm !== null ? isInside : existingActive.isInsideAssignedArea,
+                  lastPingAt: new Date(),
+                }
+              : {}),
+            batteryLevel: batteryLevel !== undefined && batteryLevel !== null ? Number(batteryLevel) : existingActive.batteryLevel,
+            gpsSource: source ? String(source) : existingActive.gpsSource,
+          },
+          include: { area: true, gpsHistory: { orderBy: { recordedAt: 'asc' }, take: 250 } },
+        });
+
+        notifyLiveSync({
+          type: 'EMPLOYEE_FIELD_PING',
+          entityId: resumed.id,
+          role: 'ADMIN',
+          metadata: { employeeId: emp.id },
+        });
+        return res.json(resumed);
+      }
+    }
+
+    const sessionNumber = await generateNextFieldSessionNumber();
+    const created = await prisma.employeeFieldSession.create({
+      data: {
+        sessionNumber,
+        employeeId: emp.id,
+        areaId: targetArea?.id || null,
+        areaName: targetArea?.name || 'General Field Territory',
+        areaLat,
+        areaLng,
+        areaRadiusMeters: radiusMeters,
+        status: 'ACTIVE',
+        originLat: hasCoords ? nLat : null,
+        originLng: hasCoords ? nLng : null,
+        currentLat: hasCoords ? nLat : null,
+        currentLng: hasCoords ? nLng : null,
+        currentBearing: bearing ? Number(bearing) : 0,
+        currentSpeed: speed ? Math.round(Number(speed) * 3.6) : 0,
+        currentAccuracy: hasCoords ? nAcc : null,
+        distanceFromAreaKm: distFromAreaKm,
+        isInsideAssignedArea: isInside,
+        batteryLevel: batteryLevel !== undefined && batteryLevel !== null ? Number(batteryLevel) : null,
+        gpsSource: source ? String(source) : 'BROWSER',
+        lastPingAt: hasCoords ? new Date() : null,
+        ...(hasCoords
+          ? {
+              gpsHistory: {
+                create: {
+                  lat: nLat!,
+                  lng: nLng!,
+                  accuracy: nAcc,
+                  speed: speed ? Math.round(Number(speed) * 3.6) : 0,
+                  bearing: bearing ? Number(bearing) : 0,
+                  isInsideArea: isInside,
+                  batteryLevel: batteryLevel !== undefined && batteryLevel !== null ? Number(batteryLevel) : null,
+                },
+              },
+            }
+          : {}),
+      },
+      include: {
+        area: true,
+        gpsHistory: true,
+      },
+    });
+
+    notifyLiveSync({
+      type: 'EMPLOYEE_FIELD_PING',
+      entityId: created.id,
+      role: 'ADMIN',
+      metadata: { employeeId: emp.id, sessionNumber: created.sessionNumber },
+    });
+
+    return res.status(201).json(created);
+  } catch (err: any) {
+    console.error('Error in startFieldTrackingSession:', err);
+    return res.status(500).json({ error: err.message || 'Failed to start live field tracking' });
+  }
+}
+
+export async function pingFieldTracking(req: AuthRequest, res: Response) {
+  try {
+    if (!req.user?.id) return res.status(401).json({ error: 'Unauthorized' });
+    const emp = await getEmployeeForUser(req.user.id);
+    if (!emp) return res.status(404).json({ error: 'Employee profile not found' });
+
+    const { sessionId, lat, lng, accuracy, speed, bearing, batteryLevel, source } = req.body || {};
+    const nLat = Number(lat);
+    const nLng = Number(lng);
+    if (isNaN(nLat) || isNaN(nLng) || nLat < -90 || nLat > 90 || nLng < -180 || nLng > 180) {
+      return res.status(400).json({ error: 'Invalid GPS coordinates' });
+    }
+
+    const session = sessionId
+      ? await prisma.employeeFieldSession.findFirst({ where: { id: String(sessionId), employeeId: emp.id } })
+      : await prisma.employeeFieldSession.findFirst({
+          where: { employeeId: emp.id, status: 'ACTIVE' },
+          orderBy: { startedAt: 'desc' },
+        });
+
+    if (!session) {
+      return res.status(404).json({ error: 'No active field tracking session. Please start your field shift first.' });
+    }
+
+    const nowTime = new Date();
+    const distFromPrevKm =
+      session.currentLat !== null && session.currentLng !== null
+        ? calculateHaversineKm(session.currentLat, session.currentLng, nLat, nLng)
+        : 0;
+
+    if (session.currentLat !== null && session.currentLng !== null && distFromPrevKm > 150) {
+      return res.status(400).json({ error: 'GPS reading rejected due to abnormal jump' });
+    }
+
+    const nAcc = Number(accuracy) || 15;
+    const lastPingAgeMs = session.lastPingAt ? nowTime.getTime() - new Date(session.lastPingAt).getTime() : Infinity;
+    const prevAcc = Number(session.currentAccuracy || 20);
+    if (
+      session.currentLat !== null &&
+      session.currentLng !== null &&
+      nAcc > 90 &&
+      distFromPrevKm < 0.35 &&
+      prevAcc <= 65 &&
+      lastPingAgeMs < 5 * 60 * 1000
+    ) {
+      return res.json({
+        success: true,
+        ignoredCoarseJump: true,
+        session,
+      });
+    }
+
+    let calcBearing = Number(bearing);
+    if ((isNaN(calcBearing) || calcBearing === 0) && session.currentLat !== null && session.currentLng !== null) {
+      calcBearing = distFromPrevKm > 0.02
+        ? calculateBearing(session.currentLat, session.currentLng, nLat, nLng)
+        : (session.currentBearing || 0);
+    } else if (isNaN(calcBearing)) {
+      calcBearing = 0;
+    }
+
+    const nSpeed = computeLiveSpeedKmH({
+      deviceSpeedMs: speed,
+      prevLat: session.currentLat,
+      prevLng: session.currentLng,
+      prevTime: session.lastPingAt,
+      nextLat: nLat,
+      nextLng: nLng,
+      nowTime,
+      prevSpeedKmH: session.currentSpeed,
+    });
+
+    // Check against ALL active assigned areas for multi-area employees
+    const activeAssignments = await prisma.fieldAreaAssignment.findMany({
+      where: { employeeId: emp.id, isActive: true },
+      include: { area: true },
+    });
+
+    const evalAreas: Array<{ id?: string; name?: string; centerLat: number | null; centerLng: number | null; radiusMeters: number }> = [];
+    for (const a of activeAssignments) {
+      if (a.area) {
+        evalAreas.push({
+          id: a.area.id,
+          name: a.area.name,
+          centerLat: a.area.centerLat,
+          centerLng: a.area.centerLng,
+          radiusMeters: a.area.radiusMeters || 3000,
+        });
+      }
+    }
+    if (session.areaLat !== null && session.areaLng !== null && (!session.areaId || !evalAreas.some((x) => x.id === session.areaId))) {
+      evalAreas.push({
+        id: session.areaId || undefined,
+        name: session.areaName,
+        centerLat: session.areaLat,
+        centerLng: session.areaLng,
+        radiusMeters: session.areaRadiusMeters || 3000,
+      });
+    }
+
+    let distFromAreaKm: number | null =
+      session.areaLat !== null && session.areaLng !== null
+        ? Math.round(calculateHaversineKm(nLat, nLng, session.areaLat, session.areaLng) * 100) / 100
+        : null;
+    let isInside = distFromAreaKm !== null ? distFromAreaKm * 1000 <= (session.areaRadiusMeters || 3000) : true;
+    let matchedArea = {
+      id: session.areaId,
+      name: session.areaName,
+      centerLat: session.areaLat,
+      centerLng: session.areaLng,
+      radiusMeters: session.areaRadiusMeters || 3000,
+    };
+
+    const withCoords = evalAreas.filter((a) => a.centerLat !== null && a.centerLng !== null);
+    if (withCoords.length > 0) {
+      let bestArea = withCoords[0];
+      let bestDistKm = Infinity;
+      let insideMatch: (typeof withCoords)[0] | null = null;
+      let insideDistKm = Infinity;
+
+      for (const a of withCoords) {
+        const dKm = Math.round(calculateHaversineKm(nLat, nLng, a.centerLat!, a.centerLng!) * 100) / 100;
+        if (dKm < bestDistKm) {
+          bestDistKm = dKm;
+          bestArea = a;
+        }
+        if (dKm * 1000 <= a.radiusMeters && dKm < insideDistKm) {
+          insideDistKm = dKm;
+          insideMatch = a;
+        }
+      }
+
+      const chosen = insideMatch || bestArea;
+      distFromAreaKm = insideMatch ? insideDistKm : bestDistKm;
+      isInside = Boolean(insideMatch);
+      if (insideMatch && insideMatch.id && insideMatch.id !== session.areaId) {
+        matchedArea = {
+          id: insideMatch.id,
+          name: insideMatch.name || session.areaName,
+          centerLat: insideMatch.centerLat,
+          centerLng: insideMatch.centerLng,
+          radiusMeters: insideMatch.radiusMeters,
+        };
+      }
+    }
+
+    const dtSeconds = session.lastPingAt ? Math.max(1, (nowTime.getTime() - new Date(session.lastPingAt).getTime()) / 1000) : 60;
+    const impliedKmH = (distFromPrevKm / dtSeconds) * 3600;
+    const shouldAddHistory = nAcc <= 65 && distFromPrevKm >= 0.03 && !(dtSeconds < 120 && impliedKmH > 160);
+
+    if (shouldAddHistory || (session.originLat === null && nAcc <= 100)) {
+      await prisma.employeeFieldGPSHistory.create({
+        data: {
+          sessionId: session.id,
+          lat: nLat,
+          lng: nLng,
+          speed: nSpeed,
+          bearing: calcBearing,
+          accuracy: nAcc,
+          isInsideArea: isInside,
+          batteryLevel: batteryLevel !== undefined && batteryLevel !== null ? Number(batteryLevel) : null,
+        },
+      });
+    }
+
+    const addedDistance = shouldAddHistory && session.currentLat !== null ? distFromPrevKm : 0;
+
+    const updated = await prisma.employeeFieldSession.update({
+      where: { id: session.id },
+      data: {
+        areaId: matchedArea.id,
+        areaName: matchedArea.name,
+        areaLat: matchedArea.centerLat,
+        areaLng: matchedArea.centerLng,
+        areaRadiusMeters: matchedArea.radiusMeters,
+        originLat: session.originLat ?? nLat,
+        originLng: session.originLng ?? nLng,
+        currentLat: nLat,
+        currentLng: nLng,
+        currentBearing: calcBearing,
+        currentSpeed: nSpeed,
+        currentAccuracy: nAcc,
+        distanceFromAreaKm: distFromAreaKm,
+        isInsideAssignedArea: isInside,
+        totalDistanceKm: Math.round(((session.totalDistanceKm || 0) + addedDistance) * 100) / 100,
+        batteryLevel: batteryLevel !== undefined && batteryLevel !== null ? Number(batteryLevel) : session.batteryLevel,
+        gpsSource: source ? String(source) : session.gpsSource,
+        lastPingAt: nowTime,
+      },
+      include: {
+        area: true,
+      },
+    });
+
+    notifyLiveSync({
+      type: 'EMPLOYEE_FIELD_PING',
+      entityId: updated.id,
+      role: 'ADMIN',
+      metadata: {
+        employeeId: emp.id,
+        lat: nLat,
+        lng: nLng,
+        isInsideAssignedArea: isInside,
+      },
+    });
+
+    return res.json({ success: true, session: updated });
+  } catch (err: any) {
+    console.error('Error in pingFieldTracking:', err);
+    return res.status(500).json({ error: err.message || 'Failed to record GPS ping' });
+  }
+}
+
+export async function stopFieldTrackingSession(req: AuthRequest, res: Response) {
+  try {
+    if (!req.user?.id) return res.status(401).json({ error: 'Unauthorized' });
+    const { sessionId, employeeId: targetEmpId } = req.body || {};
+
+    let whereClause: any = { status: 'ACTIVE' };
+    if (req.user.role === 'ADMIN' && (sessionId || targetEmpId)) {
+      if (sessionId) whereClause = { id: String(sessionId) };
+      else whereClause = { employeeId: String(targetEmpId), status: 'ACTIVE' };
+    } else {
+      const emp = await getEmployeeForUser(req.user.id);
+      if (!emp) return res.status(404).json({ error: 'Employee profile not found' });
+      whereClause = sessionId ? { id: String(sessionId), employeeId: emp.id } : { employeeId: emp.id, status: 'ACTIVE' };
+    }
+
+    const active = await prisma.employeeFieldSession.findFirst({ where: whereClause });
+    if (!active) {
+      return res.json({ success: true, message: 'No active session found.' });
+    }
+
+    const stopped = await prisma.employeeFieldSession.update({
+      where: { id: active.id },
+      data: {
+        status: 'COMPLETED',
+        endedAt: new Date(),
+      },
+    });
+
+    notifyLiveSync({
+      type: 'EMPLOYEE_FIELD_PING',
+      entityId: stopped.id,
+      role: 'ADMIN',
+      metadata: { employeeId: stopped.employeeId, status: 'COMPLETED' },
+    });
+
+    return res.json({ success: true, session: stopped });
+  } catch (err: any) {
+    console.error('Error in stopFieldTrackingSession:', err);
+    return res.status(500).json({ error: err.message || 'Failed to end field tracking' });
+  }
+}
+
+export async function getActiveEmployeeFieldSessions(req: AuthRequest, res: Response) {
+  try {
+    if (!req.user || !['ADMIN', 'ACCOUNTANT'].includes(req.user.role)) {
+      return res.status(403).json({ error: 'Admin or Accountant access required' });
+    }
+
+    const startOfToday = new Date();
+    startOfToday.setHours(0, 0, 0, 0);
+
+    const [sessions, assignments, todayVisits] = await Promise.all([
+      prisma.employeeFieldSession.findMany({
+        where: {
+          OR: [
+            { status: 'ACTIVE' },
+            { startedAt: { gte: startOfToday } },
+          ],
+        },
+        include: {
+          employee: {
+            select: { id: true, employeeId: true, fullName: true, phone: true, designation: true, department: true },
+          },
+          area: true,
+          gpsHistory: {
+            orderBy: { recordedAt: 'asc' },
+            take: 300,
+            select: { lat: true, lng: true, speed: true, bearing: true, accuracy: true, isInsideArea: true, recordedAt: true },
+          },
+        },
+        orderBy: [{ status: 'asc' }, { updatedAt: 'desc' }],
+      }),
+      prisma.fieldAreaAssignment.findMany({
+        where: { isActive: true },
+        include: {
+          employee: {
+            select: { id: true, employeeId: true, fullName: true, phone: true, designation: true, department: true },
+          },
+          area: true,
+        },
+      }),
+      prisma.fieldVisit.findMany({
+        where: { visitDate: { gte: startOfToday } },
+        select: { employeeId: true, id: true },
+      }),
+    ]);
+
+    const visitsCountByEmp = new Map<string, number>();
+    for (const v of todayVisits) {
+      visitsCountByEmp.set(v.employeeId, (visitsCountByEmp.get(v.employeeId) || 0) + 1);
+    }
+
+    const nowMs = Date.now();
+    // Group ALL active assigned areas per employee
+    const assignedAreasByEmp = new Map<string, any[]>();
+    for (const a of assignments) {
+      if (!a.area) continue;
+      const list = assignedAreasByEmp.get(a.employeeId) || [];
+      if (!list.some((x) => x.id === a.area.id)) {
+        list.push(a.area);
+      }
+      assignedAreasByEmp.set(a.employeeId, list);
+    }
+
+    // Deduplicate to latest relevant session per employee (prefer ACTIVE)
+    const latestByEmployee = new Map<string, any>();
+    for (const s of sessions) {
+      const existing = latestByEmployee.get(s.employeeId);
+      if (!existing || (existing.status !== 'ACTIVE' && s.status === 'ACTIVE')) {
+        latestByEmployee.set(s.employeeId, s);
+      }
+    }
+
+    const enrichedSessions = Array.from(latestByEmployee.values()).map((s) => {
+      const lastPingAgeSec = s.lastPingAt ? Math.round((nowMs - new Date(s.lastPingAt).getTime()) / 1000) : null;
+      const isLiveNow = s.status === 'ACTIVE' && lastPingAgeSec !== null && lastPingAgeSec <= 180;
+      const isDelayedGps = s.status === 'ACTIVE' && (lastPingAgeSec === null || lastPingAgeSec > 180);
+
+      const empAreas = [...(assignedAreasByEmp.get(s.employeeId) || [])];
+      if (s.area && !empAreas.some((x) => x.id === s.area.id)) {
+        empAreas.unshift(s.area);
+      }
+
+      return {
+        ...s,
+        assignedAreas: empAreas,
+        gpsHistory: cleanFieldBreadcrumbs(s.gpsHistory || []),
+        todayVisitsCount: visitsCountByEmp.get(s.employeeId) || 0,
+        lastPingAgeSeconds: lastPingAgeSec,
+        isLiveNow,
+        isDelayedGps,
+      };
+    });
+
+    // Build Awaiting Start list keeping ALL assigned areas for each employee
+    const awaitingEmployeesMap = new Map<string, any>();
+    for (const a of assignments) {
+      if (latestByEmployee.has(a.employeeId)) continue;
+      const existing = awaitingEmployeesMap.get(a.employeeId);
+      if (!existing) {
+        awaitingEmployeesMap.set(a.employeeId, {
+          employee: a.employee,
+          assignedArea: a.area,
+          assignedAreas: a.area ? [a.area] : [],
+          todayVisitsCount: visitsCountByEmp.get(a.employeeId) || 0,
+        });
+      } else if (a.area && !existing.assignedAreas.some((x: any) => x.id === a.area.id)) {
+        existing.assignedAreas.push(a.area);
+      }
+    }
+
+    return res.json({
+      sessions: enrichedSessions,
+      awaitingStart: Array.from(awaitingEmployeesMap.values()),
+    });
+  } catch (err: any) {
+    console.error('Error in getActiveEmployeeFieldSessions:', err);
+    return res.status(500).json({ error: err.message || 'Failed to fetch active employee tracking sessions' });
+  }
+}
+
+// ==========================================
+// 8. MANUAL FIELD WORK TARGETS & AREA COMPLETION
+// ==========================================
+
+function getIstDateString(d = new Date()): string {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(d);
+}
+
+export async function getFieldWorkTargets(req: AuthRequest, res: Response) {
+  try {
+    if (!req.user?.id) return res.status(401).json({ error: 'Unauthorized' });
+
+    const { date, employeeId, status } = req.query as {
+      date?: string;
+      employeeId?: string;
+      status?: string;
+    };
+
+    const isAdminOrAccountant = ['ADMIN', 'ACCOUNTANT'].includes(req.user.role);
+    const where: any = {};
+
+    if (!isAdminOrAccountant) {
+      const emp = await getEmployeeForUser(req.user.id);
+      if (!emp) return res.status(404).json({ error: 'Employee profile not found' });
+      where.employeeId = emp.id;
+    } else if (employeeId && employeeId !== 'ALL') {
+      where.employeeId = employeeId;
+    }
+
+    if (date && date !== 'all') {
+      where.targetDate = date;
+    } else if (!date) {
+      where.targetDate = getIstDateString();
+    }
+
+    if (status && status !== 'ALL') {
+      where.status = status;
+    }
+
+    const targets = await prisma.fieldWorkTarget.findMany({
+      where,
+      include: {
+        employee: {
+          select: { id: true, employeeId: true, fullName: true, phone: true, designation: true, department: true },
+        },
+        area: true,
+      },
+      orderBy: [{ targetDate: 'desc' }, { status: 'asc' }, { updatedAt: 'desc' }],
+    });
+
+    return res.json({
+      targets,
+      targetDate: date && date !== 'all' ? date : getIstDateString(),
+    });
+  } catch (err: any) {
+    console.error('Error in getFieldWorkTargets:', err);
+    return res.status(500).json({ error: err.message || 'Failed to fetch field work targets' });
+  }
+}
+
+export async function upsertFieldWorkTarget(req: AuthRequest, res: Response) {
+  try {
+    if (!req.user || !['ADMIN', 'ACCOUNTANT'].includes(req.user.role)) {
+      return res.status(403).json({ error: 'Admin or Accountant access required' });
+    }
+
+    const { id, employeeId, areaId, title, targetDate, targetShops, targetOrders, targetAmount, notes } =
+      req.body || {};
+
+    if (!employeeId || !areaId || !title || !String(title).trim()) {
+      return res.status(400).json({ error: 'Employee, Area, and Work Target Title are required' });
+    }
+
+    const cleanTitle = String(title).trim();
+    const cleanDate = targetDate && String(targetDate).trim() ? String(targetDate).trim() : getIstDateString();
+    const cleanShops = Math.max(0, Number(targetShops ?? 5) || 0);
+    const cleanOrders = Math.max(0, Number(targetOrders ?? 0) || 0);
+    const cleanAmount = Math.max(0, Number(targetAmount ?? 0) || 0);
+    const cleanNotes = notes ? String(notes).trim() : null;
+
+    const [employee, area] = await Promise.all([
+      prisma.employee.findUnique({ where: { id: String(employeeId) } }),
+      prisma.fieldArea.findUnique({ where: { id: String(areaId) } }),
+    ]);
+
+    if (!employee) return res.status(404).json({ error: 'Employee not found' });
+    if (!area) return res.status(404).json({ error: 'Field Area not found' });
+
+    // Ensure the employee has an active territory assignment for this area so they appear on the map & checklist
+    const existingAssign = await prisma.fieldAreaAssignment.findFirst({
+      where: { employeeId: employee.id, areaId: area.id },
+    });
+    if (existingAssign) {
+      if (!existingAssign.isActive) {
+        await prisma.fieldAreaAssignment.update({
+          where: { id: existingAssign.id },
+          data: { isActive: true },
+        });
+      }
+    } else {
+      await prisma.fieldAreaAssignment.create({
+        data: {
+          employeeId: employee.id,
+          areaId: area.id,
+          isActive: true,
+        },
+      });
+    }
+
+    let saved: any;
+    const includeBlock = {
+      employee: {
+        select: { id: true, employeeId: true, fullName: true, phone: true, designation: true, department: true },
+      },
+      area: true,
+    };
+
+    if (id) {
+      saved = await prisma.fieldWorkTarget.update({
+        where: { id: String(id) },
+        data: {
+          employeeId: employee.id,
+          areaId: area.id,
+          title: cleanTitle,
+          targetDate: cleanDate,
+          targetShops: cleanShops,
+          targetOrders: cleanOrders,
+          targetAmount: cleanAmount,
+          notes: cleanNotes,
+        },
+        include: includeBlock,
+      });
+    } else {
+      saved = await prisma.fieldWorkTarget.upsert({
+        where: {
+          employeeId_areaId_targetDate_title: {
+            employeeId: employee.id,
+            areaId: area.id,
+            targetDate: cleanDate,
+            title: cleanTitle,
+          },
+        },
+        create: {
+          employeeId: employee.id,
+          areaId: area.id,
+          title: cleanTitle,
+          targetDate: cleanDate,
+          targetShops: cleanShops,
+          targetOrders: cleanOrders,
+          targetAmount: cleanAmount,
+          notes: cleanNotes,
+          assignedById: req.user.id,
+        },
+        update: {
+          targetShops: cleanShops,
+          targetOrders: cleanOrders,
+          targetAmount: cleanAmount,
+          notes: cleanNotes,
+        },
+        include: includeBlock,
+      });
+    }
+
+    await createAuditLog({
+      userId: req.user.id,
+      userName: req.user.name || 'Admin',
+      userRole: req.user.role,
+      action: 'FIELD_TARGET_ASSIGNED',
+      entityType: 'FIELD_WORK',
+      entityId: saved.id,
+      details: `Assigned target "${cleanTitle}" (${cleanShops} shops) to ${employee.fullName} in ${area.name} for ${cleanDate}`,
+      ipAddress: req.ip,
+    });
+
+    notifyLiveSync({
+      type: 'FIELD_TARGET_UPDATED',
+      entityId: saved.id,
+      metadata: { employeeId: employee.id, areaId: area.id, targetDate: cleanDate },
+    });
+
+    return res.status(id ? 200 : 201).json({ target: saved });
+  } catch (err: any) {
+    console.error('Error in upsertFieldWorkTarget:', err);
+    return res.status(500).json({ error: err.message || 'Failed to save field work target' });
+  }
+}
+
+export async function completeFieldWorkTarget(req: AuthRequest, res: Response) {
+  try {
+    if (!req.user?.id) return res.status(401).json({ error: 'Unauthorized' });
+
+    const { id } = req.params;
+    const { lat, lng, completedShops, achievedAmount, completionRemarks } = req.body || {};
+
+    const target = await prisma.fieldWorkTarget.findUnique({
+      where: { id: String(id) },
+      include: { area: true, employee: true },
+    });
+    if (!target) return res.status(404).json({ error: 'Target not found' });
+
+    const isAdminOrAccountant = ['ADMIN', 'ACCOUNTANT'].includes(req.user.role);
+    if (!isAdminOrAccountant) {
+      const emp = await getEmployeeForUser(req.user.id);
+      if (!emp || emp.id !== target.employeeId) {
+        return res.status(403).json({ error: 'You can only complete your own assigned field targets' });
+      }
+    }
+
+    let nLat = lat !== undefined && lat !== null ? Number(lat) : null;
+    let nLng = lng !== undefined && lng !== null ? Number(lng) : null;
+
+    if ((nLat === null || nLng === null || isNaN(nLat) || isNaN(nLng)) && !isAdminOrAccountant) {
+      // Fallback to active live GPS session if browser geo didn't come in body
+      const activeSession = await prisma.employeeFieldSession.findFirst({
+        where: { employeeId: target.employeeId, status: 'ACTIVE' },
+        orderBy: { lastPingAt: 'desc' },
+      });
+      if (activeSession?.currentLat != null && activeSession?.currentLng != null) {
+        nLat = activeSession.currentLat;
+        nLng = activeSession.currentLng;
+      }
+    }
+
+    const hasCoords = nLat !== null && nLng !== null && !isNaN(nLat) && !isNaN(nLng);
+    let distanceFromAreaKm: number | null = null;
+    let completedInsideArea = false;
+
+    if (hasCoords && target.area.centerLat !== null && target.area.centerLng !== null) {
+      distanceFromAreaKm =
+        Math.round(calculateHaversineKm(nLat!, nLng!, target.area.centerLat, target.area.centerLng) * 100) / 100;
+      completedInsideArea = distanceFromAreaKm * 1000 <= (target.area.radiusMeters || 3000);
+    } else if (isAdminOrAccountant && !hasCoords) {
+      completedInsideArea = false;
+    }
+
+    const finalShops =
+      completedShops !== undefined && completedShops !== null && !isNaN(Number(completedShops))
+        ? Math.max(0, Number(completedShops))
+        : Math.max(target.completedShops, target.targetShops > 0 ? target.targetShops : 1);
+
+    const finalAmount =
+      achievedAmount !== undefined && achievedAmount !== null && !isNaN(Number(achievedAmount))
+        ? Math.max(0, Number(achievedAmount))
+        : target.achievedAmount;
+
+    const updated = await prisma.fieldWorkTarget.update({
+      where: { id: target.id },
+      data: {
+        status: 'COMPLETED',
+        completedAt: new Date(),
+        completedShops: finalShops,
+        achievedAmount: finalAmount,
+        completedLat: hasCoords ? nLat : null,
+        completedLng: hasCoords ? nLng : null,
+        completedInsideArea,
+        completionRemarks: completionRemarks ? String(completionRemarks).trim() : target.completionRemarks,
+      },
+      include: {
+        employee: {
+          select: { id: true, employeeId: true, fullName: true, phone: true, designation: true, department: true },
+        },
+        area: true,
+      },
+    });
+
+    await createAuditLog({
+      userId: req.user.id,
+      userName: req.user.name || target.employee.fullName,
+      userRole: req.user.role,
+      action: 'FIELD_TARGET_COMPLETED',
+      entityType: 'FIELD_WORK',
+      entityId: updated.id,
+      details: `${target.employee.fullName} completed "${target.title}" in ${target.area.name} (Shops: ${finalShops}, Inside Area: ${completedInsideArea ? 'Yes' : 'No'})`,
+      ipAddress: req.ip,
+    });
+
+    notifyLiveSync({
+      type: 'FIELD_TARGET_UPDATED',
+      entityId: updated.id,
+      metadata: {
+        employeeId: target.employeeId,
+        status: 'COMPLETED',
+        completedInsideArea,
+      },
+    });
+
+    return res.json({
+      target: updated,
+      distanceFromAreaKm,
+      completedInsideArea,
+    });
+  } catch (err: any) {
+    console.error('Error in completeFieldWorkTarget:', err);
+    return res.status(500).json({ error: err.message || 'Failed to complete field work target' });
+  }
+}
+
+export async function deleteFieldWorkTarget(req: AuthRequest, res: Response) {
+  try {
+    if (!req.user || !['ADMIN', 'ACCOUNTANT'].includes(req.user.role)) {
+      return res.status(403).json({ error: 'Admin or Accountant access required' });
+    }
+    const { id } = req.params;
+    const existing = await prisma.fieldWorkTarget.findUnique({ where: { id: String(id) } });
+    if (!existing) return res.status(404).json({ error: 'Target not found' });
+
+    await prisma.fieldWorkTarget.delete({ where: { id: String(id) } });
+
+    notifyLiveSync({
+      type: 'FIELD_TARGET_UPDATED',
+      entityId: String(id),
+      metadata: { deleted: true, employeeId: existing.employeeId },
+    });
+
+    return res.json({ success: true });
+  } catch (err: any) {
+    console.error('Error in deleteFieldWorkTarget:', err);
+    return res.status(500).json({ error: err.message || 'Failed to delete field work target' });
   }
 }

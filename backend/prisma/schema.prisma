@@ -165,6 +165,8 @@ model Employee {
   salesPerformanceRecords SalesPerformanceRecord[]
   salesNotifications    SalesNotification[]
   attendanceHolidays    AttendanceHoliday[]
+  fieldTrackingSessions EmployeeFieldSession[]
+  fieldWorkTargets      FieldWorkTarget[]
   createdAt    DateTime            @default(now())
   updatedAt    DateTime            @updatedAt
 
@@ -746,12 +748,18 @@ model FieldArea {
   name        String                 @unique
   district    String?
   state       String                 @default("Telangana")
+  address     String?
+  centerLat   Float?
+  centerLng   Float?
+  radiusMeters Int                   @default(3000)
   isActive    Boolean                @default(true)
   assignments FieldAreaAssignment[]
   sellers     FieldSeller[]
   sellerOrders FieldSellerOrder[]
   visits      FieldVisit[]
   dailyReports DailyFieldReport[]
+  fieldSessions EmployeeFieldSession[]
+  targets       FieldWorkTarget[]
   createdAt   DateTime               @default(now())
   updatedAt   DateTime               @updatedAt
 
@@ -1442,4 +1450,89 @@ model SalesNotification {
   @@index([employeeId])
   @@index([recipientRole])
   @@map("sales_notifications")
+}
+
+model EmployeeFieldSession {
+  id                  String                    @id @default(cuid())
+  sessionNumber       String                    @unique // e.g. EMP-TRK-2026-001
+  employeeId          String
+  employee            Employee                  @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  areaId              String?
+  area                FieldArea?                @relation(fields: [areaId], references: [id], onDelete: SetNull)
+  areaName            String
+  areaLat             Float?
+  areaLng             Float?
+  areaRadiusMeters    Int                       @default(3000)
+  status              String                    @default("ACTIVE") // ACTIVE, PAUSED, COMPLETED
+  originLat           Float?
+  originLng           Float?
+  currentLat          Float?
+  currentLng          Float?
+  currentBearing      Float?                    @default(0)
+  currentSpeed        Float?                    @default(0)
+  currentAccuracy     Float?
+  distanceFromAreaKm  Float?
+  isInsideAssignedArea Boolean                  @default(true)
+  totalDistanceKm     Float                     @default(0)
+  batteryLevel        Int?
+  gpsSource           String?                   @default("BROWSER") // BROWSER, ANDROID_APK
+  notes               String?
+  lastPingAt          DateTime?
+  startedAt           DateTime                  @default(now())
+  endedAt             DateTime?
+  gpsHistory          EmployeeFieldGPSHistory[]
+  createdAt           DateTime                  @default(now())
+  updatedAt           DateTime                  @updatedAt
+
+  @@index([employeeId, status])
+  @@index([areaId])
+  @@index([startedAt])
+  @@map("employee_field_sessions")
+}
+
+model EmployeeFieldGPSHistory {
+  id           String               @id @default(cuid())
+  sessionId    String
+  session      EmployeeFieldSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  lat          Float
+  lng          Float
+  speed        Float?               @default(0)
+  bearing      Float?               @default(0)
+  accuracy     Float?
+  isInsideArea Boolean              @default(true)
+  batteryLevel Int?
+  recordedAt   DateTime             @default(now())
+
+  @@index([sessionId, recordedAt])
+  @@map("employee_field_gps_history")
+}
+
+model FieldWorkTarget {
+  id                  String    @id @default(cuid())
+  employeeId          String
+  employee            Employee  @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  areaId              String
+  area                FieldArea @relation(fields: [areaId], references: [id], onDelete: Cascade)
+  title               String
+  targetDate          String    // YYYY-MM-DD (IST/local business date)
+  targetShops         Int       @default(5)
+  completedShops      Int       @default(0)
+  targetOrders        Int       @default(0)
+  targetAmount        Float     @default(0)
+  achievedAmount      Float     @default(0)
+  notes               String?
+  status              String    @default("PENDING") // PENDING | IN_PROGRESS | COMPLETED
+  completedAt         DateTime?
+  completedLat        Float?
+  completedLng        Float?
+  completedInsideArea Boolean   @default(false)
+  completionRemarks   String?
+  assignedById        String?
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+
+  @@unique([employeeId, areaId, targetDate, title])
+  @@index([employeeId, targetDate])
+  @@index([areaId, targetDate])
+  @@map("field_work_targets")
 }
