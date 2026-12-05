@@ -1714,22 +1714,22 @@ export const VendorsAdminPage: React.FC<VendorsAdminPageProps> = ({
               <div className="flex items-center justify-between pb-2 border-b border-gray-100">
                 <div>
                   <h3 className="font-extrabold text-sm text-gray-900">2. Bhagwa Pomegranate</h3>
-                  <span className="text-[10px] text-gray-500">Wholesale Box (~10-12 Kg/box)</span>
+                  <span className="text-[10px] text-gray-500">Wholesale Weight (₹ / Kg)</span>
                 </div>
                 <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-50 text-emerald-900 border border-emerald-200">
-                  BOX
+                  KG
                 </span>
               </div>
 
               <div className="space-y-2 text-xs">
                 <div>
-                  <label className="block text-gray-700 font-bold mb-1">Procurement Rate (₹ / Box)</label>
+                  <label className="block text-gray-700 font-bold mb-1">Procurement Rate (₹ / Kg)</label>
                   <div className="relative">
                     <span className="absolute left-3 top-2 text-gray-400 font-bold">₹</span>
                     <input
                       type="number"
                       value={fruitRates.pomegranate}
-                      placeholder="Enter rate (₹)"
+                      placeholder="Enter rate per Kg (₹)"
                       onChange={(e) => {
                         fruitRatesDirtyRef.current = true;
                         setFruitRates({
@@ -1742,7 +1742,7 @@ export const VendorsAdminPage: React.FC<VendorsAdminPageProps> = ({
                     />
                   </div>
                   <span className="text-[10px] text-gray-400 block mt-1">
-                    Standard Bhagwa export-quality carton
+                    Standard Bhagwa export-quality rate per Kg
                   </span>
                 </div>
               </div>

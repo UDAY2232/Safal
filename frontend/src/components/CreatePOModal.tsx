@@ -188,6 +188,7 @@ export const CreatePOModal: React.FC<CreatePOModalProps> = ({ onClose, onSuccess
           item.ratePerUnit = '';
         } else if (fname.includes('pomegranate')) {
           item.ratePerUnit = String(rates.pomegranate);
+          item.unit = 'KG';
           if (!item.varietyGrade || item.varietyGrade === 'Grade A') item.varietyGrade = 'Export Grade A';
         } else if (fname.includes('watermelon')) {
           item.ratePerUnit = String(rates.watermelon);

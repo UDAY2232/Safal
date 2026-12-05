@@ -315,9 +315,9 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
   const [rollBoxes, setRollBoxes] = useState<string>('');
   const [rollRate, setRollRate] = useState<string>('');
 
-  // 2. Pomegranate (No. Of boxes, Total amount)
+  // 2. Pomegranate (Total weight in Kg, Rate per Kg)
   const [pomegranateBoxes, setPomegranateBoxes] = useState<string>('');
-  const [pomegranateRate, setPomegranateRate] = useState<string>('950');
+  const [pomegranateRate, setPomegranateRate] = useState<string>('');
 
   // 3. Watermelon (Total weight in Ton/Kg, Total amount)
   const [watermelonWeight, setWatermelonWeight] = useState<string>('');
@@ -849,7 +849,7 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
     if (fruit === 'Kashmir Apples' || fruit.toLowerCase().includes('apple')) {
       // Kashmir Apples rates are 100% manual enter - zero pre-filled suggestions
     } else if (fruit === 'Pomegranate') {
-      setPomegranateRate(String(adminFruitRates.pomegranate || 950));
+      setPomegranateRate(adminFruitRates.pomegranate ? String(adminFruitRates.pomegranate) : '');
     } else if (fruit === 'Watermelon') {
       setWatermelonRate(String(adminFruitRates.watermelon || 14000));
     } else if (fruit === 'Muskmelon') {
@@ -1174,10 +1174,10 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
         ].filter((i) => i.quantity > 0);
         formData.append('items', JSON.stringify(appleItems));
       } else if (isPomegranate) {
-        const pBoxes = Number(pomegranateBoxes) || 0;
-        const pRate = Number(pomegranateRate) || 950;
-        if (pBoxes <= 0) {
-          setDispatchError('Please enter pomegranate box count.');
+        const pWeightKg = Number(pomegranateBoxes) || 0;
+        const pRate = Number(pomegranateRate) || 0;
+        if (pWeightKg <= 0) {
+          setDispatchError('Please enter pomegranate weight (Kg).');
           setIsSubmittingDispatch(false);
           return;
         }
@@ -1185,10 +1185,10 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
           fruitName: 'Pomegranate',
           category: 'Fresh Fruits',
           varietyGrade: 'Export Grade A',
-          quantity: pBoxes,
-          unit: 'BOX',
+          quantity: pWeightKg,
+          unit: 'KG',
           ratePerUnit: pRate,
-          lineTotal: pBoxes * pRate,
+          lineTotal: pWeightKg * pRate,
         }]));
       } else if (isWatermelon) {
         const wWeight = Number(watermelonWeight) || 0;
@@ -4476,47 +4476,49 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
                     </div>
                   </div>
                 ) : isPomegranate ? (
-                  /* Pomegranate Consignment Sizing Form */
+                  /* Pomegranate Consignment Sizing Form (Per Kg) */
                   <div className="p-3.5 bg-white border border-rose-200 rounded-xl space-y-3">
                     <div className="flex items-center justify-between">
                       <div>
                         <span className="text-[10px] uppercase font-extrabold text-rose-800 tracking-wider block">
-                          Pomegranate Loaded Boxes
+                          Pomegranate Loaded Weight (Kg)
                         </span>
-                        <p className="text-[11px] text-gray-600">Standard wholesale pomegranate cartons.</p>
+                        <p className="text-[11px] text-gray-600">Standard wholesale pomegranate priced per Kg.</p>
                       </div>
                       <span className="px-2.5 py-1 bg-rose-100 text-rose-900 rounded-lg text-[11px] font-black">
-                        Pomegranate
+                        Pomegranate (KG)
                       </span>
                     </div>
 
                     <div className="grid grid-cols-2 gap-2.5">
                       <div>
                         <label className="block text-[11px] font-extrabold text-gray-800 mb-1">
-                          No. of Boxes *
+                          Total Weight (Kg) *
                         </label>
                         <input
                           type="number"
                           min="1"
+                          step="any"
                           value={pomegranateBoxes}
                           onChange={(e) => setPomegranateBoxes(e.target.value)}
-                          placeholder="e.g. 300"
+                          placeholder="e.g. 5000"
                           className="w-full h-9 px-3 border border-gray-300 rounded-xl text-xs font-bold text-gray-900 bg-white text-right focus:border-rose-500 focus:outline-none"
                           required
                         />
                       </div>
                       <div>
                         <label className="block text-[11px] font-extrabold text-gray-800 mb-1">
-                          Rate (₹ / Box)
+                          Rate (₹ / Kg)
                         </label>
                         <div className="relative">
                           <span className="absolute left-2.5 top-2 text-gray-400 font-bold text-xs">₹</span>
                           <input
                             type="number"
                             min="0"
+                            step="any"
                             value={pomegranateRate}
                             onChange={(e) => setPomegranateRate(e.target.value)}
-                            placeholder="950"
+                            placeholder="e.g. 78"
                             className="w-full h-9 pl-6 pr-3 border border-rose-300 rounded-xl text-xs font-bold text-rose-900 bg-rose-50/30 text-right focus:border-rose-500 focus:outline-none"
                           />
                         </div>

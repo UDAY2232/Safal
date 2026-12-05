@@ -169,7 +169,7 @@ export function getCommodityGradeDetails(op: any, rates?: FruitProcurementRates)
   const isApple = lowerFruit.includes('apple');
   const isOrange = lowerFruit.includes('orange');
 
-  const unit = rawItems[0]?.unit || (op.volume?.includes('MT') ? 'MT' : op.volume?.includes('TON') ? 'TON' : 'BOX');
+  const unit = rawItems[0]?.unit || (op.volume?.includes('MT') ? 'MT' : op.volume?.includes('TON') ? 'TON' : lowerFruit.includes('pomegranate') ? 'KG' : 'BOX');
   const baseCost = Number(op.grandTotal || op.totalAmount || rawItems[0]?.lineTotal || 0);
 
   // Parse graded items
