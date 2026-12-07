@@ -258,9 +258,9 @@ export async function createTruckTrip(req: AuthRequest, res: Response) {
       },
     });
 
-    // Generate secure temporary driver token (7-day validity)
+    // Generate secure temporary driver token (30-day validity for long-haul consignments)
     const rawToken = crypto.randomBytes(20).toString('hex');
-    const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+    const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
 
     const trackingToken = await prisma.driverTrackingToken.create({
       data: {
@@ -724,9 +724,9 @@ export async function regenerateDriverToken(req: AuthRequest, res: Response) {
       data: { revoked: true, revokedAt: new Date() },
     });
 
-    // Create new token
+    // Create new token (30-day validity)
     const rawToken = crypto.randomBytes(20).toString('hex');
-    const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+    const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
 
     await prisma.driverTrackingToken.create({
       data: {
@@ -785,7 +785,14 @@ export async function driverGetTrip(req: Request, res: Response) {
     }
 
     if (new Date() > new Date(trackingToken.expiresAt)) {
-      return res.status(403).json({ error: 'This tracking link has expired' });
+      if (['COMPLETED', 'CANCELLED'].includes(trackingToken.trip.status)) {
+        return res.status(403).json({ error: 'This tracking link has expired' });
+      }
+      // Auto-extend active transit tokens so long-haul highway trips never drop mid-transit
+      await prisma.driverTrackingToken.update({
+        where: { id: trackingToken.id },
+        data: { expiresAt: new Date(Date.now() + 14 * 24 * 60 * 60 * 1000) },
+      }).catch(() => {});
     }
 
     const trip = trackingToken.trip;
@@ -1127,7 +1134,7 @@ export async function driverPingGPS(req: Request, res: Response) {
       const impliedJumpKmH = elapsedHours === Infinity ? 0 : jumpKm / elapsedHours;
       const isImpossibleInstantJump =
         jumpKm > 150 &&
-        ((elapsedHours < 0.5 && impliedJumpKmH > 220) || (nAccuracy > 500 && elapsedHours < 2));
+        ((elapsedHours < 0.5 && impliedJumpKmH > 220) || (nAccuracy > 800 && impliedJumpKmH > 180 && elapsedHours < 2));
       if (isImpossibleInstantJump) {
         console.warn(`[GPS Filter] Rejected teleport jump of ${jumpKm.toFixed(1)}km in ${Math.round(lastPingAgeMs / 1000)}s (acc=${nAccuracy}m) for trip ${trip.tripNumber}`);
         return res.status(400).json({ error: 'GPS reading rejected due to abnormal teleportation' });
@@ -1196,7 +1203,7 @@ export async function driverPingGPS(req: Request, res: Response) {
     // Save high-accuracy, real movement points to trail history (skip noisy indoor/network zig-zags)
     const dtSeconds = trip.lastPingAt ? Math.max(1, (nowTime.getTime() - new Date(trip.lastPingAt).getTime()) / 1000) : 60;
     const impliedKmH = (distFromPrevKm / dtSeconds) * 3600;
-    if (nAccuracy <= 65 && distFromPrevKm >= 0.03 && !(dtSeconds < 120 && impliedKmH > 160)) {
+    if (nAccuracy <= 100 && distFromPrevKm >= 0.03 && !(dtSeconds < 120 && impliedKmH > 160)) {
       await prisma.tripGPSHistory.create({
         data: {
           tripId: trip.id,
@@ -1268,6 +1275,16 @@ export async function driverPingGPS(req: Request, res: Response) {
             startedAt: trip.startedAt ?? nowTime,
           }
         : {};
+
+    // Extend active token expiry automatically while the truck is actively pinging
+    if (trackingToken.expiresAt && new Date(trackingToken.expiresAt).getTime() < nowTime.getTime() + 48 * 60 * 60 * 1000) {
+      prisma.driverTrackingToken
+        .update({
+          where: { id: trackingToken.id },
+          data: { expiresAt: new Date(Date.now() + 14 * 24 * 60 * 60 * 1000) },
+        })
+        .catch(() => {});
+    }
 
     // Update current location on Trip
     const updatedTrip = await prisma.truckTrip.update({
@@ -1619,19 +1636,27 @@ export async function driverLookupTrip(req: Request, res: Response) {
       where: {
         token: extractedToken,
         revoked: false,
-        expiresAt: { gt: now },
       },
       include: { trip: true },
     });
 
     if (directTokenMatch?.trip) {
-      return res.json({
-        success: true,
-        token: directTokenMatch.token,
-        tripNumber: directTokenMatch.trip.tripNumber,
-        vehicleNumber: directTokenMatch.trip.vehicleNumber,
-        destName: directTokenMatch.trip.destName,
-      });
+      const tripDone = ['COMPLETED', 'CANCELLED'].includes(directTokenMatch.trip.status);
+      if (!tripDone || new Date(directTokenMatch.expiresAt) > now) {
+        if (!tripDone && new Date(directTokenMatch.expiresAt) <= now) {
+          await prisma.driverTrackingToken.update({
+            where: { id: directTokenMatch.id },
+            data: { expiresAt: new Date(Date.now() + 14 * 24 * 60 * 60 * 1000) },
+          }).catch(() => {});
+        }
+        return res.json({
+          success: true,
+          token: directTokenMatch.token,
+          tripNumber: directTokenMatch.trip.tripNumber,
+          vehicleNumber: directTokenMatch.trip.vehicleNumber,
+          destName: directTokenMatch.trip.destName,
+        });
+      }
     }
 
     // 2. Normalize digits (phone) & alphanumeric (vehicle/trip)
@@ -1648,7 +1673,6 @@ export async function driverLookupTrip(req: Request, res: Response) {
         trackingTokens: {
           where: {
             revoked: false,
-            expiresAt: { gt: now },
           },
           orderBy: { createdAt: 'desc' },
           take: 1,
@@ -1680,6 +1704,13 @@ export async function driverLookupTrip(req: Request, res: Response) {
       return res.status(404).json({
         error: 'No active trip found for this Mobile Number or Truck Number. Check with SAFAL Dispatch.',
       });
+    }
+
+    if (new Date(matchedTrip.trackingTokens[0].expiresAt) <= now) {
+      await prisma.driverTrackingToken.update({
+        where: { id: matchedTrip.trackingTokens[0].id },
+        data: { expiresAt: new Date(Date.now() + 14 * 24 * 60 * 60 * 1000) },
+      }).catch(() => {});
     }
 
     return res.json({

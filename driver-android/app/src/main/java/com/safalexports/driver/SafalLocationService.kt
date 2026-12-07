@@ -161,6 +161,7 @@ class SafalLocationService : Service() {
     }
 
     private fun performHeartbeatTick() {
+        acquireWakeLock()
         val now = System.currentTimeMillis()
         // If passive listeners haven't given a fresh fix in > 18s (screen off / Doze), actively trigger a single GPS fix
         if (now - lastFixReceivedAtMs > 18_000L) {
@@ -383,6 +384,9 @@ class SafalLocationService : Service() {
                     val timeStr = SimpleDateFormat("hh:mm:ss a", Locale.getDefault()).format(Date())
                     val accStr = if (location.hasAccuracy()) "±${location.accuracy.toInt()}m" else "GPS"
                     updateNotificationText("Live GPS Active ($accStr) • Sent $timeStr")
+                } else if (code == 400) {
+                    consecutiveInvalidCount = 0
+                    updateNotificationText("GPS Signal Wait • Retrying fix...")
                 } else if (code == 403 || code == 404) {
                     consecutiveInvalidCount++
                     // Only permanently stop after 5 consecutive confirmed revocations (~75s) so temporary shifts/restores don't wipe token

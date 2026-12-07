@@ -42,6 +42,32 @@ interface LiveTrackingPageProps {
   initialSearch?: string;
 }
 
+function getPingFreshness(lastPingAt?: string | Date | null) {
+  if (!lastPingAt) {
+    return { isStale: true, ageLabel: '', fullDateTime: '', shortLabel: 'No GPS yet' };
+  }
+  const d = new Date(lastPingAt);
+  const diffMs = Math.max(0, Date.now() - d.getTime());
+  const mins = Math.floor(diffMs / 60000);
+  const hrs = Math.floor(mins / 60);
+  const days = Math.floor(hrs / 24);
+  const isStale = diffMs > 5 * 60 * 1000;
+  const ageLabel =
+    mins < 1
+      ? 'Just now'
+      : mins < 60
+      ? `${mins}m ago`
+      : hrs < 24
+      ? `${hrs}h ${mins % 60}m ago`
+      : `${days}d ${hrs % 24}h ago`;
+  return {
+    isStale,
+    ageLabel,
+    fullDateTime: d.toLocaleString([], { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', second: '2-digit' }),
+    shortLabel: d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+  };
+}
+
 function getApkStatusMeta(trip: any) {
   if (trip?.apkActiveAt || trip?.gpsSource === 'ANDROID_APK') {
     return {
@@ -752,7 +778,9 @@ export const LiveTrackingPage: React.FC<LiveTrackingPageProps> = ({
                 <div className="flex items-center gap-2 overflow-x-auto pb-0.5">
                   {trips.map((t: any) => {
                     const isFocused = t.id === activeMapTripId;
-                    const isLive = t.status !== 'COMPLETED' && Boolean(t.lastPingAt);
+                    const pingMeta = getPingFreshness(t.lastPingAt);
+                    const isLive = t.status !== 'COMPLETED' && Boolean(t.lastPingAt) && !pingMeta.isStale;
+                    const hasAnyPing = t.status !== 'COMPLETED' && Boolean(t.lastPingAt);
                     const poBadge = isEmployee ? t.tripNumber : (t.purchaseOrder?.poNumber || t.tripNumber);
                     return (
                       <button
@@ -765,13 +793,13 @@ export const LiveTrackingPage: React.FC<LiveTrackingPageProps> = ({
                             : 'bg-gray-50 hover:bg-gray-100 border-gray-200 text-gray-700'
                         }`}
                       >
-                        <span className={`w-2 h-2 rounded-full ${isLive ? 'bg-[#0C831F] animate-ping' : 'bg-[#FC8019]'}`} />
+                        <span className={`w-2 h-2 rounded-full ${isLive ? 'bg-[#0C831F] animate-ping' : hasAnyPing ? 'bg-amber-500' : 'bg-[#FC8019]'}`} />
                         <span className="font-mono font-black text-gray-900">{t.vehicleNumber}</span>
                         <span className="text-[10px] text-gray-500 font-mono">({poBadge})</span>
                         <span className={`text-[9px] px-1.5 py-0.5 rounded-full font-black uppercase ${
-                          isLive ? 'bg-emerald-100 text-[#0C831F]' : 'bg-orange-100 text-[#FC8019]'
+                          isLive ? 'bg-emerald-100 text-[#0C831F]' : hasAnyPing ? 'bg-amber-100 text-amber-800' : 'bg-orange-100 text-[#FC8019]'
                         }`}>
-                          {t.status === 'IN_TRANSIT' ? 'Live' : t.status.replace(/_/g, ' ')}
+                          {isLive ? 'Live' : hasAnyPing ? `Stale ${pingMeta.ageLabel}` : t.status.replace(/_/g, ' ')}
                         </span>
                       </button>
                     );
@@ -1013,63 +1041,88 @@ export const LiveTrackingPage: React.FC<LiveTrackingPageProps> = ({
 
           <div className="flex-1 overflow-y-auto p-4 space-y-4 text-xs">
             <div className="p-3.5 rounded-xl bg-orange-50/60 border border-orange-200 space-y-2.5">
-              <div className="flex items-center justify-between gap-2">
-                <div>
-                  <div className="text-[10px] text-[#FC8019] font-black uppercase">Transit Status</div>
-                  <div className="text-sm font-black text-gray-900 uppercase mt-0.5">
-                    {drawerTrip.status.replace(/_/g, ' ')}
-                  </div>
-                </div>
-                {drawerTrip.lastPingAt ? (
-                  <div className="text-[10px] text-emerald-800 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full font-bold">
-                    Last ping: {new Date(drawerTrip.lastPingAt).toLocaleTimeString()}
-                  </div>
-                ) : (
-                  <div className="text-[10px] text-orange-700 font-semibold">
-                    Waiting for Driver GPS
-                  </div>
-                )}
-              </div>
+              {(() => {
+                const pingInfo = getPingFreshness(drawerTrip.lastPingAt);
+                return (
+                  <>
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <div>
+                        <div className="text-[10px] text-[#FC8019] font-black uppercase">Transit Status</div>
+                        <div className="text-sm font-black text-gray-900 uppercase mt-0.5">
+                          {drawerTrip.status.replace(/_/g, ' ')}
+                        </div>
+                      </div>
+                      {drawerTrip.lastPingAt ? (
+                        pingInfo.isStale ? (
+                          <div className="text-[10px] text-rose-800 bg-rose-50 border border-rose-300 px-2 py-0.5 rounded-full font-bold">
+                            GPS Offline ({pingInfo.ageLabel}) · {pingInfo.fullDateTime}
+                          </div>
+                        ) : (
+                          <div className="text-[10px] text-emerald-800 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full font-bold">
+                            Live ping: {pingInfo.shortLabel} ({pingInfo.ageLabel})
+                          </div>
+                        )
+                      ) : (
+                        <div className="text-[10px] text-orange-700 font-semibold">
+                          Waiting for Driver GPS
+                        </div>
+                      )}
+                    </div>
 
-              <div className="grid grid-cols-3 gap-2 pt-1">
-                <div className="p-2 rounded-lg bg-white border border-orange-200/80">
-                  <div className="text-[9px] text-gray-500 font-bold uppercase">Live Speed</div>
-                  <div className="text-sm font-mono font-black text-gray-900 mt-0.5">
-                    {drawerTrip.lastPingAt ? `${Math.round(Number(drawerTrip.currentSpeed || 0))} km/h` : '--'}
-                  </div>
-                  <div className="text-[9px] text-gray-500 font-semibold">
-                    {Number(drawerTrip.currentSpeed || 0) >= 5 ? 'Moving' : drawerTrip.lastPingAt ? 'Stationary' : 'Idle'}
-                  </div>
-                </div>
+                    {drawerTrip.lastPingAt && pingInfo.isStale && drawerTrip.status !== 'COMPLETED' && (
+                      <div className="p-2 rounded-lg bg-amber-50 border border-amber-300 text-[11px] text-amber-950 font-semibold">
+                        Signal paused on driver phone since {pingInfo.fullDateTime}. Ask the driver to open the SAFAL Driver App (or tap Sync Now) so background GPS resumes.
+                      </div>
+                    )}
 
-                <div className="p-2 rounded-lg bg-white border border-emerald-200">
-                  <div className="text-[9px] text-gray-500 font-bold uppercase">Distance Left</div>
-                  <div className="text-sm font-mono font-black text-[#0C831F] mt-0.5">
-                    {drawerTrip.lastPingAt && drawerTrip.remainingKm !== undefined && drawerTrip.remainingKm !== null
-                      ? `${drawerTrip.remainingKm} km`
-                      : '--'}
-                  </div>
-                  <div className="text-[9px] text-emerald-700 font-semibold truncate">
-                    To {drawerTrip.destName}
-                  </div>
-                </div>
+                    <div className="grid grid-cols-3 gap-2 pt-1">
+                      <div className="p-2 rounded-lg bg-white border border-orange-200/80">
+                        <div className="text-[9px] text-gray-500 font-bold uppercase">Live Speed</div>
+                        <div className="text-sm font-mono font-black text-gray-900 mt-0.5">
+                          {drawerTrip.lastPingAt ? `${Math.round(Number(drawerTrip.currentSpeed || 0))} km/h` : '--'}
+                        </div>
+                        <div className="text-[9px] text-gray-500 font-semibold">
+                          {pingInfo.isStale && drawerTrip.lastPingAt
+                            ? 'Last known speed'
+                            : Number(drawerTrip.currentSpeed || 0) >= 5
+                            ? 'Moving'
+                            : drawerTrip.lastPingAt
+                            ? 'Stationary'
+                            : 'Idle'}
+                        </div>
+                      </div>
 
-                <div className="p-2 rounded-lg bg-white border border-amber-200">
-                  <div className="text-[9px] text-gray-500 font-bold uppercase">Live ETA</div>
-                  <div className="text-sm font-mono font-black text-[#EA580C] mt-0.5">
-                    {drawerTrip.lastPingAt && drawerTrip.remainingMin !== undefined && drawerTrip.remainingMin !== null
-                      ? drawerTrip.remainingMin === 0
-                        ? 'Arrived'
-                        : `~${Math.floor(drawerTrip.remainingMin / 60)}h ${drawerTrip.remainingMin % 60}m`
-                      : '--'}
-                  </div>
-                  <div className="text-[9px] text-amber-800 font-semibold">
-                    {Number(drawerTrip.currentSpeed || 0) >= 5
-                      ? `@ ${Math.round(Number(drawerTrip.currentSpeed))} km/h`
-                      : 'Est. @ 45 km/h'}
-                  </div>
-                </div>
-              </div>
+                      <div className="p-2 rounded-lg bg-white border border-emerald-200">
+                        <div className="text-[9px] text-gray-500 font-bold uppercase">Distance Left</div>
+                        <div className="text-sm font-mono font-black text-[#0C831F] mt-0.5">
+                          {drawerTrip.lastPingAt && drawerTrip.remainingKm !== undefined && drawerTrip.remainingKm !== null
+                            ? `${drawerTrip.remainingKm} km`
+                            : '--'}
+                        </div>
+                        <div className="text-[9px] text-emerald-700 font-semibold truncate">
+                          To {drawerTrip.destName}
+                        </div>
+                      </div>
+
+                      <div className="p-2 rounded-lg bg-white border border-amber-200">
+                        <div className="text-[9px] text-gray-500 font-bold uppercase">Live ETA</div>
+                        <div className="text-sm font-mono font-black text-[#EA580C] mt-0.5">
+                          {drawerTrip.lastPingAt && drawerTrip.remainingMin !== undefined && drawerTrip.remainingMin !== null
+                            ? drawerTrip.remainingMin === 0
+                              ? 'Arrived'
+                              : `~${Math.floor(drawerTrip.remainingMin / 60)}h ${drawerTrip.remainingMin % 60}m`
+                            : '--'}
+                        </div>
+                        <div className="text-[9px] text-amber-800 font-semibold">
+                          {Number(drawerTrip.currentSpeed || 0) >= 5
+                            ? `@ ${Math.round(Number(drawerTrip.currentSpeed))} km/h`
+                            : 'Est. @ 45 km/h'}
+                        </div>
+                      </div>
+                    </div>
+                  </>
+                );
+              })()}
             </div>
 
             <div className="p-3.5 rounded-xl bg-gray-50 border border-gray-200 space-y-2.5">

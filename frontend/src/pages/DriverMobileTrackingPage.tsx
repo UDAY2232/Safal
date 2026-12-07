@@ -51,6 +51,9 @@ export const DriverMobileTrackingPage: React.FC<DriverMobileTrackingPageProps> =
   const [speed, setSpeed] = useState<number | null>(null);
   const [bearing, setBearing] = useState<number | null>(null);
   const [lastPingTime, setLastPingTime] = useState<Date | null>(null);
+  const [lastServerSyncAt, setLastServerSyncAt] = useState<Date | null>(null);
+  const [pingSyncStatus, setPingSyncStatus] = useState<'IDLE' | 'SYNCING' | 'SYNCED' | 'ERROR'>('IDLE');
+  const [pingErrorMsg, setPingErrorMsg] = useState<string | null>(null);
   const [batteryLevel, setBatteryLevel] = useState<number | null>(null);
 
   // GPS Verification & Permission Flow States
@@ -71,8 +74,9 @@ export const DriverMobileTrackingPage: React.FC<DriverMobileTrackingPageProps> =
   const isNativeDriverApp = Boolean(window.SafalNativeAndroid?.isNativeApp?.());
 
   const resolveTrackingApiBase = () => {
-    const configured = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '');
-    return configured || `${window.location.origin}/api`;
+    const configured = (import.meta.env.VITE_API_URL || '').replace(/\/+$/, '');
+    if (!configured) return `${window.location.origin}/api`;
+    return configured.endsWith('/api') ? configured : `${configured}/api`;
   };
 
   const showToast = (msg: string) => {
@@ -89,6 +93,12 @@ export const DriverMobileTrackingPage: React.FC<DriverMobileTrackingPageProps> =
         setConsentGiven(Boolean(res.consentGiven));
         if (res.trip.currentLat && res.trip.currentLng) {
           setLastCoords({ lat: res.trip.currentLat, lng: res.trip.currentLng });
+        }
+        if (res.trip.lastPingAt) {
+          const srvTime = new Date(res.trip.lastPingAt);
+          if (!isNaN(srvTime.getTime())) {
+            setLastServerSyncAt((prev) => (prev && prev.getTime() > srvTime.getTime() ? prev : srvTime));
+          }
         }
       }
     } catch (err: any) {
@@ -178,12 +188,12 @@ export const DriverMobileTrackingPage: React.FC<DriverMobileTrackingPageProps> =
       const effectiveSpeedMs = spdMs >= 0 ? spdMs : 0;
       const brg = coords.heading !== null && coords.heading !== undefined && !isNaN(coords.heading) ? coords.heading : 0;
 
-      prevPingRef.current = { lat, lng, time: nowMs, speedMs: effectiveSpeedMs };
+      // Update local GPS sensor preview; never mark "Synced" until server returns 2xx
       setLastCoords({ lat, lng });
       setAccuracy(acc);
       setSpeed(effectiveSpeedMs > 0 ? Math.round(effectiveSpeedMs * 3.6) : 0);
       setBearing(brg);
-      setLastPingTime(new Date());
+      setPingSyncStatus((prev) => (prev === 'ERROR' ? 'ERROR' : 'SYNCING'));
 
       const pingRes = await api.driverPingGPS(token, {
         lat,
@@ -194,12 +204,42 @@ export const DriverMobileTrackingPage: React.FC<DriverMobileTrackingPageProps> =
         batteryLevel,
         source: isNativeDriverApp ? 'ANDROID_APK' : 'BROWSER',
       });
+      const syncedNow = new Date();
+      prevPingRef.current = { lat, lng, time: nowMs, speedMs: effectiveSpeedMs };
+      setLastPingTime(syncedNow);
+      setLastServerSyncAt(syncedNow);
+      setPingSyncStatus('SYNCED');
+      setPingErrorMsg(null);
       if (pingRes && pingRes.speed !== undefined) {
         setSpeed(Math.round(Number(pingRes.speed) || 0));
       }
-    } catch (err) {
-      console.warn('[Driver GPS Ping] Transmission notice:', err);
+    } catch (err: any) {
+      console.warn('[Driver GPS Ping] Transmission failed:', err);
+      setPingSyncStatus('ERROR');
+      setPingErrorMsg(err?.message || 'Unable to sync GPS with SAFAL server — check internet & retry.');
     }
+  };
+
+  const handleManualSyncGps = () => {
+    try {
+      window.SafalNativeAndroid?.startForegroundTracking?.(token, resolveTrackingApiBase());
+    } catch {}
+    if (!navigator.geolocation) {
+      showToast('Phone GPS is not available on this browser.');
+      return;
+    }
+    setPingSyncStatus('SYNCING');
+    navigator.geolocation.getCurrentPosition(
+      async (pos) => {
+        await transmitGPSPing(pos.coords);
+        showToast('Fresh GPS reading transmitted to SAFAL Live Map!');
+      },
+      (err) => {
+        setPingSyncStatus('ERROR');
+        setPingErrorMsg(err?.message || 'Turn ON Location in phone quick settings and tap Retry.');
+      },
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }
+    );
   };
 
   // 3. Start Geolocation Watcher
@@ -329,7 +369,7 @@ export const DriverMobileTrackingPage: React.FC<DriverMobileTrackingPageProps> =
           setAccuracy(acc);
           setSpeed(spd > 0 ? Math.round(spd * 3.6) : 0);
           setBearing(brg);
-          setLastPingTime(new Date());
+          setPingSyncStatus('SYNCING');
 
           await api.driverPingGPS(token, {
             lat,
@@ -340,6 +380,12 @@ export const DriverMobileTrackingPage: React.FC<DriverMobileTrackingPageProps> =
             batteryLevel,
             source: isNativeDriverApp ? 'ANDROID_APK' : 'BROWSER',
           });
+          const syncedNow = new Date();
+          prevPingRef.current = { lat, lng, time: Date.now(), speedMs: spd > 0 ? spd : 0 };
+          setLastPingTime(syncedNow);
+          setLastServerSyncAt(syncedNow);
+          setPingSyncStatus('SYNCED');
+          setPingErrorMsg(null);
 
           await api.driverRecordConsent(token);
           setConsentGiven(true);
@@ -603,10 +649,19 @@ export const DriverMobileTrackingPage: React.FC<DriverMobileTrackingPageProps> =
 
           {/* GPS Connection Status */}
           <div className="flex items-center gap-2">
-            {isTracking ? (
+            {pingSyncStatus === 'ERROR' ? (
+              <button
+                type="button"
+                onClick={handleManualSyncGps}
+                className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-rose-50 text-rose-700 text-[10px] font-black border border-rose-300 cursor-pointer"
+              >
+                <span className="w-2 h-2 rounded-full bg-rose-600 animate-ping" />
+                <span>SYNC ERROR · RETRY</span>
+              </button>
+            ) : isTracking ? (
               <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-50 text-[#0C831F] text-[10px] font-black border border-emerald-200">
                 <span className="w-2 h-2 rounded-full bg-[#0C831F] animate-pulse" />
-                <span>GPS LIVE</span>
+                <span>{pingSyncStatus === 'SYNCING' ? 'SYNCING GPS...' : 'GPS LIVE'}</span>
               </div>
             ) : (
               <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-orange-50 text-[#FC8019] text-[10px] font-black border border-orange-200">
@@ -620,6 +675,24 @@ export const DriverMobileTrackingPage: React.FC<DriverMobileTrackingPageProps> =
 
       {/* Main Container */}
       <main className="max-w-4xl mx-auto w-full p-3 sm:p-5 flex flex-col gap-3.5 flex-1">
+        {pingSyncStatus === 'ERROR' && pingErrorMsg && (
+          <div className="bg-rose-50 border border-rose-300 text-rose-900 rounded-xl p-3 flex items-center justify-between gap-2.5 text-xs shadow-xs">
+            <div className="min-w-0 flex items-start gap-2">
+              <AlertTriangle size={16} className="text-rose-600 shrink-0 mt-0.5" />
+              <div>
+                <strong className="block font-bold">Location Not Synced to SAFAL Server</strong>
+                <span className="text-[11px] text-rose-800 block">{pingErrorMsg}</span>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={handleManualSyncGps}
+              className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-bold text-[11px] shrink-0 cursor-pointer"
+            >
+              Sync Now
+            </button>
+          </div>
+        )}
         {!isNativeDriverApp && trip.status !== 'COMPLETED' && (
           <div className="bg-emerald-950 text-white rounded-xl p-3 flex items-center justify-between gap-2.5 text-xs shadow-sm">
             <div className="min-w-0">
@@ -894,9 +967,24 @@ export const DriverMobileTrackingPage: React.FC<DriverMobileTrackingPageProps> =
             <div className="text-xs font-bold text-[#263238] font-mono mt-1">
               {estimatedETA}
             </div>
-            <div className="text-[9px] text-[#546E7A] mt-0.5">
-              {lastPingTime ? `Synced: ${lastPingTime.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : 'Awaiting GPS'}
+            <div className={`text-[9px] mt-0.5 font-semibold ${pingSyncStatus === 'ERROR' ? 'text-rose-600' : 'text-[#546E7A]'}`}>
+              {pingSyncStatus === 'ERROR'
+                ? 'Sync failed · Retrying'
+                : lastServerSyncAt
+                ? `Synced: ${lastServerSyncAt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
+                : lastPingTime
+                ? `Synced: ${lastPingTime.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
+                : 'Awaiting GPS'}
             </div>
+            {trip.status !== 'COMPLETED' && trip.status !== 'CANCELLED' && (
+              <button
+                type="button"
+                onClick={handleManualSyncGps}
+                className="mt-1 px-2 py-0.5 rounded bg-emerald-50 hover:bg-emerald-100 text-[#075B3B] border border-emerald-200 text-[9px] font-bold cursor-pointer"
+              >
+                Force Sync GPS
+              </button>
+            )}
           </div>
         </section>
 
