@@ -86,8 +86,8 @@ export async function getMyRegisteredSellers(req: AuthRequest, res: Response) {
 
     if (targetEmployeeId) {
       where.OR = [
-        { registeredEmployeeId: targetEmployeeId },
         { assignedEmployeeId: targetEmployeeId },
+        { AND: [{ assignedEmployeeId: null }, { registeredEmployeeId: targetEmployeeId }] },
       ];
     }
 

@@ -147,7 +147,44 @@ export const LiveTrackingPage: React.FC<LiveTrackingPageProps> = ({
   useEffect(() => {
     loadTrips();
     const interval = setInterval(loadTrips, 5000);
-    return () => clearInterval(interval);
+    const onLiveSync = (e: any) => {
+      const evt = e?.detail;
+      if (!evt) return;
+      if (evt.type === 'TRUCK_GPS_UPDATE' && evt.entityId && evt.metadata) {
+        const m = evt.metadata;
+        const patchTrip = (t: any) =>
+          t && t.id === evt.entityId
+            ? {
+                ...t,
+                currentLat: m.lat ?? t.currentLat,
+                currentLng: m.lng ?? t.currentLng,
+                currentBearing: m.bearing ?? t.currentBearing,
+                currentSpeed: m.speed ?? t.currentSpeed,
+                currentAccuracy: m.accuracy ?? t.currentAccuracy,
+                temperature: m.temperature ?? t.temperature,
+                remainingKm: m.remainingKm ?? t.remainingKm,
+                remainingMin: m.remainingMin ?? t.remainingMin,
+                status: m.status ?? t.status,
+                condition: m.condition ?? t.condition,
+                gpsSource: m.gpsSource ?? t.gpsSource,
+                apkActiveAt: m.apkActiveAt ?? t.apkActiveAt,
+                lastPingAt: new Date(m.timestamp || Date.now()).toISOString(),
+                ...(m.routeGeometry ? { routeGeometry: m.routeGeometry } : {}),
+              }
+            : t;
+        setTrips((prev) => prev.map(patchTrip));
+        if (selectedTripId === evt.entityId) {
+          setDrawerTrip((prev: any) => patchTrip(prev));
+        }
+      } else if (evt.type === 'TRUCK_STATUS_UPDATE' || evt.type === 'PO_UPDATED') {
+        loadTrips();
+      }
+    };
+    window.addEventListener('safal_live_sync', onLiveSync);
+    return () => {
+      clearInterval(interval);
+      window.removeEventListener('safal_live_sync', onLiveSync);
+    };
   }, [selectedTripId]);
 
   // Auto-select specific trip when navigated from a specific PO / Vehicle row

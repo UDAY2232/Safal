@@ -409,8 +409,8 @@ export async function getActiveTrips(req: AuthRequest, res: Response) {
           take: 3,
         },
         gpsHistory: {
-          orderBy: { recordedAt: 'asc' },
-          take: 300,
+          orderBy: { recordedAt: 'desc' },
+          take: 350,
           select: { lat: true, lng: true, speed: true, bearing: true, accuracy: true, recordedAt: true },
         },
       },
@@ -499,7 +499,7 @@ export async function getActiveTrips(req: AuthRequest, res: Response) {
 
         return {
           ...t,
-          gpsHistory: cleanGPSBreadcrumbs(t.gpsHistory || []),
+          gpsHistory: cleanGPSBreadcrumbs([...(t.gpsHistory || [])].reverse()),
           originLat,
           originLng,
           originName,
@@ -576,8 +576,8 @@ export async function getTripById(req: AuthRequest, res: Response) {
           orderBy: { createdAt: 'desc' },
         },
         gpsHistory: {
-          orderBy: { recordedAt: 'asc' },
-          take: 200,
+          orderBy: { recordedAt: 'desc' },
+          take: 350,
         },
       },
     });
@@ -624,6 +624,7 @@ export async function getTripById(req: AuthRequest, res: Response) {
     const loadDetails = buildTripLoadDetails(trip);
     return res.json({
       ...trip,
+      gpsHistory: cleanGPSBreadcrumbs([...(trip.gpsHistory || [])].reverse()),
       cargoSummary: loadDetails.cargoSummary,
       totalBoxes: loadDetails.totalBoxes,
       loadItems: loadDetails.loadItems,
@@ -766,8 +767,8 @@ export async function driverGetTrip(req: Request, res: Response) {
             milestones: { orderBy: { recordedAt: 'asc' } },
             deliveryProofs: { orderBy: { createdAt: 'desc' } },
             gpsHistory: {
-              orderBy: { recordedAt: 'asc' },
-              take: 300,
+              orderBy: { recordedAt: 'desc' },
+              take: 350,
               select: { lat: true, lng: true, speed: true, bearing: true, recordedAt: true },
             },
           },
@@ -825,7 +826,7 @@ export async function driverGetTrip(req: Request, res: Response) {
         routeGeometry: trip.routeGeometry ? JSON.parse(trip.routeGeometry) : null,
         milestones: trip.milestones,
         deliveryProofs: trip.deliveryProofs,
-        gpsHistory: trip.gpsHistory,
+        gpsHistory: [...(trip.gpsHistory || [])].reverse(),
       },
     });
   } catch (error: any) {
@@ -1032,8 +1033,8 @@ export async function driverPostAction(req: Request, res: Response) {
         milestones: { orderBy: { recordedAt: 'asc' } },
         deliveryProofs: { orderBy: { createdAt: 'desc' } },
         gpsHistory: {
-          orderBy: { recordedAt: 'asc' },
-          take: 300,
+          orderBy: { recordedAt: 'desc' },
+          take: 350,
           select: { lat: true, lng: true, speed: true, bearing: true, accuracy: true, recordedAt: true },
         },
       },
@@ -1075,6 +1076,7 @@ export async function driverPostAction(req: Request, res: Response) {
       success: true,
       trip: {
         ...updatedTrip,
+        gpsHistory: [...(updatedTrip.gpsHistory || [])].reverse(),
         routeGeometry: updatedTrip.routeGeometry ? JSON.parse(updatedTrip.routeGeometry) : null,
       },
       milestone,
@@ -1112,12 +1114,26 @@ export async function driverPingGPS(req: Request, res: Response) {
 
     const trip = trackingToken.trip;
 
-    // Filter impossible GPS jumps (> 150 km distance in single 15-second ping)
+    const nAccuracy = Number(accuracy) || 10;
+    const nowTime = new Date();
+    const lastPingAgeMs = trip.lastPingAt ? Math.max(1000, nowTime.getTime() - new Date(trip.lastPingAt).getTime()) : Infinity;
+    const elapsedHours = lastPingAgeMs === Infinity ? Infinity : lastPingAgeMs / 3600000;
+
+    // Only reject impossible instantaneous teleportation (>150km inside 30 min OR extreme coarse jump >150km).
+    // Real overnight/offline resume gaps (hours elapsed) MUST be accepted so the truck never stays permanently frozen.
+    let wasLongOfflineJump = false;
     if (trip.currentLat && trip.currentLng) {
       const jumpKm = calculateHaversineKm(trip.currentLat, trip.currentLng, nLat, nLng);
-      if (jumpKm > 150) {
-        console.warn(`[GPS Filter] Rejected jump of ${jumpKm}km for trip ${trip.tripNumber}`);
+      const impliedJumpKmH = elapsedHours === Infinity ? 0 : jumpKm / elapsedHours;
+      const isImpossibleInstantJump =
+        jumpKm > 150 &&
+        ((elapsedHours < 0.5 && impliedJumpKmH > 220) || (nAccuracy > 500 && elapsedHours < 2));
+      if (isImpossibleInstantJump) {
+        console.warn(`[GPS Filter] Rejected teleport jump of ${jumpKm.toFixed(1)}km in ${Math.round(lastPingAgeMs / 1000)}s (acc=${nAccuracy}m) for trip ${trip.tripNumber}`);
         return res.status(400).json({ error: 'GPS reading rejected due to abnormal teleportation' });
+      }
+      if (jumpKm > 15 && elapsedHours >= 0.25) {
+        wasLongOfflineJump = true;
       }
     }
 
@@ -1133,7 +1149,6 @@ export async function driverPingGPS(req: Request, res: Response) {
       }
     }
 
-    const nowTime = new Date();
     const nSpeed = computeLiveSpeedKmH({
       deviceSpeedMs: speed,
       prevLat: trip.currentLat,
@@ -1144,24 +1159,30 @@ export async function driverPingGPS(req: Request, res: Response) {
       nowTime,
       prevSpeedKmH: trip.currentSpeed,
     });
-    const nAccuracy = Number(accuracy) || 10;
     const nTemp = temperature !== undefined ? Number(temperature) : (trip.temperature || 4.0);
     const distFromPrevKm =
       trip.currentLat && trip.currentLng
         ? calculateHaversineKm(trip.currentLat, trip.currentLng, nLat, nLng)
         : 1;
 
-    // Reject coarse local drift (> 90m accuracy within < 350m) when a recent accurate fix exists; allow real highway progression >= 350m
-    const lastPingAgeMs = trip.lastPingAt ? nowTime.getTime() - new Date(trip.lastPingAt).getTime() : Infinity;
+    // Guard only brief coarse-tower bounce (>180m acc within 90s while previous fix was <=50m GPS),
+    // but still keep lastPingAt alive so the truck never falsely turns stale/DELAYED_GPS.
     const prevAcc = Number(trip.currentAccuracy || 20);
     if (
       trip.currentLat &&
       trip.currentLng &&
-      nAccuracy > 90 &&
-      distFromPrevKm < 0.35 &&
-      prevAcc <= 65 &&
-      lastPingAgeMs < 5 * 60 * 1000
+      nAccuracy > 180 &&
+      distFromPrevKm < 0.25 &&
+      prevAcc <= 50 &&
+      lastPingAgeMs < 90 * 1000
     ) {
+      await prisma.truckTrip.update({
+        where: { id: trip.id },
+        data: {
+          lastPingAt: nowTime,
+          condition: trip.condition === 'DELAYED_GPS' ? 'NORMAL' : trip.condition,
+        },
+      });
       return res.json({
         success: true,
         ignoredCoarseJump: true,
@@ -1204,7 +1225,7 @@ export async function driverPingGPS(req: Request, res: Response) {
       existingCoords.length >= 2 ? computeMinDistanceToRouteKm(existingCoords, nLat, nLng) : 0;
     const isOffRoute = offRouteKm > 0.6;
     const lastRerouteTs = lastRerouteAtMap.get(trip.id) || 0;
-    const canRerouteNow = Date.now() - lastRerouteTs >= 25000;
+    const canRerouteNow = wasLongOfflineJump || Date.now() - lastRerouteTs >= 25000;
 
     let rerouted = false;
     if ((needsInitialRoute || (isOffRoute && canRerouteNow)) && trip.destLat && trip.destLng) {
@@ -1240,6 +1261,14 @@ export async function driverPingGPS(req: Request, res: Response) {
         }
       : {};
 
+    const promoteTransitFields: Record<string, any> =
+      trip.status === 'ASSIGNED' && isAndroidApk && (nSpeed >= 8 || distFromPrevKm >= 0.3)
+        ? {
+            status: 'IN_TRANSIT',
+            startedAt: trip.startedAt ?? nowTime,
+          }
+        : {};
+
     // Update current location on Trip
     const updatedTrip = await prisma.truckTrip.update({
       where: { id: trip.id },
@@ -1252,6 +1281,7 @@ export async function driverPingGPS(req: Request, res: Response) {
         lastPingAt: nowTime,
         temperature: nTemp,
         condition: trip.condition === 'DELAYED_GPS' ? 'NORMAL' : trip.condition,
+        ...promoteTransitFields,
         ...apkUpdateFields,
         ...dynamicRouteData,
       },

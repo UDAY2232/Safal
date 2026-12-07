@@ -603,7 +603,8 @@ export const SalesTeamAdminPage: React.FC<SalesTeamAdminPageProps> = ({
                   <tr>
                     <th className="py-2.5 px-4">Date</th>
                     <th className="py-2.5 px-3">Buyer</th>
-                    <th className="py-2.5 px-3">Sales Employee</th>
+                    <th className="py-2.5 px-3">Previous Employee</th>
+                    <th className="py-2.5 px-3">New Employee</th>
                     <th className="py-2.5 px-3">Status</th>
                     <th className="py-2.5 px-4">Reason / Admin</th>
                   </tr>
@@ -613,7 +614,13 @@ export const SalesTeamAdminPage: React.FC<SalesTeamAdminPageProps> = ({
                     <tr key={h.id}>
                       <td className="py-2 px-4 font-mono">{new Date(h.assignedAt).toLocaleString('en-IN')}</td>
                       <td className="py-2 px-3 font-bold">{h.buyer?.buyerCode} · {h.buyer?.businessName}</td>
-                      <td className="py-2 px-3">{h.employee?.fullName} ({h.employee?.employeeId})</td>
+                      <td className="py-2 px-3 text-gray-600">
+                        {h.previousEmployeeName || 'Unassigned'}
+                        {h.previousEmployeeCode ? ` (${h.previousEmployeeCode})` : ''}
+                      </td>
+                      <td className="py-2 px-3 font-semibold text-emerald-900">
+                        {h.employee?.fullName} ({h.employee?.employeeId})
+                      </td>
                       <td className="py-2 px-3"><span className={`px-2 py-0.5 rounded text-[10px] font-bold ${h.isActive ? 'bg-emerald-100 text-emerald-800' : 'bg-gray-100 text-gray-600'}`}>{h.status}</span></td>
                       <td className="py-2 px-4 text-gray-600">{h.reason || '—'} · by {h.assignedByName || 'Admin'}</td>
                     </tr>

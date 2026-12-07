@@ -104,6 +104,8 @@ export const DriverMobileTrackingPage: React.FC<DriverMobileTrackingPageProps> =
     if (isNativeDriverApp && token) {
       api.driverReportApkStatus(token, 'APK_ACTIVE').catch(() => {});
     }
+    const syncTimer = setInterval(loadTripData, 30000);
+    return () => clearInterval(syncTimer);
   }, [token]);
 
   // Listen for native Android "Allow all the time" permission completion and auto-activate GPS
@@ -241,7 +243,7 @@ export const DriverMobileTrackingPage: React.FC<DriverMobileTrackingPageProps> =
       navigator.geolocation.getCurrentPosition(
         (pos) => transmitGPSPing(pos.coords),
         () => {},
-        { enableHighAccuracy: true, timeout: 10000, maximumAge: 10000 }
+        { enableHighAccuracy: true, timeout: 10000, maximumAge: 3000 }
       );
     }, 12000);
   };

@@ -186,6 +186,13 @@ export const SalesEmployeePage: React.FC<SalesEmployeePageProps> = ({
 
   useEffect(() => {
     loadAllData();
+    const onLiveSync = (e: any) => {
+      if (e?.detail?.type === 'BUYER_UPDATED') {
+        loadAllData();
+      }
+    };
+    window.addEventListener('safal_live_sync', onLiveSync);
+    return () => window.removeEventListener('safal_live_sync', onLiveSync);
   }, [loadAllData]);
 
   const openBuyerDossier = async (buyerId: string) => {
@@ -701,7 +708,7 @@ export const SalesEmployeePage: React.FC<SalesEmployeePageProps> = ({
                   buyersSubTab === 'buyers' ? 'bg-[#087A3E] text-white' : 'bg-gray-100 text-gray-700'
                 }`}
               >
-                Assigned Purchasing Buyers ({buyers.length})
+                My Customers / Assigned Buyers ({buyers.length})
               </button>
               <button
                 type="button"

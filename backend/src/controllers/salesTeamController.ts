@@ -1888,109 +1888,385 @@ export async function getBuyerAssignmentsAdmin(req: AuthRequest, res: Response) 
   }
 }
 
-export async function assignBuyerToEmployeeAdmin(req: AuthRequest, res: Response) {
-  try {
-    if (req.user?.role !== 'ADMIN') {
-      return res.status(403).json({ error: 'Only Admin can assign or reassign buyers to sales employees' });
-    }
+async function executeCustomerTransfer(params: {
+  buyerIds: string[];
+  newEmployeeId: string;
+  reason?: string;
+  actor: { id: string; name?: string | null; role: string };
+  ipAddress?: string;
+}) {
+  const uniqueIds = Array.from(new Set(params.buyerIds.map((id) => String(id).trim()).filter(Boolean)));
+  if (uniqueIds.length === 0 || !params.newEmployeeId?.trim()) {
+    const err: any = new Error('At least one customer ID and target Sales Employee are required');
+    err.status = 400;
+    throw err;
+  }
 
-    const { buyerId, employeeId, reason } = req.body;
-    if (!buyerId || !employeeId) {
-      return res.status(400).json({ error: 'buyerId and employeeId are required' });
-    }
+  const [emp, buyers] = await Promise.all([
+    prisma.employee.findUnique({
+      where: { id: String(params.newEmployeeId).trim() },
+      include: { user: { select: { id: true, name: true } } },
+    }),
+    prisma.buyerProfile.findMany({
+      where: { id: { in: uniqueIds } },
+      include: {
+        assignedEmployee: {
+          select: { id: true, employeeId: true, fullName: true, userId: true },
+        },
+      },
+    }),
+  ]);
 
-    const [buyer, emp] = await Promise.all([
-      prisma.buyerProfile.findUnique({ where: { id: buyerId }, include: { assignedEmployee: true } }),
-      prisma.employee.findUnique({
-        where: { id: employeeId },
-        include: { user: { select: { id: true } } },
-      }),
-    ]);
+  if (!emp || emp.status !== 'ACTIVE') {
+    const err: any = new Error('Selected active Sales Employee not found');
+    err.status = 404;
+    throw err;
+  }
 
-    if (!buyer) return res.status(404).json({ error: 'Buyer not found' });
-    if (!emp || emp.status !== 'ACTIVE') return res.status(404).json({ error: 'Active employee not found' });
+  if (buyers.length !== uniqueIds.length) {
+    const foundSet = new Set(buyers.map((b) => b.id));
+    const missing = uniqueIds.filter((id) => !foundSet.has(id));
+    const err: any = new Error(`Customer record(s) not found: ${missing.join(', ')}`);
+    err.status = 404;
+    throw err;
+  }
 
-    if (buyer.assignedEmployeeId === emp.id) {
-      const activeRec = await prisma.buyerEmployeeAssignment.findFirst({
-        where: { buyerId: buyer.id, employeeId: emp.id, isActive: true },
-      });
-      if (activeRec) {
-        return res.status(409).json({
-          error: `${buyer.buyerCode} (${buyer.businessName}) is already actively assigned to ${emp.fullName}. Duplicate active assignment prevented.`,
-        });
-      }
-    }
+  const cleanReason = params.reason ? String(params.reason).trim() : '';
 
-    const previousEmpName = buyer.assignedEmployee?.fullName || null;
+  // Prevent duplicate active assignment to the exact same employee
+  const activeMatches = await prisma.buyerEmployeeAssignment.findMany({
+    where: {
+      buyerId: { in: uniqueIds },
+      employeeId: emp.id,
+      isActive: true,
+    },
+    select: { buyerId: true },
+  });
+  const activeMatchSet = new Set(activeMatches.map((m) => m.buyerId));
 
-    const assignment = await prisma.$transaction(async (tx) => {
+  const transferable = buyers.filter(
+    (b) => !(b.assignedEmployeeId === emp.id && activeMatchSet.has(b.id))
+  );
+  const skipped = buyers.filter(
+    (b) => b.assignedEmployeeId === emp.id && activeMatchSet.has(b.id)
+  );
+
+  if (transferable.length === 0) {
+    const label =
+      buyers.length === 1
+        ? `${buyers[0].buyerCode} (${buyers[0].businessName})`
+        : 'All selected customers';
+    const err: any = new Error(
+      `${label} already assigned to ${emp.fullName} (${emp.employeeId}). Duplicate active assignment prevented.`
+    );
+    err.status = 409;
+    throw err;
+  }
+
+  const now = new Date();
+
+  const createdAssignments = await prisma.$transaction(async (tx) => {
+    const results: any[] = [];
+    const sellerTransfers: Array<{ sellerId: string; prevEmpId: string | null; reasonText: string }> = [];
+
+    for (const b of transferable) {
+      const prevEmpId = b.assignedEmployeeId || null;
+      const prevEmpName = b.assignedEmployee?.fullName || null;
+      const prevEmpCode = b.assignedEmployee?.employeeId || null;
+      const effectiveReason =
+        cleanReason ||
+        (prevEmpName
+          ? `Transferred from ${prevEmpName} (${prevEmpCode || ''})`
+          : 'Initial customer assignment');
+
       await tx.buyerEmployeeAssignment.updateMany({
-        where: { buyerId: buyer.id, isActive: true },
-        data: { isActive: false, status: 'REASSIGNED', unassignedAt: new Date() },
+        where: { buyerId: b.id, isActive: true },
+        data: { isActive: false, status: 'REASSIGNED', unassignedAt: now },
       });
 
       const created = await tx.buyerEmployeeAssignment.create({
         data: {
-          buyerId: buyer.id,
+          buyerId: b.id,
           employeeId: emp.id,
-          assignedById: req.user?.id || null,
-          assignedByName: req.user?.name || 'Admin',
+          previousEmployeeId: prevEmpId,
+          previousEmployeeName: prevEmpName || 'Unassigned',
+          previousEmployeeCode: prevEmpCode,
+          assignedById: params.actor.id,
+          assignedByName: params.actor.name || 'Admin',
+          assignedAt: now,
           status: 'ACTIVE',
           isActive: true,
-          reason: reason?.trim() || (previousEmpName ? `Reassigned from ${previousEmpName}` : 'Initial buyer assignment'),
+          transferStatus: 'COMPLETED',
+          reason: effectiveReason,
         },
         include: {
-          buyer: { select: { id: true, buyerCode: true, businessName: true } },
+          buyer: { select: { id: true, buyerCode: true, businessName: true, area: true, city: true } },
           employee: { select: { id: true, employeeId: true, fullName: true } },
         },
       });
+      results.push(created);
 
+      // Update permanent customer ownership ONLY — never mutate area, invoices, payments, orders, or dues
       await tx.buyerProfile.update({
-        where: { id: buyer.id },
+        where: { id: b.id },
         data: { assignedEmployeeId: emp.id },
       });
 
       await tx.salesLead.updateMany({
-        where: { convertedBuyerId: buyer.id },
+        where: { convertedBuyerId: b.id },
         data: { assignedEmployeeId: emp.id },
       });
 
-      return created;
-    });
+      if (b.fieldSellerId) {
+        await tx.fieldSeller.update({
+          where: { id: b.fieldSellerId },
+          data: { assignedEmployeeId: emp.id },
+        });
+        sellerTransfers.push({ sellerId: b.fieldSellerId, prevEmpId, reasonText: effectiveReason });
+      }
+    }
 
-    if (emp.user?.id) {
-      await createSalesAndBellNotification({
-        userId: emp.user.id,
-        recipientRole: 'SALES_EMPLOYEE',
-        employeeId: emp.id,
-        buyerId: buyer.id,
-        category: 'ASSIGNMENT',
-        title: `Buyer Assigned: ${buyer.buyerCode}`,
-        message: `Admin assigned ${buyer.businessName} (${buyer.city || buyer.area || 'SAFAL Buyer'}) to your sales portfolio.`,
-        linkUrl: '/sales-buyers',
+    if (sellerTransfers.length > 0) {
+      await tx.fieldSellerAssignmentHistory.createMany({
+        data: sellerTransfers.map((st) => ({
+          sellerId: st.sellerId,
+          fromEmployeeId: st.prevEmpId,
+          toEmployeeId: emp.id,
+          transferredById: params.actor.id,
+          reason: st.reasonText,
+        })),
       });
     }
 
-    await createAuditLog({
-      userId: req.user.id,
-      userName: req.user.name,
-      userRole: req.user.role,
-      action: previousEmpName ? 'BUYER_REASSIGNED' : 'BUYER_ASSIGNED',
-      entityType: 'BUYER',
-      entityId: buyer.id,
-      details: `${previousEmpName ? `Reassigned from ${previousEmpName} to` : 'Assigned to'} ${emp.fullName} (${emp.employeeId}) for ${buyer.buyerCode} (${buyer.businessName})`,
+    return results;
+  });
+
+  // Notify new employee
+  if (emp.user?.id) {
+    const namesPreview = transferable
+      .slice(0, 3)
+      .map((b) => `${b.buyerCode} (${b.businessName})`)
+      .join(', ');
+    const extraCount = transferable.length > 3 ? ` +${transferable.length - 3} more` : '';
+    await createSalesAndBellNotification({
+      userId: emp.user.id,
+      recipientRole: 'SALES_EMPLOYEE',
+      employeeId: emp.id,
+      buyerId: transferable.length === 1 ? transferable[0].id : null,
+      category: 'ASSIGNMENT',
+      title:
+        transferable.length === 1
+          ? `Customer Transferred: ${transferable[0].buyerCode}`
+          : `${transferable.length} Customers Transferred to You`,
+      message: `Admin transferred ${namesPreview}${extraCount} to your customer portfolio.`,
+      linkUrl: '/sales-buyers',
+    });
+  }
+
+  // Notify previous employees who lost customer ownership
+  const prevByUser = new Map<string, { empId: string; names: string[] }>();
+  for (const b of transferable) {
+    const prevUserId = b.assignedEmployee?.userId;
+    if (prevUserId && prevUserId !== emp.user?.id && b.assignedEmployeeId) {
+      const entry = prevByUser.get(prevUserId) || { empId: b.assignedEmployeeId, names: [] };
+      entry.names.push(`${b.buyerCode} (${b.businessName})`);
+      prevByUser.set(prevUserId, entry);
+    }
+  }
+  for (const [prevUserId, info] of prevByUser.entries()) {
+    await createSalesAndBellNotification({
+      userId: prevUserId,
+      recipientRole: 'SALES_EMPLOYEE',
+      employeeId: info.empId,
+      category: 'ASSIGNMENT',
+      title:
+        info.names.length === 1
+          ? `Customer Reassigned: ${info.names[0]}`
+          : `${info.names.length} Customers Transferred`,
+      message: `Admin reassigned ${info.names.slice(0, 3).join(', ')}${info.names.length > 3 ? ` +${info.names.length - 3} more` : ''} to ${emp.fullName} (${emp.employeeId}).`,
+      linkUrl: '/sales-buyers',
+    });
+  }
+
+  await createAuditLog({
+    userId: params.actor.id,
+    userName: params.actor.name || 'Admin',
+    userRole: params.actor.role,
+    action: transferable.length > 1 ? 'BULK_BUYER_TRANSFERRED' : 'BUYER_TRANSFERRED',
+    entityType: 'BUYER',
+    entityId: transferable[0].id,
+    details: `Transferred ${transferable.length} customer(s) to ${emp.fullName} (${emp.employeeId}): ${transferable
+      .map((b) => `${b.buyerCode} [from ${b.assignedEmployee?.fullName || 'Unassigned'}]`)
+      .join(', ')}${cleanReason ? ` · Reason: ${cleanReason}` : ''}`,
+    ipAddress: params.ipAddress,
+  });
+
+  const previousEmployeeIds = Array.from(
+    new Set(transferable.map((b) => b.assignedEmployeeId).filter(Boolean) as string[])
+  );
+
+  notifyLiveSync({
+    type: 'BUYER_UPDATED',
+    entityId: transferable[0].id,
+    metadata: {
+      transferredBuyerIds: transferable.map((b) => b.id),
+      newEmployeeId: emp.id,
+      previousEmployeeIds,
+    },
+  });
+
+  return {
+    assignments: createdAssignments,
+    transferredCount: transferable.length,
+    skippedCount: skipped.length,
+    skippedBuyers: skipped.map((b) => ({ id: b.id, buyerCode: b.buyerCode, businessName: b.businessName })),
+    targetEmployee: { id: emp.id, employeeId: emp.employeeId, fullName: emp.fullName },
+  };
+}
+
+export async function assignBuyerToEmployeeAdmin(req: AuthRequest, res: Response) {
+  try {
+    if (req.user?.role !== 'ADMIN') {
+      return res.status(403).json({ error: 'Only Admin can assign or transfer customers to sales employees' });
+    }
+
+    const { buyerId, employeeId, reason } = req.body;
+    const result = await executeCustomerTransfer({
+      buyerIds: buyerId ? [String(buyerId)] : [],
+      newEmployeeId: String(employeeId || ''),
+      reason,
+      actor: { id: req.user.id, name: req.user.name, role: req.user.role },
       ipAddress: req.ip,
     });
 
-    notifyLiveSync({ type: 'BUYER_UPDATED', entityId: buyer.id });
-
     return res.json({
-      message: `${buyer.buyerCode} assigned to ${emp.fullName} (${emp.employeeId}) cleanly.`,
-      assignment,
+      message: `${result.assignments[0]?.buyer?.buyerCode || 'Customer'} transferred to ${result.targetEmployee.fullName} (${result.targetEmployee.employeeId}) cleanly.`,
+      assignment: result.assignments[0],
+      ...result,
     });
   } catch (err: any) {
     console.error('assignBuyerToEmployeeAdmin error:', err);
-    return res.status(500).json({ error: err.message || 'Failed to assign buyer' });
+    return res.status(err.status || 500).json({ error: err.message || 'Failed to transfer customer' });
+  }
+}
+
+export async function transferCustomersAdmin(req: AuthRequest, res: Response) {
+  try {
+    if (req.user?.role !== 'ADMIN') {
+      return res.status(403).json({ error: 'Only Admin can transfer customers' });
+    }
+
+    const { buyerIds, buyerId, employeeId, reason } = req.body || {};
+    const idsList: string[] = Array.isArray(buyerIds) && buyerIds.length > 0
+      ? buyerIds.map((id: any) => String(id))
+      : buyerId
+      ? [String(buyerId)]
+      : [];
+
+    const result = await executeCustomerTransfer({
+      buyerIds: idsList,
+      newEmployeeId: String(employeeId || ''),
+      reason,
+      actor: { id: req.user.id, name: req.user.name, role: req.user.role },
+      ipAddress: req.ip,
+    });
+
+    const msg =
+      result.transferredCount === 1
+        ? `Customer ${result.assignments[0]?.buyer?.businessName || ''} transferred to ${result.targetEmployee.fullName} cleanly.`
+        : `Transferred ${result.transferredCount} customers to ${result.targetEmployee.fullName} cleanly.${result.skippedCount > 0 ? ` (${result.skippedCount} skipped as already assigned.)` : ''}`;
+
+    return res.json({
+      message: msg,
+      ...result,
+    });
+  } catch (err: any) {
+    console.error('transferCustomersAdmin error:', err);
+    return res.status(err.status || 500).json({ error: err.message || 'Failed to transfer selected customers' });
+  }
+}
+
+export async function getCustomerTransferHistoryAdmin(req: AuthRequest, res: Response) {
+  try {
+    const { search, employeeId, buyerId, fromDate, toDate, limit = '200' } = req.query as Record<string, string>;
+    const where: any = {};
+
+    if (buyerId && buyerId !== 'ALL') {
+      where.buyerId = buyerId;
+    }
+    if (employeeId && employeeId !== 'ALL') {
+      where.OR = [{ employeeId }, { previousEmployeeId: employeeId }];
+    }
+    if (fromDate || toDate) {
+      where.assignedAt = {};
+      if (fromDate) {
+        const s = new Date(fromDate);
+        s.setHours(0, 0, 0, 0);
+        where.assignedAt.gte = s;
+      }
+      if (toDate) {
+        const e = new Date(toDate);
+        e.setHours(23, 59, 59, 999);
+        where.assignedAt.lte = e;
+      }
+    }
+
+    const rows = await prisma.buyerEmployeeAssignment.findMany({
+      where,
+      include: {
+        buyer: {
+          select: { id: true, buyerCode: true, businessName: true, contactPerson: true, mobile: true, area: true, city: true },
+        },
+        employee: {
+          select: { id: true, employeeId: true, fullName: true, phone: true },
+        },
+      },
+      orderBy: { assignedAt: 'desc' },
+      take: Math.min(500, Math.max(10, Number(limit) || 200)),
+    });
+
+    let records = rows.map((r) => ({
+      id: r.id,
+      buyerId: r.buyerId,
+      customerId: r.buyer?.buyerCode || r.buyerId,
+      customerName: r.buyer?.businessName || 'Customer',
+      contactPerson: r.buyer?.contactPerson || '',
+      mobile: r.buyer?.mobile || '',
+      area: r.buyer?.area || r.buyer?.city || '—',
+      previousEmployeeId: r.previousEmployeeId || null,
+      previousEmployeeName: r.previousEmployeeName || 'Unassigned',
+      previousEmployeeCode: r.previousEmployeeCode || null,
+      newEmployeeId: r.employeeId,
+      newEmployeeName: r.employee?.fullName || 'Unknown',
+      newEmployeeCode: r.employee?.employeeId || '',
+      transferredById: r.assignedById,
+      transferredByAdmin: r.assignedByName || 'Admin',
+      transferredAt: r.assignedAt,
+      unassignedAt: r.unassignedAt,
+      reason: r.reason || '—',
+      transferStatus: r.transferStatus || 'COMPLETED',
+      assignmentStatus: r.status,
+      isActive: r.isActive,
+    }));
+
+    if (search && search.trim()) {
+      const q = search.trim().toLowerCase();
+      records = records.filter(
+        (rec) =>
+          rec.customerId.toLowerCase().includes(q) ||
+          rec.customerName.toLowerCase().includes(q) ||
+          rec.area.toLowerCase().includes(q) ||
+          rec.previousEmployeeName.toLowerCase().includes(q) ||
+          rec.newEmployeeName.toLowerCase().includes(q) ||
+          rec.transferredByAdmin.toLowerCase().includes(q) ||
+          rec.reason.toLowerCase().includes(q)
+      );
+    }
+
+    return res.json({ history: records, total: records.length });
+  } catch (err: any) {
+    console.error('getCustomerTransferHistoryAdmin error:', err);
+    return res.status(500).json({ error: err.message || 'Failed to load transfer history' });
   }
 }
 

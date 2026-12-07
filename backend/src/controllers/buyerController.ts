@@ -1038,7 +1038,11 @@ export async function getAllBuyersAdmin(req: AuthRequest, res: Response) {
     const where: any = {};
     if (area && area !== 'ALL') where.area = String(area);
     if (status && status !== 'ALL') where.status = String(status).toUpperCase();
-    if (assignedEmployeeId && assignedEmployeeId !== 'ALL') where.assignedEmployeeId = String(assignedEmployeeId);
+    if (assignedEmployeeId === 'UNASSIGNED') {
+      where.assignedEmployeeId = null;
+    } else if (assignedEmployeeId && assignedEmployeeId !== 'ALL') {
+      where.assignedEmployeeId = String(assignedEmployeeId);
+    }
 
     const buyers = await prisma.buyerProfile.findMany({
       where,

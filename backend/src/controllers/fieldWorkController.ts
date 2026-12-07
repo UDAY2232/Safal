@@ -1791,8 +1791,8 @@ export async function getMyActiveFieldSession(req: AuthRequest, res: Response) {
         include: {
           area: true,
           gpsHistory: {
-            orderBy: { recordedAt: 'asc' },
-            take: 250,
+            orderBy: { recordedAt: 'desc' },
+            take: 300,
             select: { lat: true, lng: true, accuracy: true, speed: true, bearing: true, isInsideArea: true, recordedAt: true },
           },
         },
@@ -1814,7 +1814,7 @@ export async function getMyActiveFieldSession(req: AuthRequest, res: Response) {
         designation: emp.designation,
       },
       activeSession: activeSession
-        ? { ...activeSession, gpsHistory: cleanFieldBreadcrumbs(activeSession.gpsHistory) }
+        ? { ...activeSession, gpsHistory: cleanFieldBreadcrumbs([...(activeSession.gpsHistory || [])].reverse()) }
         : null,
       assignedAreas: assignments.map((a) => a.area),
     });
@@ -2069,25 +2069,36 @@ export async function pingFieldTracking(req: AuthRequest, res: Response) {
         ? calculateHaversineKm(session.currentLat, session.currentLng, nLat, nLng)
         : 0;
 
-    if (session.currentLat !== null && session.currentLng !== null && distFromPrevKm > 150) {
+    const nAcc = Number(accuracy) || 15;
+    const lastPingAgeMs = session.lastPingAt ? Math.max(1000, nowTime.getTime() - new Date(session.lastPingAt).getTime()) : Infinity;
+    const elapsedHours = lastPingAgeMs === Infinity ? Infinity : lastPingAgeMs / 3600000;
+
+    if (
+      session.currentLat !== null &&
+      session.currentLng !== null &&
+      distFromPrevKm > 150 &&
+      ((elapsedHours < 0.5 && distFromPrevKm / elapsedHours > 220) || (nAcc > 500 && elapsedHours < 2))
+    ) {
       return res.status(400).json({ error: 'GPS reading rejected due to abnormal jump' });
     }
 
-    const nAcc = Number(accuracy) || 15;
-    const lastPingAgeMs = session.lastPingAt ? nowTime.getTime() - new Date(session.lastPingAt).getTime() : Infinity;
     const prevAcc = Number(session.currentAccuracy || 20);
     if (
       session.currentLat !== null &&
       session.currentLng !== null &&
-      nAcc > 90 &&
-      distFromPrevKm < 0.35 &&
-      prevAcc <= 65 &&
-      lastPingAgeMs < 5 * 60 * 1000
+      nAcc > 180 &&
+      distFromPrevKm < 0.25 &&
+      prevAcc <= 50 &&
+      lastPingAgeMs < 90 * 1000
     ) {
+      const touched = await prisma.employeeFieldSession.update({
+        where: { id: session.id },
+        data: { lastPingAt: nowTime },
+      });
       return res.json({
         success: true,
         ignoredCoarseJump: true,
-        session,
+        session: touched,
       });
     }
 
@@ -2317,7 +2328,7 @@ export async function getActiveEmployeeFieldSessions(req: AuthRequest, res: Resp
           },
           area: true,
           gpsHistory: {
-            orderBy: { recordedAt: 'asc' },
+            orderBy: { recordedAt: 'desc' },
             take: 300,
             select: { lat: true, lng: true, speed: true, bearing: true, accuracy: true, isInsideArea: true, recordedAt: true },
           },
@@ -2378,7 +2389,7 @@ export async function getActiveEmployeeFieldSessions(req: AuthRequest, res: Resp
       return {
         ...s,
         assignedAreas: empAreas,
-        gpsHistory: cleanFieldBreadcrumbs(s.gpsHistory || []),
+        gpsHistory: cleanFieldBreadcrumbs([...(s.gpsHistory || [])].reverse()),
         todayVisitsCount: visitsCountByEmp.get(s.employeeId) || 0,
         lastPingAgeSeconds: lastPingAgeSec,
         isLiveNow,

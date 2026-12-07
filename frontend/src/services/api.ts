@@ -704,6 +704,12 @@ export const api = {
   getBuyerAssignmentsAdmin: () => request<any>('/sales-team/admin/assignments'),
   assignBuyerToEmployeeAdmin: (data: any) =>
     request<any>('/sales-team/admin/assignments', { method: 'POST', body: JSON.stringify(data) }),
+  transferCustomersAdmin: (data: { buyerIds: string[]; employeeId: string; reason?: string }) =>
+    request<any>('/sales-team/admin/transfers', { method: 'POST', body: JSON.stringify(data) }),
+  getCustomerTransferHistoryAdmin: (params?: Record<string, string>) => {
+    const qs = params ? '?' + new URLSearchParams(params).toString() : '';
+    return request<any>(`/sales-team/admin/transfers/history${qs}`);
+  },
   convertLeadToBuyerAdmin: (id: string, data: any = {}) =>
     request<any>(`/sales-team/admin/leads/${id}/convert-to-buyer`, {
       method: 'POST',

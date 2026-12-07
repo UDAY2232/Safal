@@ -24,12 +24,16 @@ import {
   Calendar,
   Image as ImageIcon,
   Upload,
+  ArrowRightLeft,
+  History,
 } from 'lucide-react';
 import { api } from '../services/api';
+import { useAuth } from '../context/AuthContext';
 import { ProofViewerModal } from '../components/ProofViewerModal';
 
 export type BuyerAdminSection =
   | 'All Buyers'
+  | 'Transfer History'
   | 'Add Buyer'
   | 'Buyer Accounts'
   | 'Buyer Transactions'
@@ -45,7 +49,8 @@ interface BuyerManagementAdminPageProps {
 }
 
 const SECTIONS: Array<{ key: BuyerAdminSection; label: string; icon: any }> = [
-  { key: 'All Buyers', label: 'All Buyers', icon: Users },
+  { key: 'All Buyers', label: 'All Customers (Buyers)', icon: Users },
+  { key: 'Transfer History', label: 'Transfer History', icon: History },
   { key: 'Add Buyer', label: 'Add Buyer', icon: UserPlus },
   { key: 'Buyer Accounts', label: 'Buyer Accounts', icon: ShieldCheck },
   { key: 'Buyer Transactions', label: 'Buyer Transactions', icon: ShoppingCart },
@@ -74,6 +79,8 @@ export const BuyerManagementAdminPage: React.FC<BuyerManagementAdminPageProps> =
   onNotify,
   initialSection = 'All Buyers',
 }) => {
+  const { user } = useAuth();
+  const isAdmin = user?.role === 'ADMIN';
   const [section, setSection] = useState<BuyerAdminSection>(initialSection);
   const [loading, setLoading] = useState(false);
 
@@ -99,12 +106,31 @@ export const BuyerManagementAdminPage: React.FC<BuyerManagementAdminPageProps> =
   const [buyerFilters, setBuyerFilters] = useState({
     search: '',
     area: 'ALL',
+    assignedEmployeeId: 'ALL',
     status: 'ALL',
     outstandingOnly: false,
     fromDate: '',
     toDate: '',
     sortBy: 'lastPurchaseDate',
     sortOrder: 'desc',
+  });
+
+  // Customer Transfer & Audit History State
+  const [selectedBuyerIds, setSelectedBuyerIds] = useState<string[]>([]);
+  const [transferModalBuyers, setTransferModalBuyers] = useState<any[] | null>(null);
+  const [transferForm, setTransferForm] = useState({
+    newEmployeeId: '',
+    reason: '',
+    confirmBulk: false,
+  });
+  const [transferring, setTransferring] = useState(false);
+  const [transferError, setTransferError] = useState('');
+  const [transferHistoryResp, setTransferHistoryResp] = useState<any>(null);
+  const [transferHistoryFilters, setTransferHistoryFilters] = useState({
+    search: '',
+    employeeId: 'ALL',
+    fromDate: '',
+    toDate: '',
   });
 
   // Filters for Transactions/Bills/Payments
@@ -215,6 +241,9 @@ export const BuyerManagementAdminPage: React.FC<BuyerManagementAdminPageProps> =
       };
       if (buyerFilters.search.trim()) params.search = buyerFilters.search.trim();
       if (buyerFilters.area !== 'ALL') params.area = buyerFilters.area;
+      if (buyerFilters.assignedEmployeeId && buyerFilters.assignedEmployeeId !== 'ALL') {
+        params.assignedEmployeeId = buyerFilters.assignedEmployeeId;
+      }
       if (buyerFilters.status !== 'ALL') params.status = buyerFilters.status;
       if (buyerFilters.outstandingOnly) params.outstandingOnly = 'true';
       if (buyerFilters.fromDate) params.fromDate = buyerFilters.fromDate;
@@ -230,9 +259,28 @@ export const BuyerManagementAdminPage: React.FC<BuyerManagementAdminPageProps> =
     }
   }, [buyerFilters]);
 
+  const loadTransferHistory = useCallback(async () => {
+    setLoading(true);
+    try {
+      const params: Record<string, string> = {};
+      if (transferHistoryFilters.search.trim()) params.search = transferHistoryFilters.search.trim();
+      if (transferHistoryFilters.employeeId !== 'ALL') params.employeeId = transferHistoryFilters.employeeId;
+      if (transferHistoryFilters.fromDate) params.fromDate = transferHistoryFilters.fromDate;
+      if (transferHistoryFilters.toDate) params.toDate = transferHistoryFilters.toDate;
+      const res = await api.getCustomerTransferHistoryAdmin(params);
+      setTransferHistoryResp(res);
+    } catch (err: any) {
+      if (err?.status !== 401) notifyRef.current(err.message || 'Failed to load transfer history');
+    } finally {
+      setLoading(false);
+    }
+  }, [transferHistoryFilters]);
+
   const loadSectionData = useCallback(async () => {
     if (section === 'All Buyers' || section === 'Buyer Accounts') {
       await loadBuyersList();
+    } else if (section === 'Transfer History') {
+      await loadTransferHistory();
     } else if (section === 'Add Buyer') {
       await loadEmployeesAndDir();
     } else if (section === 'Buyer Transactions') {
@@ -304,7 +352,7 @@ export const BuyerManagementAdminPage: React.FC<BuyerManagementAdminPageProps> =
         setLoading(false);
       }
     }
-  }, [section, loadBuyersList, loadEmployeesAndDir, txFilters, billFilters, payFilters, analyticsFilter]);
+  }, [section, loadBuyersList, loadTransferHistory, loadEmployeesAndDir, txFilters, billFilters, payFilters, analyticsFilter]);
 
   useEffect(() => {
     loadEmployeesAndDir();
@@ -312,6 +360,16 @@ export const BuyerManagementAdminPage: React.FC<BuyerManagementAdminPageProps> =
 
   useEffect(() => {
     loadSectionData();
+  }, [loadSectionData]);
+
+  useEffect(() => {
+    const onLiveSync = (e: any) => {
+      if (e?.detail?.type === 'BUYER_UPDATED') {
+        loadSectionData();
+      }
+    };
+    window.addEventListener('safal_live_sync', onLiveSync);
+    return () => window.removeEventListener('safal_live_sync', onLiveSync);
   }, [loadSectionData]);
 
   const openBuyerDetail = async (buyerId: string, dates = detailDateFilter) => {
@@ -641,6 +699,64 @@ export const BuyerManagementAdminPage: React.FC<BuyerManagementAdminPageProps> =
   };
 
   const allBuyersList = buyersResp?.buyers || buyerDirectory || [];
+  const activeSalesEmployees = (employees || []).filter((e: any) => e.status === 'ACTIVE');
+
+  const openTransferModal = (targets: any[]) => {
+    if (!isAdmin) {
+      onNotify('Only Admin can transfer customers between employees.');
+      return;
+    }
+    if (!targets || targets.length === 0) {
+      onNotify('Select at least one customer to transfer.');
+      return;
+    }
+    const currentSingleEmpId = targets.length === 1 ? targets[0]?.assignedEmployeeId : null;
+    const defaultNewEmp =
+      activeSalesEmployees.find((e: any) => e.id !== currentSingleEmpId)?.id ||
+      activeSalesEmployees[0]?.id ||
+      '';
+    setTransferError('');
+    setTransferForm({
+      newEmployeeId: defaultNewEmp,
+      reason: '',
+      confirmBulk: targets.length === 1,
+    });
+    setTransferModalBuyers(targets);
+  };
+
+  const handleConfirmCustomerTransfer = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!transferModalBuyers || transferModalBuyers.length === 0) return;
+    if (!transferForm.newEmployeeId) {
+      setTransferError('Please select the new Sales Employee.');
+      return;
+    }
+    if (transferModalBuyers.length > 1 && !transferForm.confirmBulk) {
+      setTransferError('Please confirm the bulk customer transfer checkbox before proceeding.');
+      return;
+    }
+
+    try {
+      setTransferring(true);
+      setTransferError('');
+      const res = await api.transferCustomersAdmin({
+        buyerIds: transferModalBuyers.map((b) => b.id),
+        employeeId: transferForm.newEmployeeId,
+        reason: transferForm.reason.trim() || undefined,
+      });
+      onNotify(res?.message || 'Customer transfer completed successfully!');
+      setTransferModalBuyers(null);
+      setSelectedBuyerIds([]);
+      await Promise.all([loadBuyersList(), loadTransferHistory()]);
+      if (detailBuyerId && transferModalBuyers.some((b) => b.id === detailBuyerId)) {
+        openBuyerDetail(detailBuyerId);
+      }
+    } catch (err: any) {
+      setTransferError(err.message || 'Failed to transfer selected customer(s)');
+    } finally {
+      setTransferring(false);
+    }
+  };
 
   return (
     <div className="space-y-5 pb-12">
@@ -722,14 +838,14 @@ export const BuyerManagementAdminPage: React.FC<BuyerManagementAdminPageProps> =
           </div>
 
           {/* Filters */}
-          <div className="bg-white border border-gray-200 rounded-xl p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 text-xs">
+          <div className="bg-white border border-gray-200 rounded-xl p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-7 gap-3 text-xs">
             <div className="lg:col-span-2">
-              <label className="block font-semibold text-gray-600 mb-1">Search Buyer / Mobile / Code</label>
+              <label className="block font-semibold text-gray-600 mb-1">Search Customer / Mobile / Code</label>
               <div className="relative">
                 <Search size={13} className="absolute left-2.5 top-2.5 text-gray-400" />
                 <input
                   type="text"
-                  placeholder="Name, BUYER-450, mobile, city..."
+                  placeholder="Name, BUY-001, mobile, city..."
                   value={buyerFilters.search}
                   onChange={(e) => setBuyerFilters({ ...buyerFilters, search: e.target.value })}
                   className="w-full border border-gray-300 rounded-lg pl-7 pr-2.5 py-1.5"
@@ -737,11 +853,30 @@ export const BuyerManagementAdminPage: React.FC<BuyerManagementAdminPageProps> =
               </div>
             </div>
             <div>
+              <label className="block font-semibold text-gray-600 mb-1">Assigned Sales Employee</label>
+              <select
+                value={buyerFilters.assignedEmployeeId}
+                onChange={(e) => {
+                  setSelectedBuyerIds([]);
+                  setBuyerFilters({ ...buyerFilters, assignedEmployeeId: e.target.value });
+                }}
+                className="w-full border border-gray-300 rounded-lg px-2.5 py-1.5 bg-white"
+              >
+                <option value="ALL">All Employees</option>
+                <option value="UNASSIGNED">Unassigned Customers Only</option>
+                {activeSalesEmployees.map((emp: any) => (
+                  <option key={emp.id} value={emp.id}>
+                    {emp.fullName} ({emp.employeeId})
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
               <label className="block font-semibold text-gray-600 mb-1">Area</label>
               <select
                 value={buyerFilters.area}
                 onChange={(e) => setBuyerFilters({ ...buyerFilters, area: e.target.value })}
-                className="w-full border border-gray-300 rounded-lg px-2.5 py-1.5"
+                className="w-full border border-gray-300 rounded-lg px-2.5 py-1.5 bg-white"
               >
                 <option value="ALL">All Areas</option>
                 {(buyersResp?.areas || []).map((a: string) => (
@@ -754,7 +889,7 @@ export const BuyerManagementAdminPage: React.FC<BuyerManagementAdminPageProps> =
               <select
                 value={buyerFilters.status}
                 onChange={(e) => setBuyerFilters({ ...buyerFilters, status: e.target.value })}
-                className="w-full border border-gray-300 rounded-lg px-2.5 py-1.5"
+                className="w-full border border-gray-300 rounded-lg px-2.5 py-1.5 bg-white"
               >
                 <option value="ALL">All</option>
                 <option value="ACTIVE">Active</option>
@@ -766,7 +901,7 @@ export const BuyerManagementAdminPage: React.FC<BuyerManagementAdminPageProps> =
               <select
                 value={buyerFilters.sortBy}
                 onChange={(e) => setBuyerFilters({ ...buyerFilters, sortBy: e.target.value })}
-                className="w-full border border-gray-300 rounded-lg px-2.5 py-1.5"
+                className="w-full border border-gray-300 rounded-lg px-2.5 py-1.5 bg-white"
               >
                 <option value="lastPurchaseDate">Last Purchase</option>
                 <option value="totalPurchases">Total Purchases</option>
@@ -787,15 +922,70 @@ export const BuyerManagementAdminPage: React.FC<BuyerManagementAdminPageProps> =
             </div>
           </div>
 
+          {/* Bulk Selection Toolbar */}
+          {isAdmin && selectedBuyerIds.length > 0 && (
+            <div className="bg-emerald-50 border-2 border-emerald-300 rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2 text-xs">
+                <span className="px-2.5 py-1 rounded-full bg-[#064D2B] text-white font-black">
+                  {selectedBuyerIds.length} Selected
+                </span>
+                <span className="font-bold text-emerald-950">
+                  Ready to transfer customer ownership to a new Sales Employee (invoices, dues &amp; area stay intact).
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setSelectedBuyerIds([])}
+                  className="px-3 py-1.5 rounded-lg border border-gray-300 bg-white hover:bg-gray-100 text-xs font-semibold text-gray-700 cursor-pointer"
+                >
+                  Clear Selection
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    openTransferModal(
+                      allBuyersList.filter((b: any) => selectedBuyerIds.includes(b.id))
+                    )
+                  }
+                  className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-[#064D2B] hover:bg-[#087A3E] text-white text-xs font-extrabold shadow-sm cursor-pointer"
+                >
+                  <ArrowRightLeft size={14} /> Transfer Selected Customers ({selectedBuyerIds.length})
+                </button>
+              </div>
+            </div>
+          )}
+
           {/* Buyers Table */}
           <div className="bg-white border border-gray-200 rounded-xl overflow-hidden">
             <div className="overflow-x-auto">
               <table className="w-full text-xs text-left">
                 <thead className="bg-[#064D2B] text-white font-semibold">
                   <tr>
-                    <th className="px-3 py-3">Buyer Name</th>
+                    {isAdmin && (
+                      <th className="px-3 py-3 w-9 text-center">
+                        <input
+                          type="checkbox"
+                          aria-label="Select all visible customers"
+                          checked={
+                            allBuyersList.length > 0 &&
+                            allBuyersList.every((b: any) => selectedBuyerIds.includes(b.id))
+                          }
+                          onChange={(e) => {
+                            if (e.target.checked) {
+                              setSelectedBuyerIds(allBuyersList.map((b: any) => b.id));
+                            } else {
+                              setSelectedBuyerIds([]);
+                            }
+                          }}
+                          className="rounded border-white/50 cursor-pointer"
+                        />
+                      </th>
+                    )}
+                    <th className="px-3 py-3">Customer Name</th>
                     <th className="px-3 py-3">Mobile</th>
                     <th className="px-3 py-3">Area</th>
+                    <th className="px-3 py-3">Assigned Sales Employee</th>
                     <th className="px-3 py-3 text-right">Total Purchases</th>
                     <th className="px-3 py-3 text-right">Total Paid</th>
                     <th className="px-3 py-3 text-right">Total Outstanding</th>
@@ -807,12 +997,31 @@ export const BuyerManagementAdminPage: React.FC<BuyerManagementAdminPageProps> =
                 </thead>
                 <tbody className="divide-y divide-gray-100">
                   {loading ? (
-                    <tr><td colSpan={10} className="px-4 py-8 text-center text-gray-500">Loading buyers...</td></tr>
+                    <tr><td colSpan={isAdmin ? 12 : 11} className="px-4 py-8 text-center text-gray-500">Loading customers...</td></tr>
                   ) : allBuyersList.length === 0 ? (
-                    <tr><td colSpan={10} className="px-4 py-8 text-center text-gray-500">No buyers match the current filter.</td></tr>
+                    <tr><td colSpan={isAdmin ? 12 : 11} className="px-4 py-8 text-center text-gray-500">No customers match the current filter.</td></tr>
                   ) : (
-                    allBuyersList.map((b: any) => (
-                      <tr key={b.id} className="hover:bg-gray-50">
+                    allBuyersList.map((b: any) => {
+                      const isSelected = selectedBuyerIds.includes(b.id);
+                      return (
+                      <tr key={b.id} className={isSelected ? 'bg-emerald-50/70' : 'hover:bg-gray-50'}>
+                        {isAdmin && (
+                          <td className="px-3 py-2.5 text-center">
+                            <input
+                              type="checkbox"
+                              aria-label={`Select ${b.businessName}`}
+                              checked={isSelected}
+                              onChange={(e) => {
+                                setSelectedBuyerIds((prev) =>
+                                  e.target.checked
+                                    ? Array.from(new Set([...prev, b.id]))
+                                    : prev.filter((id) => id !== b.id)
+                                );
+                              }}
+                              className="rounded border-gray-300 text-[#064D2B] cursor-pointer"
+                            />
+                          </td>
+                        )}
                         <td className="px-3 py-2.5">
                           <button
                             onClick={() => openBuyerDetail(b.id)}
@@ -824,6 +1033,18 @@ export const BuyerManagementAdminPage: React.FC<BuyerManagementAdminPageProps> =
                         </td>
                         <td className="px-3 py-2.5 font-medium text-gray-700">{b.mobile}</td>
                         <td className="px-3 py-2.5 text-gray-600">{b.area || b.city || '—'}</td>
+                        <td className="px-3 py-2.5">
+                          {b.assignedEmployee ? (
+                            <div>
+                              <span className="font-bold text-emerald-900 block">{b.assignedEmployee.fullName}</span>
+                              <span className="text-[10px] font-mono text-gray-500">{b.assignedEmployee.employeeId}</span>
+                            </div>
+                          ) : (
+                            <span className="px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-bold">
+                              Unassigned
+                            </span>
+                          )}
+                        </td>
                         <td className="px-3 py-2.5 text-right font-bold">{fmtCurrency(b.totalPurchases)}</td>
                         <td className="px-3 py-2.5 text-right text-emerald-700 font-semibold">{fmtCurrency(b.totalPaid)}</td>
                         <td className="px-3 py-2.5 text-right text-red-700 font-bold">{fmtCurrency(b.totalOutstanding)}</td>
@@ -836,6 +1057,16 @@ export const BuyerManagementAdminPage: React.FC<BuyerManagementAdminPageProps> =
                         </td>
                         <td className="px-3 py-2.5 text-center whitespace-nowrap">
                           <div className="inline-flex items-center gap-1">
+                            {isAdmin && (
+                              <button
+                                type="button"
+                                onClick={() => openTransferModal([b])}
+                                title="Transfer customer to another Sales Employee"
+                                className="inline-flex items-center gap-1 px-2 py-1 rounded border border-emerald-400 bg-emerald-50 hover:bg-[#064D2B] hover:text-white text-[#064D2B] font-bold text-[11px] transition cursor-pointer"
+                              >
+                                <ArrowRightLeft size={12} /> Transfer
+                              </button>
+                            )}
                             <button
                               onClick={() => openBuyerDetail(b.id)}
                               title="Full Buyer Detail View"
@@ -877,6 +1108,153 @@ export const BuyerManagementAdminPage: React.FC<BuyerManagementAdminPageProps> =
                               <IndianRupee size={13} />
                             </button>
                           </div>
+                        </td>
+                      </tr>
+                    )})
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 1B. TRANSFER HISTORY & AUDIT LOG VIEW */}
+      {section === 'Transfer History' && (
+        <div className="space-y-4">
+          <div className="bg-white border border-gray-200 rounded-xl p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 text-xs items-end">
+            <div className="lg:col-span-2">
+              <label className="block font-semibold text-gray-600 mb-1">Search Customer / Employee / Reason</label>
+              <div className="relative">
+                <Search size={13} className="absolute left-2.5 top-2.5 text-gray-400" />
+                <input
+                  type="text"
+                  placeholder="Customer code, business, previous/new employee..."
+                  value={transferHistoryFilters.search}
+                  onChange={(e) => setTransferHistoryFilters({ ...transferHistoryFilters, search: e.target.value })}
+                  className="w-full border border-gray-300 rounded-lg pl-7 pr-2.5 py-1.5"
+                />
+              </div>
+            </div>
+            <div>
+              <label className="block font-semibold text-gray-600 mb-1">Filter Employee</label>
+              <select
+                value={transferHistoryFilters.employeeId}
+                onChange={(e) => setTransferHistoryFilters({ ...transferHistoryFilters, employeeId: e.target.value })}
+                className="w-full border border-gray-300 rounded-lg px-2.5 py-1.5 bg-white"
+              >
+                <option value="ALL">All Employees</option>
+                {employees.map((emp: any) => (
+                  <option key={emp.id} value={emp.id}>
+                    {emp.fullName} ({emp.employeeId})
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block font-semibold text-gray-600 mb-1">From Date</label>
+              <input
+                type="date"
+                value={transferHistoryFilters.fromDate}
+                onChange={(e) => setTransferHistoryFilters({ ...transferHistoryFilters, fromDate: e.target.value })}
+                className="w-full border border-gray-300 rounded-lg px-2.5 py-1.5"
+              />
+            </div>
+            <div className="flex items-center gap-2">
+              <div className="flex-1">
+                <label className="block font-semibold text-gray-600 mb-1">To Date</label>
+                <input
+                  type="date"
+                  value={transferHistoryFilters.toDate}
+                  onChange={(e) => setTransferHistoryFilters({ ...transferHistoryFilters, toDate: e.target.value })}
+                  className="w-full border border-gray-300 rounded-lg px-2.5 py-1.5"
+                />
+              </div>
+              <button
+                type="button"
+                onClick={() =>
+                  exportCsv(
+                    `safal-customer-transfer-history-${new Date().toISOString().slice(0, 10)}.csv`,
+                    ['Date & Time', 'Customer ID', 'Customer Name', 'Area', 'Previous Employee', 'New Employee', 'Transferred By', 'Reason', 'Status'],
+                    (transferHistoryResp?.history || []).map((h: any) => [
+                      new Date(h.transferredAt).toLocaleString('en-IN'),
+                      h.customerId,
+                      h.customerName,
+                      h.area,
+                      `${h.previousEmployeeName}${h.previousEmployeeCode ? ` (${h.previousEmployeeCode})` : ''}`,
+                      `${h.newEmployeeName}${h.newEmployeeCode ? ` (${h.newEmployeeCode})` : ''}`,
+                      h.transferredByAdmin,
+                      h.reason,
+                      h.transferStatus,
+                    ])
+                  )
+                }
+                className="px-3 py-2 rounded-lg border border-gray-300 hover:bg-gray-50 font-semibold inline-flex items-center gap-1 cursor-pointer shrink-0"
+                title="Export Transfer Audit CSV"
+              >
+                <Download size={13} /> CSV
+              </button>
+            </div>
+          </div>
+
+          <div className="bg-white border border-gray-200 rounded-xl overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs text-left">
+                <thead className="bg-[#064D2B] text-white font-semibold">
+                  <tr>
+                    <th className="px-3 py-3">Transfer Date &amp; Time</th>
+                    <th className="px-3 py-3">Customer ID</th>
+                    <th className="px-3 py-3">Area</th>
+                    <th className="px-3 py-3">Previous Employee</th>
+                    <th className="px-3 py-3">New Employee</th>
+                    <th className="px-3 py-3">Transferred By Admin</th>
+                    <th className="px-3 py-3">Transfer Reason</th>
+                    <th className="px-3 py-3 text-center">Transfer Status</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-gray-100">
+                  {loading ? (
+                    <tr><td colSpan={8} className="px-4 py-8 text-center text-gray-500">Loading transfer audit history...</td></tr>
+                  ) : (transferHistoryResp?.history || []).length === 0 ? (
+                    <tr><td colSpan={8} className="px-4 py-8 text-center text-gray-500">No customer transfers recorded yet.</td></tr>
+                  ) : (
+                    (transferHistoryResp?.history || []).map((h: any) => (
+                      <tr key={h.id} className="hover:bg-gray-50">
+                        <td className="px-3 py-2.5 font-mono text-gray-700 whitespace-nowrap">
+                          {new Date(h.transferredAt).toLocaleString('en-IN')}
+                        </td>
+                        <td className="px-3 py-2.5">
+                          <button
+                            type="button"
+                            onClick={() => openBuyerDetail(h.buyerId)}
+                            className="font-bold text-[#064D2B] hover:underline text-left cursor-pointer"
+                          >
+                            {h.customerName}
+                          </button>
+                          <div className="text-[10px] font-mono text-gray-500">{h.customerId}</div>
+                        </td>
+                        <td className="px-3 py-2.5 text-gray-600">{h.area}</td>
+                        <td className="px-3 py-2.5 text-gray-700">
+                          <span className="font-semibold block">{h.previousEmployeeName}</span>
+                          {h.previousEmployeeCode && (
+                            <span className="text-[10px] font-mono text-gray-400">{h.previousEmployeeCode}</span>
+                          )}
+                        </td>
+                        <td className="px-3 py-2.5">
+                          <span className="font-bold text-emerald-900 block">{h.newEmployeeName}</span>
+                          {h.newEmployeeCode && (
+                            <span className="text-[10px] font-mono text-gray-500">{h.newEmployeeCode}</span>
+                          )}
+                        </td>
+                        <td className="px-3 py-2.5 font-semibold text-gray-800">{h.transferredByAdmin}</td>
+                        <td className="px-3 py-2.5 text-gray-600 max-w-xs">{h.reason}</td>
+                        <td className="px-3 py-2.5 text-center whitespace-nowrap">
+                          <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${badgeClass(h.transferStatus)}`}>
+                            {h.transferStatus}
+                          </span>
+                          <span className="block text-[9px] text-gray-500 mt-0.5 font-mono">
+                            {h.isActive ? 'Current Owner' : h.assignmentStatus}
+                          </span>
                         </td>
                       </tr>
                     ))
@@ -2826,6 +3204,158 @@ export const BuyerManagementAdminPage: React.FC<BuyerManagementAdminPageProps> =
               <button type="submit" disabled={submitting} className="px-4 py-1.5 rounded-lg bg-[#064D2B] text-white font-semibold cursor-pointer">
                 {submitting ? 'Recording...' : 'Record Payment'}
               </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* CUSTOMER TRANSFER MODAL (Single & Bulk) */}
+      {transferModalBuyers && transferModalBuyers.length > 0 && (
+        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <form
+            onSubmit={handleConfirmCustomerTransfer}
+            className="bg-white rounded-2xl max-w-lg w-full overflow-hidden shadow-2xl border border-emerald-200"
+          >
+            <div className="p-4 bg-[#064D2B] text-white flex items-center justify-between">
+              <h3 className="font-extrabold text-base flex items-center gap-2">
+                <ArrowRightLeft size={18} />
+                {transferModalBuyers.length === 1
+                  ? 'Transfer Customer to Sales Employee'
+                  : `Bulk Transfer ${transferModalBuyers.length} Customers`}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setTransferModalBuyers(null)}
+                className="p-1 rounded-full hover:bg-white/20 cursor-pointer"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4 text-xs">
+              {transferError && (
+                <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-800 font-semibold flex items-center gap-2">
+                  <AlertCircle size={15} className="shrink-0" />
+                  <span>{transferError}</span>
+                </div>
+              )}
+
+              {/* Selected Customer Summary */}
+              <div className="p-3 rounded-xl bg-gray-50 border border-gray-200 space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="font-bold text-gray-700 uppercase text-[10px]">
+                    Selected Customer(s)
+                  </span>
+                  <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-900 font-extrabold text-[10px]">
+                    {transferModalBuyers.length} customer{transferModalBuyers.length > 1 ? 's' : ''}
+                  </span>
+                </div>
+
+                <div className="max-h-32 overflow-y-auto space-y-1.5 pr-1">
+                  {transferModalBuyers.map((b: any) => (
+                    <div
+                      key={b.id}
+                      className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-white border border-gray-200"
+                    >
+                      <div className="min-w-0">
+                        <span className="font-bold text-gray-900 truncate block">{b.businessName}</span>
+                        <span className="text-[10px] font-mono text-gray-500">
+                          {b.buyerCode} · {b.area || b.city || 'No Area'}
+                        </span>
+                      </div>
+                      <span className="text-[10px] font-semibold text-gray-600 shrink-0">
+                        Current: {b.assignedEmployee ? `${b.assignedEmployee.fullName}` : 'Unassigned'}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="pt-1 border-t border-gray-200 flex items-center justify-between text-[11px]">
+                  <span className="text-gray-600 font-semibold">Current Assigned Employee:</span>
+                  <span className="font-bold text-gray-900">
+                    {(() => {
+                      const prevNames = Array.from(
+                        new Set(
+                          transferModalBuyers.map((b) =>
+                            b.assignedEmployee ? `${b.assignedEmployee.fullName} (${b.assignedEmployee.employeeId})` : 'Unassigned'
+                          )
+                        )
+                      );
+                      return prevNames.length === 1 ? prevNames[0] : `${prevNames.length} different assignees`;
+                    })()}
+                  </span>
+                </div>
+              </div>
+
+              {/* New Sales Employee Dropdown */}
+              <div>
+                <label className="block font-bold text-gray-700 mb-1">
+                  New Sales Employee <span className="text-rose-500">*</span>
+                </label>
+                <select
+                  required
+                  value={transferForm.newEmployeeId}
+                  onChange={(e) => setTransferForm({ ...transferForm, newEmployeeId: e.target.value })}
+                  className="w-full h-10 px-3 border border-gray-300 rounded-xl font-bold text-gray-900 bg-white focus:border-[#064D2B] focus:outline-none"
+                >
+                  <option value="">-- Select New Sales Employee --</option>
+                  {activeSalesEmployees.map((emp: any) => (
+                    <option key={emp.id} value={emp.id}>
+                      {emp.fullName} ({emp.employeeId}) · {emp.designation || emp.department || 'Sales'}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {/* Optional Reason */}
+              <div>
+                <label className="block font-bold text-gray-700 mb-1">Transfer Reason (Optional)</label>
+                <textarea
+                  rows={2}
+                  placeholder="e.g., Territory reassignment, employee leave coverage, portfolio rebalancing..."
+                  value={transferForm.reason}
+                  onChange={(e) => setTransferForm({ ...transferForm, reason: e.target.value })}
+                  className="w-full p-2.5 border border-gray-300 rounded-xl text-gray-900 focus:border-[#064D2B] focus:outline-none"
+                />
+              </div>
+
+              {/* Business Rules & Bulk Confirmation */}
+              <div className="p-3 rounded-xl bg-amber-50/70 border border-amber-200 text-[11px] text-amber-950 space-y-2">
+                <p>
+                  Existing <strong>purchase history, invoices, payments, outstanding dues, and customer area</strong> will remain intact and linked to the same customer record.
+                </p>
+                {transferModalBuyers.length > 1 && (
+                  <label className="flex items-start gap-2 font-bold cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={transferForm.confirmBulk}
+                      onChange={(e) => setTransferForm({ ...transferForm, confirmBulk: e.target.checked })}
+                      className="mt-0.5 rounded border-amber-400 text-[#064D2B]"
+                    />
+                    <span>
+                      Confirm bulk transfer of {transferModalBuyers.length} selected customers to the chosen Sales Employee.
+                    </span>
+                  </label>
+                )}
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2 border-t border-gray-100">
+                <button
+                  type="button"
+                  onClick={() => setTransferModalBuyers(null)}
+                  className="px-4 py-2 rounded-xl border border-gray-300 hover:bg-gray-50 font-bold text-gray-700 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={transferring}
+                  className="px-5 py-2 rounded-xl bg-[#064D2B] hover:bg-[#087A3E] text-white font-extrabold cursor-pointer disabled:opacity-50 inline-flex items-center gap-1.5"
+                >
+                  <CheckCircle2 size={14} />
+                  {transferring ? 'Transferring...' : 'Confirm Transfer'}
+                </button>
+              </div>
             </div>
           </form>
         </div>

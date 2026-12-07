@@ -1292,23 +1292,28 @@ model SalesLead {
 }
 
 model BuyerEmployeeAssignment {
-  id             String       @id @default(cuid())
-  buyerId        String
-  buyer          BuyerProfile @relation(fields: [buyerId], references: [id], onDelete: Cascade)
-  employeeId     String
-  employee       Employee     @relation(fields: [employeeId], references: [id], onDelete: Cascade)
-  assignedById   String?
-  assignedByName String?
-  assignedAt     DateTime     @default(now())
-  unassignedAt   DateTime?
-  isActive       Boolean      @default(true)
-  status         String       @default("ACTIVE") // ACTIVE, REASSIGNED, ENDED
-  reason         String?
-  createdAt      DateTime     @default(now())
-  updatedAt      DateTime     @updatedAt
+  id                   String       @id @default(cuid())
+  buyerId              String
+  buyer                BuyerProfile @relation(fields: [buyerId], references: [id], onDelete: Cascade)
+  employeeId           String
+  employee             Employee     @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  previousEmployeeId   String?
+  previousEmployeeName String?
+  previousEmployeeCode String?
+  assignedById         String?
+  assignedByName       String?
+  assignedAt           DateTime     @default(now())
+  unassignedAt         DateTime?
+  isActive             Boolean      @default(true)
+  status               String       @default("ACTIVE") // ACTIVE, REASSIGNED, ENDED
+  transferStatus       String       @default("COMPLETED") // COMPLETED, FAILED
+  reason               String?
+  createdAt            DateTime     @default(now())
+  updatedAt            DateTime     @updatedAt
 
   @@index([buyerId, isActive])
   @@index([employeeId, isActive])
+  @@index([assignedAt])
   @@map("buyer_employee_assignments")
 }
 

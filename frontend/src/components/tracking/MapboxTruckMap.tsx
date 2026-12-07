@@ -237,7 +237,7 @@ export const MapboxTruckMap: React.FC<MapboxTruckMapProps> = ({
         console.warn('[Mapbox] Style warning:', e);
         if (
           e.error &&
-          String(e.error.message || '').includes('401') &&
+          (String(e.error.message || '').includes('401') || String(e.error.message || '').includes('404')) &&
           DEFAULT_MAPBOX_STYLE !== 'mapbox://styles/mapbox/streets-v12'
         ) {
           map.setStyle('mapbox://styles/mapbox/streets-v12');
@@ -567,20 +567,24 @@ export const MapboxTruckMap: React.FC<MapboxTruckMapProps> = ({
             const existingRaf = markerAnimRef.current.get(trip.id);
             if (existingRaf) cancelAnimationFrame(existingRaf);
 
-            const startTime = performance.now();
-            const duration = 800;
-            const glide = (now: number) => {
-              const t = Math.min(1, (now - startTime) / duration);
-              const ease = 1 - Math.pow(1 - t, 3);
-              truckMarker?.setLngLat([
-                prevLng + (targetLng - prevLng) * ease,
-                prevLat + (targetLat - prevLat) * ease,
-              ]);
-              if (t < 1) {
-                markerAnimRef.current.set(trip.id, requestAnimationFrame(glide));
-              }
-            };
-            markerAnimRef.current.set(trip.id, requestAnimationFrame(glide));
+            if (typeof document !== 'undefined' && document.hidden) {
+              truckMarker.setLngLat([targetLng, targetLat]);
+            } else {
+              const startTime = performance.now();
+              const duration = 800;
+              const glide = (now: number) => {
+                const t = Math.min(1, (now - startTime) / duration);
+                const ease = 1 - Math.pow(1 - t, 3);
+                truckMarker?.setLngLat([
+                  prevLng + (targetLng - prevLng) * ease,
+                  prevLat + (targetLat - prevLat) * ease,
+                ]);
+                if (t < 1) {
+                  markerAnimRef.current.set(trip.id, requestAnimationFrame(glide));
+                }
+              };
+              markerAnimRef.current.set(trip.id, requestAnimationFrame(glide));
+            }
           }
         }
         bounds.extend([targetLng, targetLat]);
