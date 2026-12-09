@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   X,
   Download,
@@ -18,6 +18,7 @@ import {
   ChevronRight,
   Receipt,
   Clock,
+  Trash2,
 } from 'lucide-react';
 import { resolvePhotoUrl } from '../utils/imageUtils';
 import { PaymentProofItem } from '../types';
@@ -37,6 +38,9 @@ interface ProofViewerModalProps {
   approveLabel?: string;
   proofs?: PaymentProofItem[];
   onCloseOrder?: () => void;
+  canDelete?: boolean;
+  onDeleteProof?: (proof: PaymentProofItem) => Promise<void> | void;
+  isDeleting?: boolean;
 }
 
 export const ProofViewerModal: React.FC<ProofViewerModalProps> = ({
@@ -54,9 +58,14 @@ export const ProofViewerModal: React.FC<ProofViewerModalProps> = ({
   approveLabel,
   proofs,
   onCloseOrder,
+  canDelete = false,
+  onDeleteProof,
+  isDeleting = false,
 }) => {
   const [zoom, setZoom] = useState(1);
   const [loadError, setLoadError] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deletingLocal, setDeletingLocal] = useState(false);
 
   // Normalize all available proofs for this order
   const allProofs: PaymentProofItem[] = useMemo(() => {
@@ -116,6 +125,13 @@ export const ProofViewerModal: React.FC<ProofViewerModalProps> = ({
   const activeProof = allProofs[activeIndex] || allProofs[0];
   const activeUrl = activeProof?.url || proofUrl;
 
+  useEffect(() => {
+    if (allProofs.length > 0 && activeIndex >= allProofs.length) {
+      setActiveIndex(allProofs.length - 1);
+    }
+    setConfirmDelete(false);
+  }, [allProofs.length, activeIndex]);
+
   if (!activeUrl) return null;
 
   const isFullyPaid = pendingAmount !== undefined ? Number(pendingAmount) <= 0 : false;
@@ -138,7 +154,21 @@ export const ProofViewerModal: React.FC<ProofViewerModalProps> = ({
     setActiveIndex(idx);
     setZoom(1);
     setLoadError(false);
+    setConfirmDelete(false);
   };
+
+  const handleConfirmDelete = async () => {
+    if (!onDeleteProof || !activeProof) return;
+    try {
+      setDeletingLocal(true);
+      await onDeleteProof(activeProof);
+      setConfirmDelete(false);
+    } finally {
+      setDeletingLocal(false);
+    }
+  };
+
+  const busyDeleting = isDeleting || deletingLocal;
 
   const handlePrevProof = () => {
     if (activeIndex > 0) handleSelectProof(activeIndex - 1);
@@ -456,6 +486,31 @@ export const ProofViewerModal: React.FC<ProofViewerModalProps> = ({
         })()}
 
         {/* Modal Bottom Actions */}
+        {confirmDelete && canDelete && onDeleteProof && (
+          <div className="px-4 sm:px-6 py-2.5 bg-rose-50 border-t border-rose-200 flex flex-wrap items-center justify-between gap-2 text-xs flex-shrink-0">
+            <span className="font-bold text-rose-900">
+              Remove {allProofs.length > 1 ? `Slip #${activeIndex + 1}` : 'this payment proof'} permanently from {orderNumber}?
+            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={busyDeleting}
+                onClick={handleConfirmDelete}
+                className="px-3 py-1.5 bg-rose-600 hover:bg-rose-700 text-white rounded-lg font-bold inline-flex items-center gap-1 transition disabled:opacity-50 cursor-pointer"
+              >
+                <Trash2 size={13} /> {busyDeleting ? 'Deleting...' : 'Yes, Delete Proof'}
+              </button>
+              <button
+                type="button"
+                disabled={busyDeleting}
+                onClick={() => setConfirmDelete(false)}
+                className="px-3 py-1.5 bg-white hover:bg-gray-100 text-gray-700 border border-gray-300 rounded-lg font-bold transition cursor-pointer"
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        )}
         <div className="px-4 sm:px-6 py-3 bg-white border-t border-gray-200 flex flex-wrap items-center justify-between gap-2.5 flex-shrink-0">
           <div className="flex items-center gap-2">
             <a
@@ -467,6 +522,17 @@ export const ProofViewerModal: React.FC<ProofViewerModalProps> = ({
             >
               <Download size={14} /> Download Proof
             </a>
+            {canDelete && onDeleteProof && activeProof && (
+              <button
+                type="button"
+                disabled={busyDeleting}
+                onClick={() => setConfirmDelete(true)}
+                className="px-3.5 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-xl font-bold text-xs inline-flex items-center gap-1.5 transition disabled:opacity-50 cursor-pointer"
+                title="Delete wrong uploaded proof"
+              >
+                <Trash2 size={14} /> Delete Slip
+              </button>
+            )}
           </div>
 
           <div className="flex items-center gap-2">

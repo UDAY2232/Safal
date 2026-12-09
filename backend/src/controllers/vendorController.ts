@@ -12,6 +12,7 @@ import {
   resolveOrangeRateFromSetting,
 } from '../constants/vendorConstants.js';
 import { generateNextPONumber, extractPaymentProofs } from './purchaseOrderController.js';
+import { clearDashboardCache } from './adminController.js';
 import { generateNextTripNumber } from './trackingController.js';
 import { geocodeLocation } from '../services/mapboxService.js';
 import { enrichPOWithSettlementDetails, splitSafalCommission } from '../utils/settlementHelper.js';
@@ -2101,12 +2102,27 @@ export async function settleVendorBalance(req: AuthRequest, res: Response) {
       }
     }
 
+    let updatedCostNotes: string | undefined = existingFin?.costNotes || undefined;
+    if (hasCustomAdvance && Number.isFinite(parsedAdvanceAmount) && parsedAdvanceAmount >= 0) {
+      let costObj: any = {};
+      if (existingFin?.costNotes && typeof existingFin.costNotes === 'string' && existingFin.costNotes.trim().startsWith('{')) {
+        try {
+          costObj = JSON.parse(existingFin.costNotes);
+        } catch {}
+      }
+      costObj.advanceAmount = advanceAmount;
+      costObj.advanceDisbursed =
+        advanceAmount > 0 ? (costObj.advanceDisbursed ?? Boolean(po.paymentProofUrl || costObj.advanceProofUrl)) : false;
+      updatedCostNotes = JSON.stringify(costObj);
+    }
+
     const updated = await prisma.$transaction(async (tx) => {
       if (existingFin) {
         await tx.purchaseOrderFinancialRecord.update({
           where: { id: existingFin.id },
           data: {
             revenueNotes: JSON.stringify(settlementPayload),
+            ...(updatedCostNotes !== undefined ? { costNotes: updatedCostNotes } : {}),
             linkedRevenue: linkedRev,
             verifiedCost,
             allocatedTransportCost: transport,
@@ -2121,6 +2137,7 @@ export async function settleVendorBalance(req: AuthRequest, res: Response) {
             purchaseOrderId: po.id,
             financialStatus: finalStatus,
             revenueNotes: JSON.stringify(settlementPayload),
+            ...(updatedCostNotes !== undefined ? { costNotes: updatedCostNotes } : {}),
             linkedRevenue: linkedRev,
             verifiedCost,
             allocatedTransportCost: transport,
@@ -2198,6 +2215,7 @@ export async function settleVendorBalance(req: AuthRequest, res: Response) {
       ipAddress: req.ip,
     });
 
+    clearDashboardCache();
     notifyLiveSync({ type: 'BALANCE_SETTLED', entityId: po.id, role: 'ADMIN', metadata: { poNumber: po.poNumber } });
     return res.json({
       message: isFullySettled

@@ -2064,7 +2064,9 @@ export const PurchaseOrdersPage: React.FC<PurchaseOrdersPageProps> = ({
                                     ₹0 (Cleared ✓)
                                   </span>
                                   <span className="text-[10px] text-gray-500 font-semibold">
-                                    Full ₹{Number(order.grandTotal).toLocaleString('en-IN')} Settled
+                                    {(order as any).settlementDetails?.hasSettlementEntry && !isCD
+                                      ? `Net Settled: ₹${Number((order as any).settlementDetails.netVendorPayable ?? order.grandTotal).toLocaleString('en-IN')}`
+                                      : `Full ₹${Number(order.grandTotal).toLocaleString('en-IN')} Settled`}
                                   </span>
                                 </div>
                               )
@@ -2087,7 +2089,7 @@ export const PurchaseOrdersPage: React.FC<PurchaseOrdersPageProps> = ({
                                 </span>
                               </div>
                             )}
-                            {order.paymentProofUrl && (
+                            {(order.paymentProofUrl || (order.paymentProofs && order.paymentProofs.length > 0)) && (
                               <div className="mt-1 flex items-center justify-center">
                                 <button
                                   type="button"
@@ -2805,7 +2807,23 @@ export const PurchaseOrdersPage: React.FC<PurchaseOrdersPageProps> = ({
           pendingAmount={proofViewerOrder.pendingAmount}
           notes={proofViewerOrder.paymentProofNotes || ''}
           canApprove={(isAdmin || isAccountant) && proofViewerOrder.status !== 'CLOSED'}
+          canDelete={Boolean(isAdmin && proofViewerOrder.status !== 'REJECTED')}
           onClose={() => setProofViewerOrder(null)}
+          onDeleteProof={async (prf) => {
+            try {
+              const res = await api.deletePurchaseOrderProof(proofViewerOrder.id, { proofId: prf.id, proofUrl: prf.url });
+              const remaining = res.paymentProofs || res.purchaseOrder?.paymentProofs || [];
+              if (remaining.length === 0) {
+                setProofViewerOrder(null);
+              } else {
+                setProofViewerOrder(res.purchaseOrder);
+              }
+              onNotify(res.message || 'Payment proof removed successfully.');
+              loadOrders();
+            } catch (err: any) {
+              onNotify(err.message || 'Failed to delete payment proof');
+            }
+          }}
           onApprove={async () => {
             try {
               const total = Number(proofViewerOrder.grandTotal || 0);

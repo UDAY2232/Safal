@@ -189,10 +189,15 @@ export function enrichPOWithSettlementDetails(po: any): any {
       ? Number(storedSettlement.netVendorPayable)
       : (isVendorPO ? Math.max(0, totalSaleValue - totalDeductions) : totalSaleValue);
 
-  // If advance was set at 55% previously, upgrade to 70% as requested by user
-  const rawAdv = storedAdvance?.advanceAmount !== undefined ? Number(storedAdvance.advanceAmount) : Number(po.advanceAmount || 0);
-  const isOld55Percent = rawAdv > 0 && Math.abs(rawAdv - Math.round(grandTotal * 0.55)) <= 5;
-  const advanceAmount = rawAdv > 0 && !isOld55Percent ? rawAdv : autoAdvance;
+  // Preserve explicitly settled/edited advance (including 0); only apply legacy 55%->70% upgrade before manual settlement
+  const hasExplicitSettledAdv = storedSettlement?.advanceAlreadyPaid !== undefined;
+  const rawAdv = hasExplicitSettledAdv
+    ? Number(storedSettlement.advanceAlreadyPaid)
+    : (storedAdvance?.advanceAmount !== undefined ? Number(storedAdvance.advanceAmount) : Number(po.advanceAmount || 0));
+  const isOld55Percent = !hasExplicitSettledAdv && rawAdv > 0 && Math.abs(rawAdv - Math.round(grandTotal * 0.55)) <= 5;
+  const advanceAmount = hasExplicitSettledAdv
+    ? Math.max(0, rawAdv)
+    : (rawAdv > 0 && !isOld55Percent ? rawAdv : autoAdvance);
 
   // Collect all advance proof URLs (single or multiple)
   let advanceProofUrls: string[] = [];

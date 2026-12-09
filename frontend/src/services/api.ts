@@ -143,6 +143,11 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ notes }),
     }),
+  deletePurchaseOrderProof: (id: string, data: { proofUrl?: string; proofId?: string }) =>
+    request<any>(`/purchase-orders/${encodeURIComponent(id)}/proofs`, {
+      method: 'DELETE',
+      body: JSON.stringify(data),
+    }),
   updatePurchaseOrder: (id: string, data: any) => request<any>(`/purchase-orders/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(data) }),
   deletePurchaseOrder: (id: string) => request<any>(`/purchase-orders/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   createDuePurchaseOrder: (data: any) => {

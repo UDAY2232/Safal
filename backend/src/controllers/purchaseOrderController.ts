@@ -2942,5 +2942,213 @@ export async function getCDTransferHistory(req: AuthRequest, res: Response) {
   }
 }
 
+function normalizeProofUrlPath(rawUrl?: string | null): string {
+  if (!rawUrl) return '';
+  let val = String(rawUrl).trim();
+  const uploadsIdx = val.indexOf('/uploads/');
+  if (uploadsIdx >= 0) {
+    val = val.slice(uploadsIdx);
+  }
+  return val.replace(/^\/api(?=\/uploads\/)/i, '').toLowerCase();
+}
+
+export async function deletePurchaseOrderProof(req: AuthRequest, res: Response) {
+  try {
+    const { id } = req.params;
+    const rawProofUrl = (req.body?.proofUrl ?? req.query?.proofUrl ?? '') as string;
+    const rawProofId = (req.body?.proofId ?? req.query?.proofId ?? '') as string;
+
+    if (!rawProofUrl && !rawProofId) {
+      return res.status(400).json({ error: 'proofUrl or proofId is required to delete a payment proof.' });
+    }
+
+    const po = await prisma.purchaseOrder.findUnique({
+      where: { id },
+      include: {
+        supplier: true,
+        createdBy: true,
+        items: true,
+        financialRecord: true,
+        statusHistory: { orderBy: { createdAt: 'desc' } },
+      },
+    });
+
+    if (!po) {
+      return res.status(404).json({ error: 'Purchase Order not found' });
+    }
+
+    if (req.user?.role !== 'ADMIN') {
+      return res.status(403).json({ error: 'Only Admin can delete payment proofs.' });
+    }
+
+    const extracted = extractPaymentProofs(po);
+    const normReqUrl = normalizeProofUrlPath(rawProofUrl);
+    const matchedProof = extracted.find(
+      (p) =>
+        (rawProofId && p.id === rawProofId) ||
+        (normReqUrl && normalizeProofUrlPath(p.url) === normReqUrl)
+    );
+    const targetUrl = matchedProof?.url || rawProofUrl;
+    const normTarget = normalizeProofUrlPath(targetUrl);
+
+    const matchesTarget = (candidateUrl?: string | null, candidateId?: string | null) => {
+      if (rawProofId && candidateId && candidateId === rawProofId) return true;
+      if (normTarget && candidateUrl && normalizeProofUrlPath(candidateUrl) === normTarget) return true;
+      return false;
+    };
+
+    const updated = await prisma.$transaction(async (tx) => {
+      // 1. Update paymentProofNotes JSON proofs array
+      let nextPaymentProofNotes: string | null = po.paymentProofNotes || null;
+      const remainingUrls: string[] = [];
+
+      if (po.paymentProofNotes) {
+        try {
+          const parsed = JSON.parse(po.paymentProofNotes);
+          if (parsed && Array.isArray(parsed.proofs)) {
+            parsed.proofs = parsed.proofs.filter((item: any) => !matchesTarget(item?.url, item?.id));
+            for (const item of parsed.proofs) {
+              if (item?.url) remainingUrls.push(item.url);
+            }
+            nextPaymentProofNotes = JSON.stringify(parsed);
+          }
+        } catch {
+          // Plain text note, keep unless literally equal to URL
+        }
+      }
+
+      // 2. Clean matching [Proof Attached: ...] tags from statusHistory
+      for (const h of po.statusHistory || []) {
+        const comment = h.comment || '';
+        const proofMatch = comment.match(/\[Proof Attached:\s*([^\]]+)\]/i);
+        if (proofMatch && proofMatch[1]) {
+          const histUrl = proofMatch[1].trim();
+          if (matchesTarget(histUrl, `prf_hist_${h.id}`)) {
+            const cleanedComment = comment.replace(/\[Proof Attached:\s*[^\]]+\]/gi, '[Proof Removed]').trim();
+            await tx.purchaseOrderStatusHistory.update({
+              where: { id: h.id },
+              data: { comment: cleanedComment },
+            });
+          } else if (!remainingUrls.some((u) => normalizeProofUrlPath(u) === normalizeProofUrlPath(histUrl))) {
+            remainingUrls.push(histUrl);
+          }
+        }
+      }
+
+      // 3. Update financialRecord costNotes & revenueNotes proof arrays
+      if (po.financialRecord) {
+        let nextCostNotes = po.financialRecord.costNotes;
+        let nextRevenueNotes = po.financialRecord.revenueNotes;
+
+        if (nextCostNotes && typeof nextCostNotes === 'string' && nextCostNotes.trim().startsWith('{')) {
+          try {
+            const cn = JSON.parse(nextCostNotes);
+            if (Array.isArray(cn.advanceProofUrls)) {
+              cn.advanceProofUrls = cn.advanceProofUrls.filter((u: string) => !matchesTarget(u, null));
+            }
+            if (matchesTarget(cn.advanceProofUrl, null)) {
+              cn.advanceProofUrl = Array.isArray(cn.advanceProofUrls) && cn.advanceProofUrls.length > 0 ? cn.advanceProofUrls[0] : null;
+            }
+            for (const u of cn.advanceProofUrls || (cn.advanceProofUrl ? [cn.advanceProofUrl] : [])) {
+              if (u && !remainingUrls.some((r) => normalizeProofUrlPath(r) === normalizeProofUrlPath(u))) {
+                remainingUrls.push(u);
+              }
+            }
+            nextCostNotes = JSON.stringify(cn);
+          } catch {}
+        }
+
+        if (nextRevenueNotes && typeof nextRevenueNotes === 'string' && nextRevenueNotes.trim().startsWith('{')) {
+          try {
+            const rn = JSON.parse(nextRevenueNotes);
+            if (Array.isArray(rn.finalSettlementProofUrls)) {
+              rn.finalSettlementProofUrls = rn.finalSettlementProofUrls.filter((u: string) => !matchesTarget(u, null));
+            }
+            if (matchesTarget(rn.finalSettlementProofUrl, null)) {
+              rn.finalSettlementProofUrl =
+                Array.isArray(rn.finalSettlementProofUrls) && rn.finalSettlementProofUrls.length > 0
+                  ? rn.finalSettlementProofUrls[0]
+                  : null;
+            }
+            rn.hasSafalSettlementImages = Boolean(
+              (Array.isArray(rn.finalSettlementProofUrls) && rn.finalSettlementProofUrls.length > 0) ||
+              rn.finalSettlementProofUrl
+            );
+            for (const u of rn.finalSettlementProofUrls || (rn.finalSettlementProofUrl ? [rn.finalSettlementProofUrl] : [])) {
+              if (u && !remainingUrls.some((r) => normalizeProofUrlPath(r) === normalizeProofUrlPath(u))) {
+                remainingUrls.push(u);
+              }
+            }
+            nextRevenueNotes = JSON.stringify(rn);
+          } catch {}
+        }
+
+        await tx.purchaseOrderFinancialRecord.update({
+          where: { id: po.financialRecord.id },
+          data: {
+            costNotes: nextCostNotes,
+            revenueNotes: nextRevenueNotes,
+          },
+        });
+      }
+
+      // 4. Recompute primary paymentProofUrl from remaining proofs (null if none left)
+      const nextPrimaryUrl =
+        po.paymentProofUrl && !matchesTarget(po.paymentProofUrl, 'prf_single') && !matchesTarget(po.paymentProofUrl, `prf_main_${po.id}`)
+          ? po.paymentProofUrl
+          : (remainingUrls[0] || null);
+
+      return await tx.purchaseOrder.update({
+        where: { id: po.id },
+        data: {
+          paymentProofUrl: nextPrimaryUrl,
+          paymentProofNotes: nextPaymentProofNotes,
+          statusHistory: {
+            create: {
+              status: po.status,
+              changedById: req.user!.id,
+              comment: `Payment proof removed by ${req.user?.name || 'Admin'} (${matchedProof?.notes || targetUrl || rawProofId})`,
+            },
+          },
+        },
+        include: {
+          supplier: true,
+          createdBy: true,
+          vendorProfile: true,
+          items: true,
+          financialRecord: true,
+          statusHistory: { orderBy: { createdAt: 'desc' } },
+        },
+      });
+    });
+
+    clearDashboardCache();
+
+    await createAuditLog({
+      userId: req.user!.id,
+      userName: req.user!.name,
+      userRole: req.user!.role,
+      action: 'DELETE_PAYMENT_PROOF',
+      entityType: 'PURCHASE_ORDER',
+      entityId: po.id,
+      details: `Removed payment proof (${targetUrl || rawProofId}) from ${po.poNumber}`,
+      ipAddress: req.ip,
+    });
+
+    notifyLiveSync({ type: 'PAYMENT_PROOF_DELETED', entityId: po.id, role: 'ADMIN', metadata: { poNumber: po.poNumber } });
+
+    const enriched = enrichPOWithSettlementDetails(updated);
+    const paymentProofs = extractPaymentProofs(updated);
+    return res.json({
+      message: `Payment proof removed from ${po.poNumber}.`,
+      purchaseOrder: { ...enriched, paymentProofs },
+      paymentProofs,
+    });
+  } catch (error: any) {
+    console.error('Error in deletePurchaseOrderProof:', error);
+    return res.status(500).json({ error: error.message || 'Failed to delete payment proof' });
+  }
+}
+
 
 

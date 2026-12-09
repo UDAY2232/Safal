@@ -168,6 +168,7 @@ export const VendorsAdminPage: React.FC<VendorsAdminPageProps> = ({
   const [settlementProofPreview, setSettlementProofPreview] = useState<string | null>(null);
   const [settlementSlips, setSettlementSlips] = useState<SlipAttachment[]>([]);
   const [proofViewerTarget, setProofViewerTarget] = useState<{
+    poId?: string;
     poNumber: string;
     supplierName?: string;
     proofs: PaymentProofItem[];
@@ -2188,29 +2189,23 @@ export const VendorsAdminPage: React.FC<VendorsAdminPageProps> = ({
                                           <button
                                             type="button"
                                             onClick={() => {
-                                              if (proofs.length === 1) {
-                                                setPreviewDoc({
-                                                  url: resolvePhotoUrl(proofs[0]),
-                                                  title: `${poCode} - Advance Payment Receipt (${settle.advancePayingHub || hub})`,
-                                                });
-                                              } else {
-                                                setProofViewerTarget({
-                                                  poNumber: poCode,
-                                                  supplierName: vendorName,
-                                                  primaryUrl: proofs[0],
-                                                  proofs: proofs.map((u: string, idx: number) => ({
-                                                    id: `adv_slip_${idx}`,
-                                                    url: resolvePhotoUrl(u),
-                                                    amount: idx === 0 ? settle.advanceAmount : 0,
-                                                    paymentMode: settle.advancePaymentMode || 'Bank Transfer (RTGS / NEFT)',
-                                                    reference: settle.advancePaymentUtr || 'N/A',
-                                                    notes: `Advance Payment Slip #${idx + 1}`,
-                                                    submittedBy: settle.advanceDisbursedBy || 'Safal Hub Accounts',
-                                                    submittedAt: settle.advanceDisbursedAt || new Date().toISOString(),
-                                                    verified: true,
-                                                  })),
-                                                });
-                                              }
+                                              setProofViewerTarget({
+                                                poId: op.id,
+                                                poNumber: poCode,
+                                                supplierName: vendorName,
+                                                primaryUrl: proofs[0],
+                                                proofs: proofs.map((u: string, idx: number) => ({
+                                                  id: `adv_slip_${idx}`,
+                                                  url: resolvePhotoUrl(u),
+                                                  amount: idx === 0 ? settle.advanceAmount : 0,
+                                                  paymentMode: settle.advancePaymentMode || 'Bank Transfer (RTGS / NEFT)',
+                                                  reference: settle.advancePaymentUtr || 'N/A',
+                                                  notes: `Advance Payment Slip #${idx + 1}`,
+                                                  submittedBy: settle.advanceDisbursedBy || 'Safal Hub Accounts',
+                                                  submittedAt: settle.advanceDisbursedAt || new Date().toISOString(),
+                                                  verified: true,
+                                                })),
+                                              });
                                             }}
                                             className="px-1.5 py-0.5 rounded bg-emerald-100 hover:bg-emerald-200 text-emerald-900 text-[9px] font-extrabold inline-flex items-center gap-0.5 cursor-pointer shadow-2xs"
                                             title="View Advance Bank Receipt Slip(s)"
@@ -2283,29 +2278,23 @@ export const VendorsAdminPage: React.FC<VendorsAdminPageProps> = ({
                                     <button
                                       type="button"
                                       onClick={() => {
-                                        if (settleProofs.length === 1) {
-                                          setPreviewDoc({
-                                            url: settleProofs[0],
-                                            title: `${poCode} - Final Mandi Settlement Receipt (${settle.finalSettlingHub || hub})`,
-                                          });
-                                        } else {
-                                          setProofViewerTarget({
-                                            poNumber: poCode,
-                                            supplierName: vendorName,
-                                            primaryUrl: settleProofs[0],
-                                            proofs: settleProofs.map((u: string, idx: number) => ({
-                                              id: `settle_slip_${idx}`,
-                                              url: resolvePhotoUrl(u),
-                                              amount: idx === 0 ? settle.finalBalancePaid : 0,
-                                              paymentMode: settle.finalPaymentMode || 'Bank Transfer (RTGS / NEFT)',
-                                              reference: settle.finalPaymentUtr || 'N/A',
-                                              notes: `Final Settlement Slip #${idx + 1}`,
-                                              submittedBy: settle.settledBy || 'Safal Admin',
-                                              submittedAt: settle.settledAt || new Date().toISOString(),
-                                              verified: true,
-                                            })),
-                                          });
-                                        }
+                                        setProofViewerTarget({
+                                          poId: op.id,
+                                          poNumber: poCode,
+                                          supplierName: vendorName,
+                                          primaryUrl: settleProofs[0],
+                                          proofs: settleProofs.map((u: string, idx: number) => ({
+                                            id: `settle_slip_${idx}`,
+                                            url: resolvePhotoUrl(u),
+                                            amount: idx === 0 ? settle.finalBalancePaid : 0,
+                                            paymentMode: settle.finalPaymentMode || 'Bank Transfer (RTGS / NEFT)',
+                                            reference: settle.finalPaymentUtr || 'N/A',
+                                            notes: `Final Settlement Slip #${idx + 1}`,
+                                            submittedBy: settle.settledBy || 'Safal Admin',
+                                            submittedAt: settle.settledAt || new Date().toISOString(),
+                                            verified: true,
+                                          })),
+                                        });
                                       }}
                                       className="text-[9px] font-bold text-blue-700 hover:underline inline-flex items-center gap-0.5 mt-0.5 cursor-pointer"
                                     >
@@ -5850,7 +5839,28 @@ export const VendorsAdminPage: React.FC<VendorsAdminPageProps> = ({
           orderNumber={proofViewerTarget.poNumber}
           supplierName={proofViewerTarget.supplierName}
           proofs={proofViewerTarget.proofs}
+          canDelete={Boolean(proofViewerTarget.poId && user?.role === 'ADMIN')}
           onClose={() => setProofViewerTarget(null)}
+          onDeleteProof={async (prf) => {
+            if (!proofViewerTarget.poId) return;
+            try {
+              const res = await api.deletePurchaseOrderProof(proofViewerTarget.poId, { proofId: prf.id, proofUrl: prf.url });
+              const remainingProofs = proofViewerTarget.proofs.filter((item) => item.id !== prf.id && item.url !== prf.url);
+              if (remainingProofs.length === 0) {
+                setProofViewerTarget(null);
+              } else {
+                setProofViewerTarget({
+                  ...proofViewerTarget,
+                  primaryUrl: remainingProofs[0]?.url,
+                  proofs: remainingProofs,
+                });
+              }
+              onNotify(res.message || 'Payment proof removed successfully.');
+              await loadVendorsAndOperations();
+            } catch (err: any) {
+              onNotify(err.message || 'Failed to delete payment proof');
+            }
+          }}
         />
       )}
     </div>

@@ -17,6 +17,7 @@ import {
   updatePurchaseOrder,
   transferCDResponsibility,
   getCDTransferHistory,
+  deletePurchaseOrderProof,
 } from '../controllers/purchaseOrderController.js';
 import { authenticateToken } from '../middleware/auth.js';
 import { requireRole } from '../middleware/rbac.js';
@@ -34,6 +35,7 @@ router.get('/:id(*)/pdf', requireRole('ADMIN', 'ACCOUNTANT', 'EMPLOYEE', 'SALES_
 router.get('/:id(*)', requireRole('ADMIN', 'ACCOUNTANT', 'EMPLOYEE', 'SALES_EMPLOYEE', 'VENDOR'), getPurchaseOrderById);
 router.put('/:id/closed-edit', requireRole('ADMIN'), editClosedPurchaseOrder);
 router.post('/:id/closed-edit', requireRole('ADMIN'), editClosedPurchaseOrder);
+router.delete('/:id/proofs', requireRole('ADMIN'), deletePurchaseOrderProof);
 router.put('/:id(*)', requireRole('ADMIN', 'ACCOUNTANT', 'EMPLOYEE'), updatePurchaseOrder);
 router.delete('/:id(*)', requireRole('ADMIN'), deletePurchaseOrder);
 

@@ -547,7 +547,11 @@ export const PODetailModal: React.FC<PODetailModalProps> = ({
   ) => {
     const deductions = apmcVal + safalVal + transVal + insVal + otherVal;
     const netPay = Math.max(0, saleVal - deductions);
-    const defaultAdv = adv > 0 ? adv : (isVendorPO ? Math.round(grandTotal * 0.70) : 0);
+    const settledAdv = (order as any).settlementDetails?.advanceAlreadyPaid;
+    const defaultAdv =
+      settledAdv !== undefined
+        ? Number(settledAdv)
+        : (adv > 0 ? adv : (isVendorPO ? Math.round(grandTotal * 0.70) : 0));
     const paidAdv =
       advVal !== undefined
         ? Math.max(0, advVal)
@@ -818,10 +822,23 @@ export const PODetailModal: React.FC<PODetailModalProps> = ({
     }
   };
 
+  const [liveProofData, setLiveProofData] = useState<{
+    paymentProofUrl: string | null;
+    paymentProofNotes: string | null;
+    paymentProofs: PaymentProofItem[];
+  } | null>(null);
+
+  useEffect(() => {
+    setLiveProofData(null);
+  }, [order.id, order.paymentProofUrl, order.paymentProofNotes]);
+
+  const effectiveProofUrl = liveProofData ? liveProofData.paymentProofUrl : order.paymentProofUrl;
+  const effectiveProofNotes = liveProofData ? (liveProofData.paymentProofNotes || '') : (order.paymentProofNotes || '');
+
   // Collect all available payment proofs from order, paymentProofNotes JSON, and settlementDetails
   const orderProofs: PaymentProofItem[] = useMemo(() => {
-    return extractAllProofItems(order);
-  }, [order]);
+    return liveProofData ? liveProofData.paymentProofs : extractAllProofItems(order);
+  }, [order, liveProofData]);
 
   return (
     <div className="modal-backdrop">
@@ -865,7 +882,7 @@ export const PODetailModal: React.FC<PODetailModalProps> = ({
         {/* Scrollable Body */}
         <div className="overflow-y-auto flex-1 py-4 pr-1 space-y-4 text-xs">
           {/* Payment Proof Review Banner */}
-          {(order.paymentProofUrl || orderProofs.length > 0) && (
+          {(effectiveProofUrl || orderProofs.length > 0) && (
             <div className="p-3.5 bg-emerald-50 border border-emerald-300 rounded-xl flex flex-col sm:flex-row items-center justify-between gap-3 shadow-xs">
               <div
                 onClick={() => setShowProofViewer(true)}
@@ -2331,7 +2348,7 @@ export const PODetailModal: React.FC<PODetailModalProps> = ({
                     <div className="flex items-center justify-between py-1 text-gray-700">
                       <div className="flex items-center gap-1.5 flex-wrap">
                         <span>Advance Disbursed ({order.orderPersonPlace || 'Warangal Hub'})</span>
-                        {(order.paymentProofUrl || orderProofs.length > 0) && (
+                        {(effectiveProofUrl || orderProofs.length > 0) && (
                           <button
                             type="button"
                             onClick={() => setShowProofViewer(true)}
@@ -2342,7 +2359,13 @@ export const PODetailModal: React.FC<PODetailModalProps> = ({
                         )}
                       </div>
                       <strong className="font-mono text-emerald-800 font-bold">
-                        ₹{Number(order.advanceAmount || Math.round(grandTotal * 0.70)).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                        ₹{Number(
+                          settle?.advanceAlreadyPaid ??
+                            settle?.advanceAmount ??
+                            (order.advanceAmount !== undefined && order.advanceAmount !== null
+                              ? order.advanceAmount
+                              : Math.round(grandTotal * 0.70))
+                        ).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
                       </strong>
                     </div>
 
@@ -2366,7 +2389,7 @@ export const PODetailModal: React.FC<PODetailModalProps> = ({
                                 ? 'Final Balance Due Pending'
                                 : 'Pending Safal Settlement & PO Closure'}
                             </strong>
-                            {(settle?.finalSettlementProofUrl || (isFullyCleared && (order.paymentProofUrl || orderProofs.length > 0))) && (
+                            {(settle?.finalSettlementProofUrl || (isFullyCleared && (effectiveProofUrl || orderProofs.length > 0))) && (
                               <button
                                 type="button"
                                 onClick={() => setShowProofViewer(true)}
@@ -3709,17 +3732,36 @@ export const PODetailModal: React.FC<PODetailModalProps> = ({
       })()}
 
       {/* Payment Proof Viewer Modal */}
-      {showProofViewer && (order.paymentProofUrl || orderProofs.length > 0) && (
+      {showProofViewer && (effectiveProofUrl || orderProofs.length > 0) && (
         <ProofViewerModal
-          proofUrl={order.paymentProofUrl || orderProofs[0]?.url || null}
+          proofUrl={effectiveProofUrl || orderProofs[0]?.url || null}
           proofs={orderProofs}
           orderNumber={order.poNumber}
           supplierName={order.supplierName || order.supplier?.name}
           amount={order.grandTotal}
           pendingAmount={order.pendingAmount}
-          notes={order.paymentProofNotes || ''}
+          notes={effectiveProofNotes}
           canApprove={(isAdmin || isAccountant) && order.status !== 'CLOSED'}
+          canDelete={Boolean(isAdmin && !isRejected)}
           onClose={() => setShowProofViewer(false)}
+          onDeleteProof={async (prf) => {
+            try {
+              const res = await api.deletePurchaseOrderProof(order.id, { proofId: prf.id, proofUrl: prf.url });
+              const remaining: PaymentProofItem[] = res.paymentProofs || res.purchaseOrder?.paymentProofs || [];
+              setLiveProofData({
+                paymentProofUrl: res.purchaseOrder?.paymentProofUrl ?? null,
+                paymentProofNotes: res.purchaseOrder?.paymentProofNotes ?? null,
+                paymentProofs: remaining,
+              });
+              if (remaining.length === 0) {
+                setShowProofViewer(false);
+              }
+              onNotify(res.message || 'Payment proof removed successfully.');
+              onRefresh();
+            } catch (err: any) {
+              onNotify(err.message || 'Failed to delete payment proof');
+            }
+          }}
           onApprove={async () => {
             try {
               setIsProcessing(true);
