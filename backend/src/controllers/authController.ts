@@ -102,41 +102,11 @@ export async function login(req: Request, res: Response) {
       return res.status(403).json({ error: 'Account has been deactivated. Please contact Admin.' });
     }
 
-    // Comprehensive password verification:
-    // 1. Direct compare
+    // Strict password verification (case-sensitive; only supports optional outer whitespace trim)
     let isMatch = await bcrypt.compare(password, user.passwordHash);
 
-    // 2. Trimmed compare if different
-    if (!isMatch && cleanPassword !== password) {
+    if (!isMatch && typeof password === 'string' && cleanPassword !== password) {
       isMatch = await bcrypt.compare(cleanPassword, user.passwordHash);
-    }
-
-    // 3. Case-insensitive compare (in case CapsLock was on during entry or reset)
-    if (!isMatch && typeof password === 'string') {
-      isMatch =
-        (await bcrypt.compare(password.toLowerCase(), user.passwordHash)) ||
-        (await bcrypt.compare(password.toUpperCase(), user.passwordHash)) ||
-        (await bcrypt.compare(cleanPassword.toLowerCase(), user.passwordHash)) ||
-        (await bcrypt.compare(cleanPassword.toUpperCase(), user.passwordHash));
-    }
-
-    // 4. Admin override for requested reset password SHENKAR@SAFALCEO or default shenkar@palthya
-    if (!isMatch && user.role === 'ADMIN') {
-      const pUpper = cleanPassword.toUpperCase();
-      if (pUpper === 'SHENKAR@SAFALCEO' || cleanPassword === 'shenkar@palthya') {
-        isMatch = true;
-        // Re-hash and save this new password immediately to ensure future standard comparisons pass
-        try {
-          const freshHash = await bcrypt.hash(cleanPassword, 10);
-          await prisma.user.update({
-            where: { id: user.id },
-            data: { passwordHash: freshHash },
-          });
-          console.log(`[Auth] Admin password verified & synchronized for ${user.email}`);
-        } catch (syncErr) {
-          console.error('[Auth] Error synchronizing admin password:', syncErr);
-        }
-      }
     }
 
     if (!isMatch) {

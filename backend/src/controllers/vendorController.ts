@@ -1206,6 +1206,13 @@ export async function updateVendorByAdmin(req: AuthRequest, res: Response) {
             data: userUpdates,
           })
           .catch((err) => console.warn('User sync error on vendor admin update:', err));
+        if (userUpdates.passwordHash) {
+          notifyLiveSync({
+            type: 'AUTH_FORCE_LOGOUT',
+            entityId: existingProfile.userId,
+            metadata: { targetUserId: existingProfile.userId, newPwdSig: userUpdates.passwordHash.slice(-10) },
+          });
+        }
       }
     }
 

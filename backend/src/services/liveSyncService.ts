@@ -64,7 +64,7 @@ export function handleSSEConnection(req: Request, res: Response) {
       const secret = process.env.JWT_SECRET || 'safal-enterprise-jwt-super-secret-key-2026';
       const decoded = jwt.verify(token, secret) as any;
       userRole = decoded.role || userRole;
-      userId = decoded.id || userId;
+      userId = decoded.userId || decoded.id || userId;
     } catch {
       // Ignore invalid token, still allow connection for broadcast
     }

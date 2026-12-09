@@ -15,9 +15,6 @@ export async function ensureAccountantSeed(): Promise<void> {
   const name = 'Uday Chirra';
 
   try {
-    const passwordHash = await bcrypt.hash(rawPassword, 10);
-
-    // 1. Check or Upsert User
     let user = await prisma.user.findUnique({
       where: { email },
       include: {
@@ -27,6 +24,7 @@ export async function ensureAccountantSeed(): Promise<void> {
     });
 
     if (!user) {
+      const passwordHash = await bcrypt.hash(rawPassword, 10);
       user = await prisma.user.create({
         data: {
           email,
@@ -44,13 +42,11 @@ export async function ensureAccountantSeed(): Promise<void> {
       });
       console.log(`[Accountant Seed] Created accountant user: ${email} (ID: ${user.id})`);
     } else {
-      // Ensure credentials and role are fresh and active
+      // Preserve existing passwordHash so password resets are never overwritten on restart
       user = await prisma.user.update({
         where: { id: user.id },
         data: {
-          passwordHash,
           role: 'ACCOUNTANT',
-          isActive: true,
           designation: 'Senior Accountant',
           department: 'Accounts & Finance',
         },
@@ -59,7 +55,7 @@ export async function ensureAccountantSeed(): Promise<void> {
           employee: true,
         },
       });
-      console.log(`[Accountant Seed] Updated accountant credentials for ${email}`);
+      console.log(`[Accountant Seed] Verified accountant profile for ${email} (password preserved)`);
     }
 
     // 2. Ensure AccountantProfile exists with full operational capabilities
@@ -140,7 +136,7 @@ export async function ensureAccountantSeed(): Promise<void> {
       console.log(`[Accountant Seed] Synced Employee profile ${existingEmployee.employeeId} with user`);
     }
 
-    console.log(`[Accountant Seed] Setup complete for ${email} (Password: ${rawPassword})`);
+    console.log(`[Accountant Seed] Setup verified for ${email}`);
   } catch (error) {
     console.error('[Accountant Seed] Error seeding accountant account:', error);
   }

@@ -1548,6 +1548,14 @@ export async function updateBuyerAdmin(req: AuthRequest, res: Response) {
 
     notifyLiveSync({ type: 'BUYER_UPDATED', entityId: updated.id });
 
+    if (nextPasswordHash) {
+      notifyLiveSync({
+        type: 'AUTH_FORCE_LOGOUT',
+        entityId: existing.userId,
+        metadata: { targetUserId: existing.userId, newPwdSig: nextPasswordHash.slice(-10) },
+      });
+    }
+
     return res.json({
       message: 'Buyer details updated successfully',
       buyer: finalUpdated || updated,
@@ -1619,6 +1627,12 @@ export async function resetBuyerPasswordAdmin(req: AuthRequest, res: Response) {
     await prisma.user.update({
       where: { id: existing.userId },
       data: { passwordHash },
+    });
+
+    notifyLiveSync({
+      type: 'AUTH_FORCE_LOGOUT',
+      entityId: existing.userId,
+      metadata: { targetUserId: existing.userId, newPwdSig: passwordHash.slice(-10) },
     });
 
     await createAuditLog({

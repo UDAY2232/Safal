@@ -72,7 +72,7 @@ export function useRealtimeSync() {
       }
 
       const base = resolveLiveBaseUrl();
-      const token = localStorage.getItem('token') || '';
+      const token = localStorage.getItem('safal_token') || localStorage.getItem('token') || '';
       const streamUrl = `${base}/api/live/stream?token=${encodeURIComponent(token)}`;
 
       try {
@@ -118,8 +118,14 @@ export function useRealtimeSync() {
     checkHeartbeat();
     heartbeatTimer = setInterval(checkHeartbeat, 4000);
 
+    const onTokenChanged = () => {
+      connectSSE();
+    };
+    window.addEventListener('safal_token_updated', onTokenChanged);
+
     return () => {
       isMountedRef.current = false;
+      window.removeEventListener('safal_token_updated', onTokenChanged);
       if (heartbeatTimer) clearInterval(heartbeatTimer);
       if (reconnectTimer) clearTimeout(reconnectTimer);
       if (activeEventSource) {

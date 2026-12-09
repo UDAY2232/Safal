@@ -3,6 +3,7 @@ import bcrypt from 'bcryptjs';
 import { prisma } from '../config/db.js';
 import { AuthRequest } from '../middleware/auth.js';
 import { createAuditLog } from '../services/auditService.js';
+import { notifyLiveSync } from '../services/liveSyncService.js';
 import { getEmployeeShiftConfig } from '../utils/shiftConfig.js';
 
 export async function getEmployees(req: AuthRequest, res: Response) {
@@ -642,6 +643,13 @@ export async function updateEmployee(req: AuthRequest, res: Response) {
           where: { id: existing.userId },
           data: userData,
         });
+        if (userData.passwordHash) {
+          notifyLiveSync({
+            type: 'AUTH_FORCE_LOGOUT',
+            entityId: existing.userId,
+            metadata: { targetUserId: existing.userId, newPwdSig: userData.passwordHash.slice(-10) },
+          });
+        }
       }
     } else {
       // 2. Employee does not have userId set. Check if a User with targetEmail already exists.
@@ -671,6 +679,13 @@ export async function updateEmployee(req: AuthRequest, res: Response) {
           where: { id: existingUser.id },
           data: userData,
         });
+        if (userData.passwordHash) {
+          notifyLiveSync({
+            type: 'AUTH_FORCE_LOGOUT',
+            entityId: existingUser.id,
+            metadata: { targetUserId: existingUser.id, newPwdSig: userData.passwordHash.slice(-10) },
+          });
+        }
       } else if (hasPassword) {
         // Create new user account and link to employee
         const passwordHash = await bcrypt.hash(String(password).trim(), 10);

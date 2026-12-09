@@ -19,6 +19,8 @@ const AuthContext = createContext<AuthContextType | undefined>(undefined);
 export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
   const [user, setUser] = useState<User | null>(() => {
     try {
+      const savedToken = localStorage.getItem('safal_token');
+      if (!savedToken) return null;
       const cached = localStorage.getItem('safal_user');
       return cached ? JSON.parse(cached) : null;
     } catch {
@@ -113,6 +115,58 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     loadUser();
   }, [token]);
 
+  // Periodically and on tab focus/visibility re-verify that this token still matches the user's PRESENT password
+  useEffect(() => {
+    if (!token) return;
+
+    const verifyActiveSession = async () => {
+      try {
+        const res = await api.getMe();
+        if (res?.user) {
+          setUser(res.user);
+          localStorage.setItem('safal_user', JSON.stringify(res.user));
+        }
+      } catch (err: any) {
+        if (err?.status === 401 || err?.data?.error === 'SESSION_REVOKED') {
+          localStorage.removeItem('safal_token');
+          localStorage.removeItem('safal_user');
+          setToken(null);
+          setUser(null);
+        }
+      }
+    };
+
+    const handleVisibilityOrFocus = () => {
+      if (document.visibilityState === 'visible') {
+        verifyActiveSession();
+      }
+    };
+
+    const handleStorageSync = (e: StorageEvent) => {
+      if (e.key === 'safal_token') {
+        const latestToken = e.newValue;
+        if (!latestToken) {
+          setToken(null);
+          setUser(null);
+        } else {
+          setToken(latestToken);
+        }
+      }
+    };
+
+    window.addEventListener('focus', handleVisibilityOrFocus);
+    document.addEventListener('visibilitychange', handleVisibilityOrFocus);
+    window.addEventListener('storage', handleStorageSync);
+    const intervalId = setInterval(verifyActiveSession, 15000);
+
+    return () => {
+      window.removeEventListener('focus', handleVisibilityOrFocus);
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
+      window.removeEventListener('storage', handleStorageSync);
+      clearInterval(intervalId);
+    };
+  }, [token]);
+
   // Handle global 401 auth expiration
   useEffect(() => {
     const handleAuthExpired = () => {
@@ -168,6 +222,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     localStorage.setItem('safal_user', JSON.stringify(res.user));
     setToken(res.token);
     setUser(res.user);
+    window.dispatchEvent(new CustomEvent('safal_token_updated'));
     if (
       res.user?.role === 'VENDOR' &&
       (res.user?.vendorProfile?.status === 'SUSPENDED' || res.user?.isActive === false)
@@ -181,6 +236,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   const updateToken = (newToken: string) => {
     localStorage.setItem('safal_token', newToken);
     setToken(newToken);
+    window.dispatchEvent(new CustomEvent('safal_token_updated'));
   };
 
   const logout = () => {
