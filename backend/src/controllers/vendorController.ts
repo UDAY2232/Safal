@@ -1923,7 +1923,13 @@ export async function settleVendorBalance(req: AuthRequest, res: Response) {
     const settlementProofUrl = allProofUrls[0] || null;
 
     const grandTotal = Number(po.grandTotal || 0);
-    const advanceAmount = Number(po.advanceAmount || 0);
+    const hasCustomAdvance =
+      req.body.advanceAmount !== undefined && String(req.body.advanceAmount).trim() !== '';
+    const parsedAdvanceAmount = Number(req.body.advanceAmount);
+    const advanceAmount =
+      hasCustomAdvance && Number.isFinite(parsedAdvanceAmount) && parsedAdvanceAmount >= 0
+        ? parsedAdvanceAmount
+        : Number(po.advanceAmount || 0);
     const isVendorPO =
       po.creatorRole === 'VENDOR' ||
       Boolean(po.vendorProfileId) ||
@@ -2129,6 +2135,9 @@ export async function settleVendorBalance(req: AuthRequest, res: Response) {
         data: {
           status: updatedStatus,
           dispatchStatus: 'DELIVERED_AT_HUB',
+          ...(hasCustomAdvance && Number.isFinite(parsedAdvanceAmount) && parsedAdvanceAmount >= 0
+            ? { advanceAmount }
+            : {}),
           pendingAmount: remainingBalanceDue,
           ...(canClosePO
             ? {

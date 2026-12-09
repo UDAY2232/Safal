@@ -21,6 +21,7 @@ import fieldWorkRoutes from './routes/fieldWorkRoutes.js';
 import trackingRoutes from './routes/trackingRoutes.js';
 import buyerRoutes from './routes/buyerRoutes.js';
 import salesTeamRoutes from './routes/salesTeamRoutes.js';
+import inventoryRoutes from './routes/inventoryRoutes.js';
 
 export const app = express();
 
@@ -123,4 +124,5 @@ app.use('/api/field', fieldWorkRoutes);
 app.use('/api/tracking', trackingRoutes);
 app.use('/api/buyers', buyerRoutes);
 app.use('/api/sales-team', salesTeamRoutes);
+app.use('/api/inventory', inventoryRoutes);
 

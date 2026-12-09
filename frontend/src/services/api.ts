@@ -774,5 +774,59 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(data),
     }),
+
+  // Universal Employee Inventory Management & Central Ledger
+  getInventoryOverview: () => request<any>('/inventory/overview'),
+  getInventoryWarehouses: () => request<any>('/inventory/warehouses'),
+  createInventoryWarehouse: (data: any) =>
+    request<any>('/inventory/warehouses', { method: 'POST', body: JSON.stringify(data) }),
+  getInventoryReferences: () => request<any>('/inventory/references'),
+  getStockAvailability: (params?: Record<string, string>) => {
+    const qs = params ? '?' + new URLSearchParams(params).toString() : '';
+    return request<any>(`/inventory/availability${qs}`);
+  },
+  submitStockInward: (data: any) =>
+    request<any>('/inventory/inward', {
+      method: 'POST',
+      body: data instanceof FormData ? data : JSON.stringify(data),
+    }),
+  submitStockOutward: (data: any) =>
+    request<any>('/inventory/outward', { method: 'POST', body: JSON.stringify(data) }),
+  submitStockVerification: (data: any) =>
+    request<any>('/inventory/verification', {
+      method: 'POST',
+      body: data instanceof FormData ? data : JSON.stringify(data),
+    }),
+  submitInventoryQC: (data: any) =>
+    request<any>('/inventory/qc', {
+      method: 'POST',
+      body: data instanceof FormData ? data : JSON.stringify(data),
+    }),
+  submitStockTransfer: (data: any) =>
+    request<any>('/inventory/transfer', { method: 'POST', body: JSON.stringify(data) }),
+  confirmInventoryTransferDispatch: (id: string) =>
+    request<any>(`/inventory/transfer/${id}/dispatch`, { method: 'POST' }),
+  confirmInventoryTransferReceive: (id: string) =>
+    request<any>(`/inventory/transfer/${id}/receive`, { method: 'POST' }),
+  submitInventoryDamage: (data: any) =>
+    request<any>('/inventory/damage', {
+      method: 'POST',
+      body: data instanceof FormData ? data : JSON.stringify(data),
+    }),
+  getMyInventoryHistory: (params?: Record<string, string>) => {
+    const qs = params ? '?' + new URLSearchParams(params).toString() : '';
+    return request<any>(`/inventory/my-history${qs}`);
+  },
+  getAdminInventoryTransactions: (params?: Record<string, string>) => {
+    const qs = params ? '?' + new URLSearchParams(params).toString() : '';
+    return request<any>(`/inventory/admin/transactions${qs}`);
+  },
+  approveInventoryTransactionAdmin: (id: string) =>
+    request<any>(`/inventory/admin/transactions/${id}/approve`, { method: 'POST' }),
+  rejectInventoryTransactionAdmin: (id: string, reason: string) =>
+    request<any>(`/inventory/admin/transactions/${id}/reject`, {
+      method: 'POST',
+      body: JSON.stringify({ reason }),
+    }),
 };
 

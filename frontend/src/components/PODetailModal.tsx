@@ -98,6 +98,7 @@ export const PODetailModal: React.FC<PODetailModalProps> = ({
   const [safalTransportCost, setSafalTransportCost] = useState('');
   const [safalInsuranceCost, setSafalInsuranceCost] = useState('');
   const [safalOtherCost, setSafalOtherCost] = useState('0');
+  const [safalAdvancePaid, setSafalAdvancePaid] = useState('');
   const [safalLotwiseRows, setSafalLotwiseRows] = useState<Array<{ itemGrade: string; boxes: string; ratePerBox: string }>>([]);
   const [showLotwiseEditor, setShowLotwiseEditor] = useState(false);
   const [safalSettlePaid, setSafalSettlePaid] = useState('');
@@ -541,11 +542,16 @@ export const PODetailModal: React.FC<PODetailModalProps> = ({
     safalVal: number,
     transVal: number,
     insVal: number,
-    otherVal: number
+    otherVal: number,
+    advVal?: number
   ) => {
     const deductions = apmcVal + safalVal + transVal + insVal + otherVal;
     const netPay = Math.max(0, saleVal - deductions);
-    const paidAdv = adv > 0 ? adv : (isVendorPO ? Math.round(grandTotal * 0.70) : 0);
+    const defaultAdv = adv > 0 ? adv : (isVendorPO ? Math.round(grandTotal * 0.70) : 0);
+    const paidAdv =
+      advVal !== undefined
+        ? Math.max(0, advVal)
+        : (showSafalSettleModal ? Math.max(0, Number(safalAdvancePaid) || 0) : defaultAdv);
     const bal = Math.max(0, netPay - paidAdv);
     return { deductions, netPay, paidAdv, bal };
   };
@@ -565,8 +571,11 @@ export const PODetailModal: React.FC<PODetailModalProps> = ({
     const initTransCost = Number(existingSettle.transportationCost || 0);
     const initIns = Number(existingSettle.insuranceCost || 0);
     const initOther = Number(existingSettle.otherDeductions || 0);
+    const initAdv = existingSettle.advanceAlreadyPaid !== undefined
+      ? Number(existingSettle.advanceAlreadyPaid)
+      : (adv > 0 ? adv : (isVendorPO ? Math.round(grandTotal * 0.70) : 0));
 
-    const { bal } = computeSafalNetPayable(initSale, initApmc, initSafal, initTransCost, initIns, initOther);
+    const { bal } = computeSafalNetPayable(initSale, initApmc, initSafal, initTransCost, initIns, initOther, initAdv);
 
     setSafalSaleValue(String(initSale));
     setSafalTotalBoxes(String(initBoxes));
@@ -576,6 +585,7 @@ export const PODetailModal: React.FC<PODetailModalProps> = ({
     setSafalTransportCost(String(initTransCost));
     setSafalInsuranceCost(String(initIns));
     setSafalOtherCost(String(initOther));
+    setSafalAdvancePaid(String(initAdv));
     setSafalLotwiseRows(
       Array.isArray(existingSettle.lotwiseSalesItems) && existingSettle.lotwiseSalesItems.length > 0
         ? existingSettle.lotwiseSalesItems.map((r: any) => ({
@@ -610,6 +620,7 @@ export const PODetailModal: React.FC<PODetailModalProps> = ({
     tCost?: number;
     ins?: number;
     other?: number;
+    adv?: number;
     autoRecomputeComm?: boolean;
   }) => {
     const nextSale = overrides.sale ?? (Number(safalSaleValue) || 0);
@@ -627,6 +638,7 @@ export const PODetailModal: React.FC<PODetailModalProps> = ({
           : (Number(safalTransportCost) || 0));
     const nextIns = overrides.ins ?? (Number(safalInsuranceCost) || 0);
     const nextOther = overrides.other ?? (Number(safalOtherCost) || 0);
+    const nextAdv = overrides.adv ?? Math.max(0, Number(safalAdvancePaid) || 0);
 
     if (overrides.autoRecomputeComm) {
       setSafalApmcComm(String(nextApmc));
@@ -635,7 +647,7 @@ export const PODetailModal: React.FC<PODetailModalProps> = ({
     if (overrides.tCost !== undefined || (overrides.tRate !== undefined && overrides.tRate !== null)) {
       setSafalTransportCost(String(nextTrans));
     }
-    const { bal } = computeSafalNetPayable(nextSale, nextApmc, nextSafal, nextTrans, nextIns, nextOther);
+    const { bal } = computeSafalNetPayable(nextSale, nextApmc, nextSafal, nextTrans, nextIns, nextOther, nextAdv);
     setSafalSettlePaid(String(bal));
   };
 
@@ -643,9 +655,10 @@ export const PODetailModal: React.FC<PODetailModalProps> = ({
     e.preventDefault();
     const saleNum = Number(safalSaleValue);
     const boxesNum = Number(safalTotalBoxes) || 0;
+    const advNum = safalAdvancePaid.trim() === '' ? 0 : Number(safalAdvancePaid);
     const paidNum = Number(safalSettlePaid);
-    if (isNaN(saleNum) || saleNum < 0 || isNaN(paidNum) || paidNum < 0) {
-      onNotify('Please enter valid non-negative sale and settlement amounts.');
+    if (isNaN(saleNum) || saleNum < 0 || isNaN(advNum) || advNum < 0 || isNaN(paidNum) || paidNum < 0) {
+      onNotify('Please enter valid non-negative sale, advance, and settlement amounts.');
       return;
     }
     try {
@@ -661,6 +674,7 @@ export const PODetailModal: React.FC<PODetailModalProps> = ({
       fd.append('transportationCost', String(Number(safalTransportCost) || 0));
       fd.append('insuranceCost', String(Number(safalInsuranceCost) || 0));
       fd.append('otherDeductions', String(Number(safalOtherCost) || 0));
+      fd.append('advanceAmount', String(advNum));
       fd.append('finalBalancePaid', String(paidNum));
       fd.append('paymentMode', safalSettleMode);
       fd.append('utrNumber', safalSettleUtr.trim() || `MANUAL-SETTLE-${Date.now()}`);
@@ -3295,7 +3309,8 @@ export const PODetailModal: React.FC<PODetailModalProps> = ({
         const sTrans = Number(safalTransportCost) || 0;
         const sIns = Number(safalInsuranceCost) || 0;
         const sOther = Number(safalOtherCost) || 0;
-        const { deductions, netPay, paidAdv, bal } = computeSafalNetPayable(sSale, sApmc, sSafal, sTrans, sIns, sOther);
+        const sAdv = Math.max(0, Number(safalAdvancePaid) || 0);
+        const { deductions, netPay, bal } = computeSafalNetPayable(sSale, sApmc, sSafal, sTrans, sIns, sOther, sAdv);
 
         return (
           <div className="fixed inset-0 z-[70] bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
@@ -3543,9 +3558,21 @@ export const PODetailModal: React.FC<PODetailModalProps> = ({
                       <span className="text-[10px] text-gray-500 block">Net Payable</span>
                       <strong className="font-mono text-[#064D2B] font-black">₹{netPay.toLocaleString('en-IN')}</strong>
                     </div>
-                    <div className="p-2 rounded-lg bg-white border border-gray-200">
-                      <span className="text-[10px] text-gray-500 block">Advance Paid</span>
-                      <strong className="font-mono text-emerald-700 font-bold">₹{paidAdv.toLocaleString('en-IN')}</strong>
+                    <div className="p-2 rounded-lg bg-white border border-emerald-200">
+                      <label className="text-[10px] text-gray-500 block font-bold mb-0.5">Advance Paid (₹)</label>
+                      <input
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        value={safalAdvancePaid}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setSafalAdvancePaid(val);
+                          applySafalSaleOrDeductionChange({ adv: Math.max(0, Number(val) || 0) });
+                        }}
+                        placeholder="0"
+                        className="w-full h-7 px-2 text-center border border-emerald-200 rounded-md font-mono text-emerald-700 font-bold text-xs bg-emerald-50/40 outline-none focus:ring-1 focus:ring-[#064D2B]"
+                      />
                     </div>
                     <div className="p-2 rounded-lg bg-amber-50 border border-amber-300">
                       <span className="text-[10px] text-amber-900 block font-bold">Balance Payable</span>

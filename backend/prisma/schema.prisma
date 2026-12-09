@@ -99,6 +99,8 @@ model User {
   auditLogs        AuditLog[]
   notifications    Notification[]
   attendanceRecords AttendanceRecord[]
+  inventoryCreatedTransactions  InventoryTransaction[] @relation("InventoryCreator")
+  inventoryApprovedTransactions InventoryTransaction[] @relation("InventoryApprover")
 
   @@map("users")
 }
@@ -167,6 +169,7 @@ model Employee {
   attendanceHolidays    AttendanceHoliday[]
   fieldTrackingSessions EmployeeFieldSession[]
   fieldWorkTargets      FieldWorkTarget[]
+  inventoryTransactions InventoryTransaction[]
   createdAt    DateTime            @default(now())
   updatedAt    DateTime            @updatedAt
 
@@ -293,6 +296,7 @@ model PurchaseOrder {
   buyer                BuyerProfile?                 @relation(fields: [buyerId], references: [id], onDelete: SetNull)
   buyerPayments        BuyerPayment[]
   salesOrderRequests   SalesOrderRequest[]
+  inventoryTransactions InventoryTransaction[]
   createdAt            DateTime                      @default(now())
   updatedAt            DateTime                      @updatedAt
 
@@ -655,6 +659,7 @@ model WorkplaceLocation {
   allowedRadiusMeters Int                @default(100)
   isActive            Boolean            @default(true)
   attendanceRecords   AttendanceRecord[]
+  workplaceLocation   InventoryWarehouse?
   createdAt           DateTime           @default(now())
   updatedAt           DateTime           @updatedAt
 
@@ -1234,6 +1239,7 @@ model BuyerProfile {
   followUps          BuyerFollowUp[]
   salesOrderRequests SalesOrderRequest[]
   salesNotifications SalesNotification[]
+  inventoryTransactions InventoryTransaction[]
   createdAt          DateTime           @default(now())
   updatedAt          DateTime           @updatedAt
 
@@ -1571,4 +1577,115 @@ model FieldWorkTarget {
   @@index([employeeId, targetDate])
   @@index([areaId, targetDate])
   @@map("field_work_targets")
+}
+
+// ======================================================
+// UNIVERSAL EMPLOYEE INVENTORY MANAGEMENT & CENTRAL LEDGER
+// ======================================================
+
+model InventoryWarehouse {
+  id                     String                  @id @default(cuid())
+  code                   String                  @unique // WH-001
+  name                   String                  @unique
+  location               String?
+  district               String?
+  state                  String                  @default("Telangana")
+  workplaceLocationId    String?                 @unique
+  workplaceLocation      WorkplaceLocation?      @relation(fields: [workplaceLocationId], references: [id], onDelete: SetNull)
+  isActive               Boolean                 @default(true)
+  stockBalances          InventoryStockBalance[]
+  sourceTransactions     InventoryTransaction[]  @relation("WarehouseSource")
+  destinationTransactions InventoryTransaction[] @relation("WarehouseDestination")
+  createdAt              DateTime                @default(now())
+  updatedAt              DateTime                @updatedAt
+
+  @@map("inventory_warehouses")
+}
+
+model InventoryStockBalance {
+  id              String             @id @default(cuid())
+  warehouseId     String
+  warehouse       InventoryWarehouse @relation(fields: [warehouseId], references: [id], onDelete: Cascade)
+  fruitName       String
+  variety         String             @default("Standard")
+  availableBoxes  Decimal            @default(0) @db.Decimal(12, 2)
+  reservedBoxes   Decimal            @default(0) @db.Decimal(12, 2)
+  dispatchedBoxes Decimal            @default(0) @db.Decimal(12, 2)
+  damagedBoxes    Decimal            @default(0) @db.Decimal(12, 2)
+  totalWeightKg   Decimal            @default(0) @db.Decimal(14, 2)
+  lastUpdatedAt   DateTime           @default(now())
+  createdAt       DateTime           @default(now())
+  updatedAt       DateTime           @updatedAt
+
+  @@unique([warehouseId, fruitName, variety])
+  @@index([fruitName])
+  @@map("inventory_stock_balances")
+}
+
+model InventoryTransaction {
+  id                       String              @id @default(cuid())
+  transactionNumber        String              @unique // INV-TXN-2026-0001
+  idempotencyKey           String?             @unique
+  transactionType          String              // INWARD, OUTWARD, VERIFICATION, QC, TRANSFER, DAMAGE
+  status                   String              @default("PENDING_APPROVAL") // PENDING_APPROVAL, APPROVED, REJECTED, DISPATCHED, COMPLETED
+  warehouseId              String
+  warehouse                InventoryWarehouse  @relation("WarehouseSource", fields: [warehouseId], references: [id], onDelete: Restrict)
+  destinationWarehouseId   String?
+  destinationWarehouse     InventoryWarehouse? @relation("WarehouseDestination", fields: [destinationWarehouseId], references: [id], onDelete: SetNull)
+  fruitName                String
+  variety                  String              @default("Standard")
+  boxes                    Decimal             @default(0) @db.Decimal(12, 2)
+  grossWeightKg            Decimal?            @db.Decimal(12, 2)
+  netWeightKg              Decimal?            @db.Decimal(12, 2)
+  acceptedBoxes            Decimal?            @db.Decimal(12, 2)
+  damagedBoxes             Decimal?            @db.Decimal(12, 2)
+  rejectedBoxes            Decimal?            @db.Decimal(12, 2)
+  rottenBoxes              Decimal?            @db.Decimal(12, 2)
+  systemBoxes              Decimal?            @db.Decimal(12, 2)
+  physicalBoxes            Decimal?            @db.Decimal(12, 2)
+  discrepancyBoxes         Decimal?            @db.Decimal(12, 2)
+  purchaseOrderId          String?
+  purchaseOrder            PurchaseOrder?      @relation(fields: [purchaseOrderId], references: [id], onDelete: SetNull)
+  purchaseOrderNumber      String?
+  vendorName               String?
+  buyerId                  String?
+  buyer                    BuyerProfile?       @relation(fields: [buyerId], references: [id], onDelete: SetNull)
+  customerName             String?
+  salesOrderRef            String?
+  linkedInwardId           String?
+  receiptRef               String?
+  vehicleNumber            String?
+  consignmentRef           String?
+  qcStatus                 String?             // PENDING, ACCEPTED, PARTIALLY_ACCEPTED, REJECTED
+  damageCategory           String?             // TRANSIT_DAMAGE, SPOILAGE, PEST, HANDLING, COLD_STORAGE, OTHER
+  reason                   String?
+  notes                    String?
+  evidenceUrls             String?             // JSON array of uploaded file URLs
+  transactionDate          DateTime            @default(now())
+  createdByUserId          String
+  createdByUser            User                @relation("InventoryCreator", fields: [createdByUserId], references: [id])
+  createdByEmployeeId      String?
+  createdByEmployee        Employee?           @relation(fields: [createdByEmployeeId], references: [id], onDelete: SetNull)
+  createdByName            String
+  createdByEmpCode         String?
+  approvedByUserId         String?
+  approvedByUser           User?               @relation("InventoryApprover", fields: [approvedByUserId], references: [id], onDelete: SetNull)
+  approvedByName           String?
+  approvedAt               DateTime?
+  rejectionReason          String?
+  transferDispatchedAt     DateTime?
+  transferDispatchedByName String?
+  transferReceivedAt       DateTime?
+  transferReceivedByName   String?
+  ledgerApplied            Boolean             @default(false)
+  createdAt                DateTime            @default(now())
+  updatedAt                DateTime            @updatedAt
+
+  @@index([transactionType, status])
+  @@index([warehouseId, fruitName])
+  @@index([createdByUserId])
+  @@index([createdByEmployeeId])
+  @@index([purchaseOrderId])
+  @@index([transactionDate])
+  @@map("inventory_transactions")
 }

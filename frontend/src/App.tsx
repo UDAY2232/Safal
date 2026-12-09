@@ -32,6 +32,7 @@ import { BuyerPortalPage } from './pages/BuyerPortalPage';
 import { BuyerManagementAdminPage, BuyerAdminSection } from './pages/BuyerManagementAdminPage';
 import { SalesEmployeePage } from './pages/SalesEmployeePage';
 import { SalesTeamAdminPage, SalesAdminSection } from './pages/SalesTeamAdminPage';
+import { InventoryManagementPage, InventorySection } from './pages/InventoryManagementPage';
 
 // Direct safety redirect for /uploads/*: immediately rewrite to /api/uploads/* so Express returns the binary image file directly instead of rendering a blank SPA screen
 if (typeof window !== 'undefined' && window.location.pathname.startsWith('/uploads/')) {
@@ -145,7 +146,7 @@ function MainApp() {
         'Attendance',
         'Employee Expenses',
       ];
-      if (!salesAllowed.includes(activePage)) {
+      if (!salesAllowed.includes(activePage) && !activePage.startsWith('Inventory:')) {
         setActivePage('Dashboard');
         setPageHistory(['Dashboard']);
       }
@@ -446,6 +447,16 @@ function MainApp() {
               {activePage.startsWith('Sales:') && user?.role === 'EMPLOYEE' && (
                 <SalesEmployeePage activePage={activePage} onNavigate={navigate} onNotify={notify} />
               )}
+              {activePage.startsWith('Inventory:') &&
+                (user?.role === 'ADMIN' ||
+                  user?.role === 'ACCOUNTANT' ||
+                  user?.role === 'EMPLOYEE' ||
+                  user?.role === 'SALES_EMPLOYEE') && (
+                  <InventoryManagementPage
+                    onNotify={notify}
+                    initialSection={activePage.replace('Inventory: ', '') as InventorySection}
+                  />
+                )}
           {activePage === 'Attendance' && user?.role !== 'VENDOR' && <AttendancePage user={user} />}
           {/* Purchase Order (PO) and Customer Due (CD) Management */}
           {(activePage === 'Purchase Order (PO)' || activePage === 'Customer Due (CD)') && (

@@ -31,6 +31,7 @@ import {
   Apple,
   ChevronDown,
   ChevronRight,
+  Warehouse,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { Role } from '../types';
@@ -75,6 +76,19 @@ const SALES_ADMIN_SUBSECTIONS: Array<{ label: string; page: string }> = [
   { label: 'Sales Performance', page: 'Sales Mgmt: Sales Performance' },
   { label: 'Sales Reports', page: 'Sales Mgmt: Sales Reports' },
   { label: 'Team Leaderboard', page: 'Sales Mgmt: Team Leaderboard' },
+];
+
+const INVENTORY_SUBSECTIONS: Array<{ label: string; page: string; adminOnly?: boolean }> = [
+  { label: 'Inventory Overview', page: 'Inventory: Inventory Overview' },
+  { label: 'Stock Inward', page: 'Inventory: Stock Inward' },
+  { label: 'Stock Outward', page: 'Inventory: Stock Outward' },
+  { label: 'Stock Availability', page: 'Inventory: Stock Availability' },
+  { label: 'Stock Verification', page: 'Inventory: Stock Verification' },
+  { label: 'Quality Control', page: 'Inventory: Quality Control' },
+  { label: 'Stock Transfer', page: 'Inventory: Stock Transfer' },
+  { label: 'Damage & Wastage', page: 'Inventory: Damage & Wastage' },
+  { label: 'My Stock History', page: 'Inventory: My Stock History' },
+  { label: 'Admin Supervision', page: 'Inventory: Admin Supervision', adminOnly: true },
 ];
 
 const navItems: NavEntry[] = [
@@ -130,6 +144,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
   );
   const [salesMenuOpen, setSalesMenuOpen] = React.useState(
     () => activePage.startsWith('Sales Mgmt:')
+  );
+  const [inventoryMenuOpen, setInventoryMenuOpen] = React.useState(
+    () => activePage.startsWith('Inventory:')
   );
 
   // In mobile overlay drawer mode (isOpen = true), sidebar must NEVER be collapsed.
@@ -316,6 +333,69 @@ export const Sidebar: React.FC<SidebarProps> = ({
             {!isEffectivelyCollapsed && salesMenuOpen && (
               <div className="ml-4 pl-2.5 border-l border-white/15 space-y-0.5 my-1">
                 {SALES_ADMIN_SUBSECTIONS.map((sub) => {
+                  const subActive = activePage === sub.page;
+                  return (
+                    <button
+                      key={sub.page}
+                      type="button"
+                      onClick={() => onNavigate(sub.page)}
+                      className={`w-full text-left px-2.5 py-1.5 rounded-lg text-[12px] transition cursor-pointer ${
+                        subActive
+                          ? 'bg-white/20 text-white font-bold'
+                          : 'text-emerald-100/80 hover:bg-white/10 hover:text-white font-medium'
+                      }`}
+                    >
+                      {sub.label}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Universal Inventory Management (All existing Employees + Admin Supervision) */}
+        {(currentRole === 'ADMIN' ||
+          currentRole === 'ACCOUNTANT' ||
+          currentRole === 'EMPLOYEE' ||
+          currentRole === 'SALES_EMPLOYEE') && (
+          <div className="mt-1">
+            <button
+              type="button"
+              className={`nav-item ${activePage.startsWith('Inventory:') ? 'active' : ''} ${isEffectivelyCollapsed ? 'collapsed-item' : ''}`}
+              onClick={() => {
+                if (isEffectivelyCollapsed) {
+                  onNavigate(
+                    currentRole === 'ADMIN' || currentRole === 'ACCOUNTANT'
+                      ? 'Inventory: Admin Supervision'
+                      : 'Inventory: Inventory Overview'
+                  );
+                } else {
+                  setInventoryMenuOpen((prev) => !prev);
+                  if (!activePage.startsWith('Inventory:') && !inventoryMenuOpen) {
+                    onNavigate(
+                      currentRole === 'ADMIN' || currentRole === 'ACCOUNTANT'
+                        ? 'Inventory: Admin Supervision'
+                        : 'Inventory: Inventory Overview'
+                    );
+                  }
+                }
+              }}
+              title="Inventory Management"
+            >
+              <Warehouse size={19} className="flex-shrink-0" />
+              {!isEffectivelyCollapsed && (
+                <>
+                  <span className="truncate flex-1 font-bold tracking-wide text-[12px]">INVENTORY MANAGEMENT</span>
+                  {inventoryMenuOpen ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
+                </>
+              )}
+            </button>
+            {!isEffectivelyCollapsed && inventoryMenuOpen && (
+              <div className="ml-4 pl-2.5 border-l border-white/15 space-y-0.5 my-1">
+                {INVENTORY_SUBSECTIONS.filter(
+                  (sub) => !sub.adminOnly || currentRole === 'ADMIN' || currentRole === 'ACCOUNTANT'
+                ).map((sub) => {
                   const subActive = activePage === sub.page;
                   return (
                     <button
