@@ -23,7 +23,8 @@ cd /opt/safal/backend
 npm install
 npx prisma db push --accept-data-loss
 npm run build
-pm2 restart all || sudo pm2 restart all || true
+pm2 restart all --update-env || true
+sudo pm2 restart all --update-env || true
 
 echo "=== [5/5] RELOADING NGINX ==="
 sudo systemctl reload nginx

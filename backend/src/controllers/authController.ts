@@ -21,6 +21,7 @@ export async function login(req: Request, res: Response) {
     const isVendorId = /^VND-\d+$/i.test(loginIdentifier);
     const isEmployeeId = /^EMP-\d+$/i.test(loginIdentifier);
     const isBuyerId = /^(?:BUY|BUYER)-\d+$/i.test(loginIdentifier);
+    const isPhoneLogin = /^[+\d][\d\s()-]{6,}$/.test(loginIdentifier);
 
     // Support common aliases/typos for admin (safal vs safel, 'admin', 'shanker')
     const emailVariants = [cleanEmail];
@@ -43,8 +44,9 @@ export async function login(req: Request, res: Response) {
           ...(isVendorId ? [{ vendorProfile: { vendorId: loginIdentifier.toUpperCase() } }] : []),
           ...(isEmployeeId ? [{ employee: { employeeId: loginIdentifier.toUpperCase() } }] : []),
           ...(isBuyerId ? [{ buyerProfile: { buyerCode: loginIdentifier.toUpperCase() } }] : []),
-          { phone: loginIdentifier },
-          { buyerProfile: { mobile: loginIdentifier } },
+          ...(isPhoneLogin
+            ? [{ phone: loginIdentifier }, { buyerProfile: { mobile: loginIdentifier } }]
+            : []),
         ],
       },
       include: {

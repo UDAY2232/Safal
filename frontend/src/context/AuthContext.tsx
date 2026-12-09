@@ -193,7 +193,8 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
               // If this client already received the new token with the new password signature, keep it active
               if (currentToken && data.metadata?.newPwdSig) {
                 try {
-                  const payload = JSON.parse(atob(currentToken.split('.')[1]));
+                  const b64 = currentToken.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
+                  const payload = JSON.parse(atob(b64));
                   if (payload?.pwdSig === data.metadata.newPwdSig) {
                     return; // Session updated with new credentials
                   }

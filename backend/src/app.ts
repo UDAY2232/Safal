@@ -52,6 +52,8 @@ app.get('/api/health', (_req, res) => {
     status: 'ok',
     appName: 'SAFAL APP',
     company: 'SAFAL EXPORT AND IMPORT PVT LTD',
+    authStrict: true,
+    buildTag: 'strict-auth-v2',
     timestamp: new Date().toISOString(),
   });
 });
