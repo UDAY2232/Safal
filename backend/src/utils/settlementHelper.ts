@@ -2,13 +2,29 @@
  * Safal Mandi Consignment Settlement Helper
  *
  * Mandi Commercial Settlement Rules:
- * - 5% Safal Platform Admin Share
+ * - 5% Safal Platform Commission -> split into 3% Ninjacart Share + 2% SAFAL Net Profit
  * - 1% APMC Mandi Market Cess Fee
  * Total Deductions = 6%
  *
- * Net Vendor Payable = Gross Consignment Total - (5% Admin Share + 1% APMC Cess)
+ * Net Vendor Payable = Gross Consignment Total - (5% Platform Commission + 1% APMC Cess)
  * Final Balance Due = Net Vendor Payable - Advance Amount Disbursed
  */
+
+export function splitSafalCommission(safalCommissionAmount: number, safalCommissionRate: number = 5) {
+  const gross = Math.max(0, Number(safalCommissionAmount || 0));
+  const rate = Math.max(0, Number(safalCommissionRate || 0));
+  const ninjacartSharePercent = rate > 0 ? Math.round((rate * (3 / 5)) * 100) / 100 : 0;
+  const safalNetProfitPercent = rate > 0 ? Math.round((rate - ninjacartSharePercent) * 100) / 100 : 0;
+  const ninjacartShareAmount = gross > 0 ? Math.round(gross * (3 / 5) * 100) / 100 : 0;
+  const safalNetProfitAmount = gross > 0 ? Math.round((gross - ninjacartShareAmount) * 100) / 100 : 0;
+
+  return {
+    ninjacartSharePercent,
+    ninjacartShareAmount,
+    safalNetProfitPercent,
+    safalNetProfitAmount,
+  };
+}
 
 export interface ConsignmentSettlementDetails {
   advanceDisbursed: boolean;
@@ -29,8 +45,12 @@ export interface ConsignmentSettlementDetails {
   grossConsignmentTotal: number;
   totalSaleValue: number;
   totalBoxes: number;
-  adminSharePercent: number; // 5%
+  adminSharePercent: number; // 5% Gross SAFAL Commission
   adminShareAmount: number;
+  ninjacartSharePercent: number; // 3% Ninjacart Share out of 5%
+  ninjacartShareAmount: number;
+  safalNetProfitPercent: number; // 2% SAFAL Net Profit out of 5%
+  safalNetProfitAmount: number;
   apmcSharePercent: number;  // 1%
   apmcShareAmount: number;
   transportRatePerBox: number;
@@ -68,10 +88,16 @@ export function calculatePOCommission(grandTotal: number, creatorRole: string = 
   const totalCommission = Math.round((safalAmount + apmcAmount) * 100) / 100;
   const netPayable = isVendor ? Math.max(0, grandTotal - totalCommission) : grandTotal;
 
+  const split = splitSafalCommission(safalAmount, safalRate);
+
   return {
     creatorRole: isVendor ? 'VENDOR' : 'ADMIN',
     safalCommissionRate: safalRate,
     safalCommissionAmount: safalAmount,
+    ninjacartShareRate: split.ninjacartSharePercent,
+    ninjacartShareAmount: split.ninjacartShareAmount,
+    safalNetProfitRate: split.safalNetProfitPercent,
+    safalNetProfitAmount: split.safalNetProfitAmount,
     apmcCommissionRate: apmcRate,
     apmcCommissionAmount: apmcAmount,
     totalCommissionAmount: totalCommission,
@@ -125,14 +151,27 @@ export function enrichPOWithSettlementDetails(po: any): any {
   const adminShareAmount = storedSettlement?.adminShareAmount !== undefined
     ? Number(storedSettlement.adminShareAmount)
     : isVendorPO
-    ? (po.safalCommissionAmount !== undefined && po.safalCommissionAmount !== null
+    ? (Number(po.safalCommissionAmount || 0) > 0
         ? Number(po.safalCommissionAmount)
         : Math.round(totalSaleValue * (adminSharePercent / 100) * 100) / 100)
     : 0;
+  const safalSplit = splitSafalCommission(adminShareAmount, adminSharePercent);
+  const ninjacartSharePercent = storedSettlement?.ninjacartSharePercent !== undefined
+    ? Number(storedSettlement.ninjacartSharePercent)
+    : safalSplit.ninjacartSharePercent;
+  const ninjacartShareAmount = storedSettlement?.ninjacartShareAmount !== undefined
+    ? Number(storedSettlement.ninjacartShareAmount)
+    : safalSplit.ninjacartShareAmount;
+  const safalNetProfitPercent = storedSettlement?.safalNetProfitPercent !== undefined
+    ? Number(storedSettlement.safalNetProfitPercent)
+    : safalSplit.safalNetProfitPercent;
+  const safalNetProfitAmount = storedSettlement?.safalNetProfitAmount !== undefined
+    ? Number(storedSettlement.safalNetProfitAmount)
+    : safalSplit.safalNetProfitAmount;
   const apmcShareAmount = storedSettlement?.apmcShareAmount !== undefined
     ? Number(storedSettlement.apmcShareAmount)
     : isVendorPO
-    ? (po.apmcCommissionAmount !== undefined && po.apmcCommissionAmount !== null
+    ? (Number(po.apmcCommissionAmount || 0) > 0
         ? Number(po.apmcCommissionAmount)
         : Math.round(totalSaleValue * (apmcSharePercent / 100) * 100) / 100)
     : 0;
@@ -257,6 +296,10 @@ export function enrichPOWithSettlementDetails(po: any): any {
     totalBoxes,
     adminSharePercent,
     adminShareAmount,
+    ninjacartSharePercent,
+    ninjacartShareAmount,
+    safalNetProfitPercent,
+    safalNetProfitAmount,
     apmcSharePercent,
     apmcShareAmount,
     transportRatePerBox,
@@ -281,7 +324,7 @@ export function enrichPOWithSettlementDetails(po: any): any {
     settledBy: storedSettlement?.settledBy || (settlementCompleted ? 'Safal Admin' : undefined),
 
     vendorRealizedGain: netVendorPayable,
-    platformRevenue: adminShareAmount,
+    platformRevenue: safalNetProfitAmount,
     mandiCessPaid: apmcShareAmount,
   };
 

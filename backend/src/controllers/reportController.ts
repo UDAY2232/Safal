@@ -1,6 +1,7 @@
 import { Response } from 'express';
 import { prisma } from '../config/db.js';
 import { AuthRequest } from '../middleware/auth.js';
+import { enrichPOWithSettlementDetails } from '../utils/settlementHelper.js';
 
 function formatCSV(headers: string[], rows: (string | number)[][]): string {
   const headerLine = headers.map((h) => `"${h.replace(/"/g, '""')}"`).join(',');
@@ -413,9 +414,12 @@ export async function getVendorCommissionReports(req: AuthRequest, res: Response
         vendorProfile: true,
         createdBy: true,
         items: true,
+        financialRecord: true,
       },
       orderBy: { poDate: 'desc' },
     });
+
+    const enrichedPOs = pos.map((p) => enrichPOWithSettlementDetails(p));
 
     if (format === 'csv') {
       const headers = [
@@ -436,12 +440,12 @@ export async function getVendorCommissionReports(req: AuthRequest, res: Response
         'Status',
       ];
 
-      const rows = pos.map((p, idx) => {
+      const rows = enrichedPOs.map((p, idx) => {
         const grand = Number(p.grandTotal || 0);
-        const safal = p.safalCommissionAmount !== null && p.safalCommissionAmount !== undefined ? Number(p.safalCommissionAmount) : Math.round(grand * 0.05);
-        const apmc = p.apmcCommissionAmount !== null && p.apmcCommissionAmount !== undefined ? Number(p.apmcCommissionAmount) : Math.round(grand * 0.01);
-        const totalComm = p.totalCommissionAmount !== null && p.totalCommissionAmount !== undefined ? Number(p.totalCommissionAmount) : (safal + apmc);
-        const net = p.netPayableAmount !== null && p.netPayableAmount !== undefined ? Number(p.netPayableAmount) : Math.max(0, grand - totalComm);
+        const safal = Number(p.settlementDetails?.adminShareAmount ?? 0) || Math.round(grand * 0.05);
+        const apmc = Number(p.settlementDetails?.apmcShareAmount ?? 0) || Math.round(grand * 0.01);
+        const totalComm = p.totalCommissionAmount !== null && p.totalCommissionAmount !== undefined && Number(p.totalCommissionAmount) > 0 ? Number(p.totalCommissionAmount) : (safal + apmc);
+        const net = p.netPayableAmount !== null && p.netPayableAmount !== undefined && Number(p.netPayableAmount) > 0 ? Number(p.netPayableAmount) : Math.max(0, grand - totalComm);
         const adv = Number(p.advanceAmount || 0);
         const due = Number(p.pendingAmount ?? Math.max(0, net - adv));
         const commDesc = p.items && p.items.length > 0 ? p.items.map((i: any) => `${i.fruitName} (${i.quantity} ${i.unit})`).join('; ') : 'Wholesale Fruits';
@@ -471,7 +475,7 @@ export async function getVendorCommissionReports(req: AuthRequest, res: Response
       return res.send(csvData);
     }
 
-    return res.json(pos);
+    return res.json(enrichedPOs);
   } catch (error) {
     console.error('Error generating vendor commission report:', error);
     return res.status(500).json({ error: 'Failed to generate vendor commission report' });

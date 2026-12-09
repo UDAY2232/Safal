@@ -185,10 +185,16 @@ export const PurchaseOrdersPage: React.FC<PurchaseOrdersPageProps> = ({
   const nonRejectedVendorOrders = vendorOrders.filter((o) => !isOrderRejected(o) && o.status !== 'CANCELLED');
   const vendorTotalAmount = nonRejectedVendorOrders.reduce((sum, o) => sum + Number(o.grandTotal || 0), 0);
   const vendorTotalSafalComm = nonRejectedVendorOrders.reduce((sum, o) => {
-    return sum + (o.safalCommissionAmount !== undefined && o.safalCommissionAmount !== null ? Number(o.safalCommissionAmount) : Math.round(Number(o.grandTotal || 0) * 0.05));
+    const val = o.safalCommissionAmount !== undefined && o.safalCommissionAmount !== null && Number(o.safalCommissionAmount) > 0
+      ? Number(o.safalCommissionAmount)
+      : Math.round(Number(o.grandTotal || 0) * 0.05);
+    return sum + val;
   }, 0);
   const vendorTotalApmcComm = nonRejectedVendorOrders.reduce((sum, o) => {
-    return sum + (o.apmcCommissionAmount !== undefined && o.apmcCommissionAmount !== null ? Number(o.apmcCommissionAmount) : Math.round(Number(o.grandTotal || 0) * 0.01));
+    const val = o.apmcCommissionAmount !== undefined && o.apmcCommissionAmount !== null && Number(o.apmcCommissionAmount) > 0
+      ? Number(o.apmcCommissionAmount)
+      : Math.round(Number(o.grandTotal || 0) * 0.01);
+    return sum + val;
   }, 0);
   const vendorTotalCommission = vendorTotalSafalComm + vendorTotalApmcComm;
   const vendorNetPayable = Math.max(0, vendorTotalAmount - vendorTotalCommission);
@@ -203,8 +209,8 @@ export const PurchaseOrdersPage: React.FC<PurchaseOrdersPageProps> = ({
         const headers = ['S.No', 'PO Number', 'Vendor', 'Area', 'Commodity', 'PO Amount (₹)', 'SAFAL 5% (₹)', 'APMC 1% (₹)', 'Total Commission (₹)', 'Net Amount (₹)', 'Date', 'Status'];
         const rows = vendorOrders.map((o, idx) => {
           const grand = Number(o.grandTotal || 0);
-          const safal = o.safalCommissionAmount ? Number(o.safalCommissionAmount) : Math.round(grand * 0.05);
-          const apmc = o.apmcCommissionAmount ? Number(o.apmcCommissionAmount) : Math.round(grand * 0.01);
+          const safal = Number(o.safalCommissionAmount || 0) > 0 ? Number(o.safalCommissionAmount) : Math.round(grand * 0.05);
+          const apmc = Number(o.apmcCommissionAmount || 0) > 0 ? Number(o.apmcCommissionAmount) : Math.round(grand * 0.01);
           const comm = safal + apmc;
           const net = Math.max(0, grand - comm);
           const itemsDesc = o.items && o.items.length > 0 ? o.items.map((i: any) => `${i.fruitName} (${i.quantity} ${i.unit})`).join('; ') : 'Wholesale Fruits';

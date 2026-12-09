@@ -84,6 +84,14 @@ const DEFAULT_DASHBOARD_DATA = {
     totalOutstandingVendorDue: 0,
     totalClosedPOValue: 0,
     totalPOWriteOffLossAdjustments: 0,
+    rawPOWriteOffLoss: 0,
+    netPOWriteOffLoss: 0,
+    lossOffsetBySafalCommission: 0,
+    totalGrossSafalCommission: 0,
+    totalNinjacartShare: 0,
+    totalSafalNetProfit: 0,
+    totalApmcCommission: 0,
+    rawRealizedLoss: 0,
     totalCDs: 0,
     openCDs: 0,
     closedCDs: 0,
@@ -1426,14 +1434,18 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate, onCrea
         </div>
 
         <div className="p-3.5 bg-white border border-gray-200 rounded-xl flex items-center justify-between shadow-2xs">
-          <div>
+          <div className="min-w-0 pr-2">
             <span className="text-[11px] text-gray-500 font-bold block uppercase tracking-wide">PO Loss / Write-Offs</span>
             <strong className="text-amber-800 text-lg font-black block mt-0.5">
               {formatCurrency(summary.totalPOWriteOffLossAdjustments || 0)}
             </strong>
-            <span className="text-[10px] text-amber-600 font-semibold">Realized Loss Adjustments</span>
+            <span className="text-[10px] text-amber-700 font-semibold block truncate">
+              {(summary.lossOffsetBySafalCommission || 0) > 0
+                ? `Gross ${formatCurrency(summary.rawPOWriteOffLoss || 0)} − 2% SAFAL ${formatCurrency(summary.lossOffsetBySafalCommission || 0)}`
+                : 'Realized Loss Adjustments'}
+            </span>
           </div>
-          <div className="w-10 h-10 rounded-xl bg-amber-50 text-amber-700 grid place-items-center">
+          <div className="w-10 h-10 rounded-xl bg-amber-50 text-amber-700 grid place-items-center shrink-0">
             <ReceiptIndianRupee size={20} />
           </div>
         </div>
@@ -1442,25 +1454,35 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate, onCrea
       {/* Second Row of Financial & Organizational KPIs */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-5">
         <div className="p-3.5 bg-white border border-gray-200 rounded-xl flex items-center justify-between">
-          <div>
+          <div className="min-w-0 pr-2">
             <span className="text-[11px] text-gray-500 font-bold block uppercase">Realized Profit</span>
             <strong className="text-emerald-700 text-lg font-black block mt-0.5">
               +{formatCurrency(summary.realizedProfit)}
             </strong>
+            {(summary.totalSafalNetProfit || 0) > 0 && (
+              <span className="text-[10px] text-emerald-700 font-semibold block truncate">
+                2% SAFAL Comm: {formatCurrency(summary.totalSafalNetProfit)}
+              </span>
+            )}
           </div>
-          <div className="w-10 h-10 rounded-xl bg-emerald-50 text-emerald-700 grid place-items-center">
+          <div className="w-10 h-10 rounded-xl bg-emerald-50 text-emerald-700 grid place-items-center shrink-0">
             <TrendingUp size={20} />
           </div>
         </div>
 
         <div className="p-3.5 bg-white border border-gray-200 rounded-xl flex items-center justify-between">
-          <div>
+          <div className="min-w-0 pr-2">
             <span className="text-[11px] text-gray-500 font-bold block uppercase">Realized Loss</span>
             <strong className="text-red-700 text-lg font-black block mt-0.5">
               -{formatCurrency(summary.realizedLoss)}
             </strong>
+            {(summary.lossOffsetBySafalCommission || 0) > 0 && (
+              <span className="text-[10px] text-emerald-700 font-semibold block truncate">
+                Decreased by {formatCurrency(summary.lossOffsetBySafalCommission)} (2% SAFAL)
+              </span>
+            )}
           </div>
-          <div className="w-10 h-10 rounded-xl bg-red-50 text-red-700 grid place-items-center">
+          <div className="w-10 h-10 rounded-xl bg-red-50 text-red-700 grid place-items-center shrink-0">
             <TrendingDown size={20} />
           </div>
         </div>
@@ -1489,6 +1511,42 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate, onCrea
           </div>
         </div>
       </div>
+
+      {/* SAFAL 5% Commission Split & Loss Offset Summary Strip (Strictly Admin Dashboard Only) */}
+      {user?.role === 'ADMIN' && (Number(summary.totalGrossSafalCommission || 0) > 0 || Number(summary.rawRealizedLoss || 0) > 0) && (
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-5 p-3.5 rounded-2xl bg-gradient-to-r from-emerald-50 via-white to-amber-50/70 border border-emerald-200 shadow-2xs">
+          <div className="bg-white/90 p-3 rounded-xl border border-emerald-100">
+            <span className="text-[10px] font-bold uppercase text-gray-500 block">SAFAL Commission (5%)</span>
+            <strong className="text-sm md:text-base font-black text-emerald-900 font-mono block mt-0.5">
+              {formatCurrency(summary.totalGrossSafalCommission || 0)}
+            </strong>
+            <span className="text-[10px] text-emerald-700 font-semibold">3% Ninjacart + 2% SAFAL</span>
+          </div>
+          <div className="bg-white/90 p-3 rounded-xl border border-amber-100">
+            <span className="text-[10px] font-bold uppercase text-amber-800 block">Ninjacart Share (3%)</span>
+            <strong className="text-sm md:text-base font-black text-amber-800 font-mono block mt-0.5">
+              {formatCurrency(summary.totalNinjacartShare || 0)}
+            </strong>
+            <span className="text-[10px] text-amber-700 font-semibold">Out of 5% Commission</span>
+          </div>
+          <div className="bg-white/90 p-3 rounded-xl border border-emerald-200">
+            <span className="text-[10px] font-bold uppercase text-[#064D2B] block">SAFAL Net Profit (2%)</span>
+            <strong className="text-sm md:text-base font-black text-[#087A3E] font-mono block mt-0.5">
+              +{formatCurrency(summary.totalSafalNetProfit || 0)}
+            </strong>
+            <span className="text-[10px] text-emerald-700 font-semibold">Deducted from Loss</span>
+          </div>
+          <div className="bg-white/90 p-3 rounded-xl border border-rose-100">
+            <span className="text-[10px] font-bold uppercase text-rose-700 block">Adjusted Net Loss</span>
+            <strong className="text-sm md:text-base font-black text-rose-700 font-mono block mt-0.5">
+              -{formatCurrency(summary.realizedLoss || 0)}
+            </strong>
+            <span className="text-[10px] text-gray-500 font-semibold">
+              Gross {formatCurrency(summary.rawRealizedLoss || 0)} &minus; 2% {formatCurrency(summary.lossOffsetBySafalCommission || 0)}
+            </span>
+          </div>
+        </div>
+      )}
 
       {/* Dynamic Charts Grid */}
       <div className="dashboard-grid">

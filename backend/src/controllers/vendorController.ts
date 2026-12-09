@@ -14,7 +14,7 @@ import {
 import { generateNextPONumber, extractPaymentProofs } from './purchaseOrderController.js';
 import { generateNextTripNumber } from './trackingController.js';
 import { geocodeLocation } from '../services/mapboxService.js';
-import { enrichPOWithSettlementDetails } from '../utils/settlementHelper.js';
+import { enrichPOWithSettlementDetails, splitSafalCommission } from '../utils/settlementHelper.js';
 export { enrichPOWithSettlementDetails } from '../utils/settlementHelper.js';
 
 interface GradedDispatchItem {
@@ -2021,13 +2021,20 @@ export async function settleVendorBalance(req: AuthRequest, res: Response) {
       finalStatus = finalProfitLoss > 0 ? 'PROFIT' : (finalProfitLoss < 0 ? 'LOSS' : 'BREAK_EVEN');
     }
 
+    const resolvedAdminSharePercent = totalSaleValue > 0 ? Math.round((adminShareAmount / totalSaleValue) * 10000) / 100 : 5;
+    const safalSplit = splitSafalCommission(adminShareAmount, resolvedAdminSharePercent);
+
     const settlementPayload = {
       settlementCompleted: isFullySettled,
       grossConsignmentTotal: grandTotal,
       totalSaleValue,
       totalBoxes,
-      adminSharePercent: totalSaleValue > 0 ? Math.round((adminShareAmount / totalSaleValue) * 10000) / 100 : 5,
+      adminSharePercent: resolvedAdminSharePercent,
       adminShareAmount,
+      ninjacartSharePercent: safalSplit.ninjacartSharePercent,
+      ninjacartShareAmount: safalSplit.ninjacartShareAmount,
+      safalNetProfitPercent: safalSplit.safalNetProfitPercent,
+      safalNetProfitAmount: safalSplit.safalNetProfitAmount,
       apmcSharePercent: totalSaleValue > 0 ? Math.round((apmcShareAmount / totalSaleValue) * 10000) / 100 : 1,
       apmcShareAmount,
       transportRatePerBox,
@@ -2052,7 +2059,7 @@ export async function settleVendorBalance(req: AuthRequest, res: Response) {
       settledAt: new Date().toISOString(),
       settledBy: req.user.name,
       vendorRealizedGain: netVendorPayable,
-      platformRevenue: adminShareAmount,
+      platformRevenue: safalSplit.safalNetProfitAmount,
       mandiCessPaid: apmcShareAmount,
       realizedProfitLoss: finalProfitLoss,
     };

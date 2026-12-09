@@ -132,10 +132,16 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({ onNotify }) => {
   // Vendor Commission Aggregations (5% SAFAL, 1% APMC, 6% Total, 94% Net)
   const vendorGross = vendorCommData.reduce((sum, p) => sum + Number(p.grandTotal || 0), 0);
   const vendorSafal = vendorCommData.reduce((sum, p) => {
-    return sum + (p.safalCommissionAmount !== undefined && p.safalCommissionAmount !== null ? Number(p.safalCommissionAmount) : Math.round(Number(p.grandTotal || 0) * 0.05));
+    const val = p.safalCommissionAmount !== undefined && p.safalCommissionAmount !== null && Number(p.safalCommissionAmount) > 0
+      ? Number(p.safalCommissionAmount)
+      : Math.round(Number(p.grandTotal || 0) * 0.05);
+    return sum + val;
   }, 0);
   const vendorApmc = vendorCommData.reduce((sum, p) => {
-    return sum + (p.apmcCommissionAmount !== undefined && p.apmcCommissionAmount !== null ? Number(p.apmcCommissionAmount) : Math.round(Number(p.grandTotal || 0) * 0.01));
+    const val = p.apmcCommissionAmount !== undefined && p.apmcCommissionAmount !== null && Number(p.apmcCommissionAmount) > 0
+      ? Number(p.apmcCommissionAmount)
+      : Math.round(Number(p.grandTotal || 0) * 0.01);
+    return sum + val;
   }, 0);
   const vendorTotalComm = vendorSafal + vendorApmc;
   const vendorNetPayable = Math.max(0, vendorGross - vendorTotalComm);
@@ -265,7 +271,11 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({ onNotify }) => {
         />
         <StatCard
           label="Realized Net P&L"
-          value={`+${formatCurrency(summary.realizedProfit - summary.realizedLoss)}`}
+          value={
+            summary.realizedProfit > 0 || summary.realizedLoss === 0
+              ? `+${formatCurrency(summary.realizedProfit)}`
+              : `-${formatCurrency(summary.realizedLoss)}`
+          }
           icon={<TrendingUp />}
           tone="blue"
           detail={`Profit: +${formatCurrency(summary.realizedProfit)} · Loss: -${formatCurrency(summary.realizedLoss)}`}

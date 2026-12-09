@@ -3,7 +3,7 @@ import bcrypt from 'bcryptjs';
 import { prisma } from '../config/db.js';
 import { AuthRequest } from '../middleware/auth.js';
 import { createAuditLog } from '../services/auditService.js';
-import { enrichPOWithSettlementDetails } from '../utils/settlementHelper.js';
+import { enrichPOWithSettlementDetails, splitSafalCommission } from '../utils/settlementHelper.js';
 
 // In-memory dashboard cache with 15s TTL to serve repeated dashboard clicks in < 1ms
 interface CachedDashboard {
@@ -19,6 +19,7 @@ export function clearDashboardCache() {
 export async function getAdminDashboard(req: AuthRequest, res: Response) {
   try {
     const isEmp = req.user?.role === 'EMPLOYEE';
+    const isAdminUser = req.user?.role === 'ADMIN';
     const cacheKey = `${req.user?.id || 'anon'}:${req.user?.role || 'EMP'}`;
     const cached = dashboardMemoryCache.get(cacheKey);
     if (cached && Date.now() < cached.expiry) {
@@ -158,7 +159,7 @@ export async function getAdminDashboard(req: AuthRequest, res: Response) {
         todayAttendances,
       ] = await Promise.all([
         prisma.purchaseOrder.findMany({
-          include: { supplier: true, createdBy: true, items: true },
+          include: { supplier: true, createdBy: true, items: true, financialRecord: true },
           orderBy: { createdAt: 'desc' },
         }).catch((err) => {
           console.warn('[Dashboard] Error querying POs:', err?.message);
@@ -294,10 +295,44 @@ export async function getAdminDashboard(req: AuthRequest, res: Response) {
       .filter((p) => isTrulyClosedPO(p))
       .reduce((sum, p) => sum + Number(p.grandTotal || 0), 0);
 
-    // 4. Total PO Write-Off / Loss Adjustments (ONLY truly closed admin POs, NOT vendor due!)
-    const totalPOWriteOffLossAdjustments = validPOs
+    // 4. Total PO Write-Off / Loss Adjustments (Gross before SAFAL commission offset)
+    const rawPOWriteOffLoss = validPOs
       .filter((p) => isTrulyClosedPO(p))
       .reduce((sum, p) => sum + Number(p.closureLossAmount || 0), 0);
+
+    // 5. Vendor Consignment Commission Breakdown (5% Gross SAFAL Comm -> 3% Ninjacart + 2% SAFAL Net Profit)
+    const vendorValidPOs = validPOs.filter((p) => isVendorOrder(p));
+    let totalGrossSafalCommission = 0;
+    let totalNinjacartShare = 0;
+    let totalSafalNetProfit = 0;
+    let totalApmcCommission = 0;
+    vendorValidPOs.forEach((p) => {
+      const s = p.settlementDetails;
+      const grand = Number(p.grandTotal || 0);
+      const grossSafal =
+        Number(s?.adminShareAmount || 0) > 0
+          ? Number(s.adminShareAmount)
+          : Number(p.safalCommissionAmount || 0) > 0
+          ? Number(p.safalCommissionAmount)
+          : Math.round(grand * 0.05);
+      const split = splitSafalCommission(grossSafal, Number(s?.adminSharePercent ?? 5));
+      const ninjacartAmt = Number(s?.ninjacartShareAmount ?? split.ninjacartShareAmount);
+      const safalNetAmt = Number(s?.safalNetProfitAmount ?? split.safalNetProfitAmount);
+      const apmcAmt =
+        Number(s?.apmcShareAmount || 0) > 0
+          ? Number(s.apmcShareAmount)
+          : Number(p.apmcCommissionAmount || 0) > 0
+          ? Number(p.apmcCommissionAmount)
+          : Math.round(grand * 0.01);
+      totalGrossSafalCommission += grossSafal;
+      totalNinjacartShare += ninjacartAmt;
+      totalSafalNetProfit += safalNetAmt;
+      totalApmcCommission += apmcAmt;
+    });
+    totalGrossSafalCommission = Math.round(totalGrossSafalCommission * 100) / 100;
+    totalNinjacartShare = Math.round(totalNinjacartShare * 100) / 100;
+    totalSafalNetProfit = Math.round(totalSafalNetProfit * 100) / 100;
+    totalApmcCommission = Math.round(totalApmcCommission * 100) / 100;
 
     const pendingApprovalPOs = poOrders.filter((p) => !isOrderRejected(p) && p.status === 'PENDING_APPROVAL').length;
     const pendingApprovalCDs = cdOrders.filter((p) => !isOrderRejected(p) && p.status === 'PENDING_APPROVAL').length;
@@ -355,23 +390,30 @@ export async function getAdminDashboard(req: AuthRequest, res: Response) {
       expenses.filter((e) => e.status === 'PAID_CLEARED').length +
       wages.filter((w) => w.status === 'PAID').length;
 
-    // Realized Profit & Loss (Operating P&L + PO Closure Write-Off Adjustments)
-    let realizedProfit = 0;
-    let realizedLoss = 0;
+    // Realized Profit & Loss (Operating P&L + PO Closure Write-Offs offset by SAFAL's 2% Commission Net Profit)
+    let rawRealizedProfit = 0;
+    let rawOperatingLoss = 0;
     let pendingFinancialResults = 0;
 
     financialRecords.forEach((f) => {
       if (f.financialStatus === 'PROFIT' && f.realizedProfitLoss) {
-        realizedProfit += Number(f.realizedProfitLoss);
+        rawRealizedProfit += Number(f.realizedProfitLoss);
       } else if (f.financialStatus === 'LOSS' && f.realizedProfitLoss) {
-        realizedLoss += Math.abs(Number(f.realizedProfitLoss));
+        rawOperatingLoss += Math.abs(Number(f.realizedProfitLoss));
       } else {
         pendingFinancialResults += 1;
       }
     });
 
-    // Transfer PO write-off balances into Realized Loss accounting category
-    realizedLoss += totalPOWriteOffLossAdjustments;
+    // Deduct SAFAL's 2% Net Commission Profit (from 5% SAFAL Commission after 3% Ninjacart share) from Realized Loss — strictly Admin-only Dashboard calculation
+    const rawRealizedLoss = Math.round((rawOperatingLoss + rawPOWriteOffLoss) * 100) / 100;
+    const effectiveSafalProfitOffset = isAdminUser ? totalSafalNetProfit : 0;
+    const lossOffsetBySafalCommission = isAdminUser ? Math.min(rawRealizedLoss, totalSafalNetProfit) : 0;
+    const realizedLoss = Math.max(0, Math.round((rawRealizedLoss - effectiveSafalProfitOffset) * 100) / 100);
+    const surplusCommissionProfit = Math.max(0, Math.round((effectiveSafalProfitOffset - rawRealizedLoss) * 100) / 100);
+    const realizedProfit = Math.round((rawRealizedProfit + surplusCommissionProfit) * 100) / 100;
+    const netPOWriteOffLoss = Math.max(0, Math.round((rawPOWriteOffLoss - effectiveSafalProfitOffset) * 100) / 100);
+    const totalPOWriteOffLossAdjustments = isAdminUser ? netPOWriteOffLoss : rawPOWriteOffLoss;
 
     // PO Status Distribution
     const statusCounts = {
@@ -436,6 +478,18 @@ export async function getAdminDashboard(req: AuthRequest, res: Response) {
         totalOutstandingVendorDue,
         totalClosedPOValue,
         totalPOWriteOffLossAdjustments,
+        ...(isAdminUser
+          ? {
+              rawPOWriteOffLoss,
+              netPOWriteOffLoss,
+              lossOffsetBySafalCommission,
+              totalGrossSafalCommission,
+              totalNinjacartShare,
+              totalSafalNetProfit,
+              totalApmcCommission,
+              rawRealizedLoss,
+            }
+          : {}),
         totalCDs,
         openCDs,
         closedCDs,
