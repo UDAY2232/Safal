@@ -13,6 +13,10 @@ import {
   generateNextPaymentRef,
 } from './buyerController.js';
 import { generateNextEmployeeId } from './employeeController.js';
+import {
+  confirmBulkCustomerMapping,
+  previewExistingCustomerMappings,
+} from '../services/areaAssignmentService.js';
 
 const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
 
@@ -529,11 +533,15 @@ async function buildEmployeePortfolioMetrics(employeeId: string, start: Date | n
       mobile: buyer.mobile,
       email: buyer.email,
       area: buyer.area,
+      villageTown: buyer.villageTown,
       city: buyer.city,
       category: buyer.category,
       status: buyer.status,
+      registrationDate: buyer.registrationDate,
       totalTransactions: totalTxnsLifetime,
+      totalPurchaseOrders: totalTxnsLifetime,
       repeatPurchaseStatus: totalTxnsLifetime >= 2 ? 'Repeat Buyer' : totalTxnsLifetime === 1 ? 'First-Time Buyer' : 'No Purchase Yet',
+      isRepeatCustomer: totalTxnsLifetime >= 2,
       isInactiveByPeriod: daysSinceLast !== null && daysSinceLast > inactivityDays,
       daysSinceLastPurchase: daysSinceLast,
       lastPurchaseDate,
@@ -1892,6 +1900,8 @@ async function executeCustomerTransfer(params: {
   buyerIds: string[];
   newEmployeeId: string;
   reason?: string;
+  transferNotes?: string;
+  transferType?: 'INDIVIDUAL' | 'BULK';
   actor: { id: string; name?: string | null; role: string };
   ipAddress?: string;
 }) {
@@ -1923,20 +1933,28 @@ async function executeCustomerTransfer(params: {
     throw err;
   }
 
-  if (buyers.length !== uniqueIds.length) {
-    const foundSet = new Set(buyers.map((b) => b.id));
-    const missing = uniqueIds.filter((id) => !foundSet.has(id));
-    const err: any = new Error(`Customer record(s) not found: ${missing.join(', ')}`);
+  const foundMap = new Map(buyers.map((b) => [b.id, b]));
+  const missingIds = uniqueIds.filter((id) => !foundMap.has(id));
+  const failedBuyers: Array<{ buyerId: string; buyerCode?: string; businessName?: string; reason: string }> = missingIds.map((id) => ({
+    buyerId: id,
+    reason: 'Customer record not found',
+  }));
+
+  if (buyers.length === 0) {
+    const err: any = new Error(`Customer record(s) not found: ${missingIds.join(', ')}`);
     err.status = 404;
     throw err;
   }
 
   const cleanReason = params.reason ? String(params.reason).trim() : '';
+  const cleanNotes = params.transferNotes ? String(params.transferNotes).trim() : null;
+  const resolvedType: 'INDIVIDUAL' | 'BULK' =
+    params.transferType || (uniqueIds.length > 1 ? 'BULK' : 'INDIVIDUAL');
 
   // Prevent duplicate active assignment to the exact same employee
   const activeMatches = await prisma.buyerEmployeeAssignment.findMany({
     where: {
-      buyerId: { in: uniqueIds },
+      buyerId: { in: buyers.map((b) => b.id) },
       employeeId: emp.id,
       isActive: true,
     },
@@ -1950,6 +1968,14 @@ async function executeCustomerTransfer(params: {
   const skipped = buyers.filter(
     (b) => b.assignedEmployeeId === emp.id && activeMatchSet.has(b.id)
   );
+  for (const sb of skipped) {
+    failedBuyers.push({
+      buyerId: sb.id,
+      buyerCode: sb.buyerCode,
+      businessName: sb.businessName,
+      reason: `Already assigned to ${emp.fullName} (${emp.employeeId})`,
+    });
+  }
 
   if (transferable.length === 0) {
     const label =
@@ -1997,7 +2023,9 @@ async function executeCustomerTransfer(params: {
           status: 'ACTIVE',
           isActive: true,
           transferStatus: 'COMPLETED',
+          transferType: resolvedType,
           reason: effectiveReason,
+          transferNotes: cleanNotes,
         },
         include: {
           buyer: { select: { id: true, buyerCode: true, businessName: true, area: true, city: true } },
@@ -2119,6 +2147,8 @@ async function executeCustomerTransfer(params: {
     assignments: createdAssignments,
     transferredCount: transferable.length,
     skippedCount: skipped.length,
+    failedCount: failedBuyers.length,
+    failedBuyers,
     skippedBuyers: skipped.map((b) => ({ id: b.id, buyerCode: b.buyerCode, businessName: b.businessName })),
     targetEmployee: { id: emp.id, employeeId: emp.employeeId, fullName: emp.fullName },
   };
@@ -2130,11 +2160,13 @@ export async function assignBuyerToEmployeeAdmin(req: AuthRequest, res: Response
       return res.status(403).json({ error: 'Only Admin can assign or transfer customers to sales employees' });
     }
 
-    const { buyerId, employeeId, reason } = req.body;
+    const { buyerId, employeeId, reason, transferNotes } = req.body;
     const result = await executeCustomerTransfer({
       buyerIds: buyerId ? [String(buyerId)] : [],
       newEmployeeId: String(employeeId || ''),
       reason,
+      transferNotes,
+      transferType: 'INDIVIDUAL',
       actor: { id: req.user.id, name: req.user.name, role: req.user.role },
       ipAddress: req.ip,
     });
@@ -2156,7 +2188,7 @@ export async function transferCustomersAdmin(req: AuthRequest, res: Response) {
       return res.status(403).json({ error: 'Only Admin can transfer customers' });
     }
 
-    const { buyerIds, buyerId, employeeId, reason } = req.body || {};
+    const { buyerIds, buyerId, employeeId, reason, transferNotes, transferType } = req.body || {};
     const idsList: string[] = Array.isArray(buyerIds) && buyerIds.length > 0
       ? buyerIds.map((id: any) => String(id))
       : buyerId
@@ -2167,14 +2199,16 @@ export async function transferCustomersAdmin(req: AuthRequest, res: Response) {
       buyerIds: idsList,
       newEmployeeId: String(employeeId || ''),
       reason,
+      transferNotes,
+      transferType: transferType || (idsList.length > 1 ? 'BULK' : 'INDIVIDUAL'),
       actor: { id: req.user.id, name: req.user.name, role: req.user.role },
       ipAddress: req.ip,
     });
 
     const msg =
-      result.transferredCount === 1
+      result.transferredCount === 1 && result.failedCount === 0
         ? `Customer ${result.assignments[0]?.buyer?.businessName || ''} transferred to ${result.targetEmployee.fullName} cleanly.`
-        : `Transferred ${result.transferredCount} customers to ${result.targetEmployee.fullName} cleanly.${result.skippedCount > 0 ? ` (${result.skippedCount} skipped as already assigned.)` : ''}`;
+        : `Transferred ${result.transferredCount} customer(s) to ${result.targetEmployee.fullName}.${result.failedCount > 0 ? ` (${result.failedCount} failed/skipped)` : ''}`;
 
     return res.json({
       message: msg,
@@ -2188,14 +2222,33 @@ export async function transferCustomersAdmin(req: AuthRequest, res: Response) {
 
 export async function getCustomerTransferHistoryAdmin(req: AuthRequest, res: Response) {
   try {
-    const { search, employeeId, buyerId, fromDate, toDate, limit = '200' } = req.query as Record<string, string>;
+    const {
+      search,
+      employeeId,
+      previousEmployeeId,
+      newEmployeeId,
+      transferType,
+      buyerId,
+      fromDate,
+      toDate,
+      limit = '250',
+    } = req.query as Record<string, string>;
     const where: any = {};
 
     if (buyerId && buyerId !== 'ALL') {
       where.buyerId = buyerId;
     }
-    if (employeeId && employeeId !== 'ALL') {
+    if (previousEmployeeId && previousEmployeeId !== 'ALL') {
+      where.previousEmployeeId = previousEmployeeId === 'UNASSIGNED' ? null : previousEmployeeId;
+    }
+    if (newEmployeeId && newEmployeeId !== 'ALL') {
+      where.employeeId = newEmployeeId;
+    }
+    if (employeeId && employeeId !== 'ALL' && !previousEmployeeId && !newEmployeeId) {
       where.OR = [{ employeeId }, { previousEmployeeId: employeeId }];
+    }
+    if (transferType && transferType !== 'ALL') {
+      where.transferType = transferType;
     }
     if (fromDate || toDate) {
       where.assignedAt = {};
@@ -2222,7 +2275,7 @@ export async function getCustomerTransferHistoryAdmin(req: AuthRequest, res: Res
         },
       },
       orderBy: { assignedAt: 'desc' },
-      take: Math.min(500, Math.max(10, Number(limit) || 200)),
+      take: Math.min(500, Math.max(10, Number(limit) || 250)),
     });
 
     let records = rows.map((r) => ({
@@ -2244,6 +2297,8 @@ export async function getCustomerTransferHistoryAdmin(req: AuthRequest, res: Res
       transferredAt: r.assignedAt,
       unassignedAt: r.unassignedAt,
       reason: r.reason || '—',
+      transferNotes: (r as any).transferNotes || null,
+      transferType: (r as any).transferType || 'INDIVIDUAL',
       transferStatus: r.transferStatus || 'COMPLETED',
       assignmentStatus: r.status,
       isActive: r.isActive,
@@ -2369,6 +2424,48 @@ export async function convertLeadToBuyerAdmin(req: AuthRequest, res: Response) {
     });
   } catch (err: any) {
     return res.status(500).json({ error: err.message || 'Failed to convert lead to buyer' });
+  }
+}
+
+export async function previewExistingCustomerMappingAdmin(req: AuthRequest, res: Response) {
+  try {
+    if (req.user?.role !== 'ADMIN' && req.user?.role !== 'ACCOUNTANT') {
+      return res.status(403).json({ error: 'Only Admin can inspect customer area mapping preview' });
+    }
+    const { areaFilter, employeeFilter, statusFilter, search } = {
+      ...req.query,
+      ...(req.body || {}),
+    } as Record<string, string>;
+
+    const preview = await previewExistingCustomerMappings({
+      areaFilter,
+      employeeFilter,
+      statusFilter,
+      search,
+    });
+    return res.json(preview);
+  } catch (err: any) {
+    console.error('previewExistingCustomerMappingAdmin error:', err);
+    return res.status(500).json({ error: err.message || 'Failed to build area mapping preview' });
+  }
+}
+
+export async function confirmExistingCustomerMappingAdmin(req: AuthRequest, res: Response) {
+  try {
+    if (req.user?.role !== 'ADMIN') {
+      return res.status(403).json({ error: 'Only Admin can confirm bulk customer area mapping' });
+    }
+    const { decisions, reason } = req.body || {};
+    const outcome = await confirmBulkCustomerMapping({
+      decisions: Array.isArray(decisions) ? decisions : [],
+      reason,
+      actor: { id: req.user.id, name: req.user.name, role: req.user.role },
+      ipAddress: req.ip,
+    });
+    return res.json(outcome);
+  } catch (err: any) {
+    console.error('confirmExistingCustomerMappingAdmin error:', err);
+    return res.status(err.status || 500).json({ error: err.message || 'Failed to execute bulk customer mapping' });
   }
 }
 

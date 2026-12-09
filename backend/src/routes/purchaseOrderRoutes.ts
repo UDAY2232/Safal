@@ -15,6 +15,8 @@ import {
   createDuePurchaseOrder,
   deletePurchaseOrder,
   updatePurchaseOrder,
+  transferCDResponsibility,
+  getCDTransferHistory,
 } from '../controllers/purchaseOrderController.js';
 import { authenticateToken } from '../middleware/auth.js';
 import { requireRole } from '../middleware/rbac.js';
@@ -24,10 +26,12 @@ const router = Router();
 
 router.use(authenticateToken);
 
-router.get('/', requireRole('ADMIN', 'ACCOUNTANT', 'EMPLOYEE', 'VENDOR'), getPurchaseOrders);
-router.get('/:id/pdf', requireRole('ADMIN', 'ACCOUNTANT', 'EMPLOYEE', 'VENDOR'), downloadPurchaseOrderPDF);
-router.get('/:id(*)/pdf', requireRole('ADMIN', 'ACCOUNTANT', 'EMPLOYEE', 'VENDOR'), downloadPurchaseOrderPDF);
-router.get('/:id(*)', requireRole('ADMIN', 'ACCOUNTANT', 'EMPLOYEE', 'VENDOR'), getPurchaseOrderById);
+router.get('/', requireRole('ADMIN', 'ACCOUNTANT', 'EMPLOYEE', 'SALES_EMPLOYEE', 'VENDOR'), getPurchaseOrders);
+router.get('/cd-transfer-history', requireRole('ADMIN', 'ACCOUNTANT'), getCDTransferHistory);
+router.post('/transfer-cd', requireRole('ADMIN'), transferCDResponsibility);
+router.get('/:id/pdf', requireRole('ADMIN', 'ACCOUNTANT', 'EMPLOYEE', 'SALES_EMPLOYEE', 'VENDOR'), downloadPurchaseOrderPDF);
+router.get('/:id(*)/pdf', requireRole('ADMIN', 'ACCOUNTANT', 'EMPLOYEE', 'SALES_EMPLOYEE', 'VENDOR'), downloadPurchaseOrderPDF);
+router.get('/:id(*)', requireRole('ADMIN', 'ACCOUNTANT', 'EMPLOYEE', 'SALES_EMPLOYEE', 'VENDOR'), getPurchaseOrderById);
 router.put('/:id/closed-edit', requireRole('ADMIN'), editClosedPurchaseOrder);
 router.post('/:id/closed-edit', requireRole('ADMIN'), editClosedPurchaseOrder);
 router.put('/:id(*)', requireRole('ADMIN', 'ACCOUNTANT', 'EMPLOYEE'), updatePurchaseOrder);
@@ -46,8 +50,8 @@ router.post('/:id/close', requireRole('ADMIN'), closePurchaseOrder);
 router.post('/:id/verify-proof', requireRole('ADMIN', 'ACCOUNTANT'), verifyDuePaymentProof);
 
 // Due Settlement & Payment Recording (with optional payment proof upload)
-router.post('/:id/payments', requireRole('ADMIN', 'ACCOUNTANT', 'EMPLOYEE'), upload.single('proof'), recordDuePayment);
-router.post('/:id/due-payment', requireRole('ADMIN', 'ACCOUNTANT', 'EMPLOYEE'), upload.single('proof'), recordDuePayment);
+router.post('/:id/payments', requireRole('ADMIN', 'ACCOUNTANT', 'EMPLOYEE', 'SALES_EMPLOYEE'), upload.single('proof'), recordDuePayment);
+router.post('/:id/due-payment', requireRole('ADMIN', 'ACCOUNTANT', 'EMPLOYEE', 'SALES_EMPLOYEE'), upload.single('proof'), recordDuePayment);
 
 // Financial Profit & Loss Tracking
 router.post('/:id/financials', requireRole('ADMIN', 'ACCOUNTANT', 'EMPLOYEE'), updateFinancialRecords);

@@ -9,6 +9,11 @@ import {
   calculateBearing,
   computeLiveSpeedKmH,
 } from '../services/mapboxService.js';
+import {
+  applyBuyerOwnershipChangeTx,
+  matchBuyerToFieldArea,
+  resolveResponsibleEmployeeForArea,
+} from '../services/areaAssignmentService.js';
 
 function cleanFieldBreadcrumbs(
   points: Array<{ lat: number; lng: number; speed?: number | null; bearing?: number | null; accuracy?: number | null; isInsideArea?: boolean; recordedAt?: any }>
@@ -76,36 +81,69 @@ export async function getFieldAreas(req: AuthRequest, res: Response) {
     const userRole = req.user?.role;
     const userId = req.user?.id;
 
-    if (userRole === 'EMPLOYEE' && userId) {
+    if ((userRole === 'EMPLOYEE' || userRole === 'SALES_EMPLOYEE') && userId) {
       const emp = await getEmployeeForUser(userId);
       if (!emp) {
         return res.json([]);
       }
 
-      // Return only areas assigned to this employee
-      const assignments = await prisma.fieldAreaAssignment.findMany({
-        where: {
-          employeeId: emp.id,
-          isActive: true,
-        },
-        include: {
-          area: {
-            include: {
-              sellers: {
-                where: { registeredEmployeeId: emp.id },
-              },
-              visits: {
-                where: { employeeId: emp.id },
+      // Return only areas assigned to this employee + matched area customers (read-only view, does NOT change ownership)
+      const [assignments, allBuyers] = await Promise.all([
+        prisma.fieldAreaAssignment.findMany({
+          where: {
+            employeeId: emp.id,
+            isActive: true,
+          },
+          include: {
+            area: {
+              include: {
+                sellers: {
+                  where: { registeredEmployeeId: emp.id },
+                },
+                visits: {
+                  where: { employeeId: emp.id },
+                },
               },
             },
           },
-        },
-      });
+        }),
+        prisma.buyerProfile.findMany({
+          select: {
+            id: true,
+            buyerCode: true,
+            businessName: true,
+            contactPerson: true,
+            mobile: true,
+            area: true,
+            villageTown: true,
+            mandal: true,
+            city: true,
+            district: true,
+            address: true,
+            fieldAreaId: true,
+            status: true,
+            assignedEmployeeId: true,
+            assignedEmployee: { select: { id: true, employeeId: true, fullName: true } },
+          },
+        }),
+      ]);
+
+      const myAreaList = assignments.map((a) => a.area);
+      const areaBuyersMap = new Map<string, any[]>();
+      for (const b of allBuyers) {
+        const m = matchBuyerToFieldArea(b, myAreaList);
+        if (m.matchedArea) {
+          const list = areaBuyersMap.get(m.matchedArea.id) || [];
+          list.push(b);
+          areaBuyersMap.set(m.matchedArea.id, list);
+        }
+      }
 
       const areas = assignments.map((a) => {
         const area = a.area;
         const sellers = area.sellers || [];
         const visits = area.visits || [];
+        const areaBuyers = areaBuyersMap.get(area.id) || [];
         const purchasingSellers = sellers.filter((s) => s.purchaseCount > 0);
         const verifiedSellers = sellers.filter((s) => s.isVerified);
         const totalPurchaseVal = purchasingSellers.reduce(
@@ -123,9 +161,21 @@ export async function getFieldAreas(req: AuthRequest, res: Response) {
           centerLng: area.centerLng,
           radiusMeters: area.radiusMeters,
           isActive: area.isActive,
+          isPrimary: a.isPrimary,
           assignedDate: a.assignedAt,
           assignmentId: a.id,
           assignmentNotes: a.notes,
+          customersInArea: areaBuyers.map((b) => ({
+            id: b.id,
+            buyerCode: b.buyerCode,
+            businessName: b.businessName,
+            contactPerson: b.contactPerson,
+            mobile: b.mobile,
+            area: b.area || b.villageTown || b.city,
+            status: b.status,
+            isAssignedToMe: b.assignedEmployeeId === emp.id,
+            assignedEmployeeName: b.assignedEmployee?.fullName || 'Unassigned',
+          })),
           metrics: {
             visitsCount: visits.length,
             sellersContacted: sellers.length,
@@ -133,6 +183,8 @@ export async function getFieldAreas(req: AuthRequest, res: Response) {
             verifiedSellers: verifiedSellers.length,
             purchasingSellers: purchasingSellers.length,
             totalPurchaseValue: totalPurchaseVal,
+            totalCustomersInArea: areaBuyers.length,
+            myAssignedCustomersInArea: areaBuyers.filter((b) => b.assignedEmployeeId === emp.id).length,
           },
         };
       });
@@ -140,30 +192,66 @@ export async function getFieldAreas(req: AuthRequest, res: Response) {
       return res.json(areas);
     }
 
-    // Admin / Accountant: return all areas with employee assignments & global metrics
-    const areas = await prisma.fieldArea.findMany({
-      orderBy: { name: 'asc' },
-      include: {
-        assignments: {
-          where: { isActive: true },
-          include: {
-            employee: true,
+    // Admin / Accountant: return all areas with employee assignments, conflicts & customer metrics
+    const [areas, allBuyers] = await Promise.all([
+      prisma.fieldArea.findMany({
+        orderBy: { name: 'asc' },
+        include: {
+          assignments: {
+            where: { isActive: true },
+            include: {
+              employee: true,
+            },
           },
+          sellers: true,
+          visits: true,
         },
-        sellers: true,
-        visits: true,
-      },
-    });
+      }),
+      prisma.buyerProfile.findMany({
+        select: {
+          id: true,
+          buyerCode: true,
+          businessName: true,
+          contactPerson: true,
+          mobile: true,
+          area: true,
+          villageTown: true,
+          mandal: true,
+          city: true,
+          district: true,
+          address: true,
+          fieldAreaId: true,
+          status: true,
+          assignedEmployeeId: true,
+          assignedEmployee: { select: { id: true, employeeId: true, fullName: true } },
+        },
+      }),
+    ]);
+
+    const areaBuyersMap = new Map<string, any[]>();
+    for (const b of allBuyers) {
+      const match = matchBuyerToFieldArea(b, areas);
+      if (match.matchedArea) {
+        const list = areaBuyersMap.get(match.matchedArea.id) || [];
+        list.push(b);
+        areaBuyersMap.set(match.matchedArea.id, list);
+      }
+    }
 
     const enriched = areas.map((area) => {
       const sellers = area.sellers || [];
       const visits = area.visits || [];
+      const areaBuyers = areaBuyersMap.get(area.id) || [];
+      const resolution = resolveResponsibleEmployeeForArea(area);
       const purchasingSellers = sellers.filter((s) => s.purchaseCount > 0);
       const verifiedSellers = sellers.filter((s) => s.isVerified);
       const totalPurchaseVal = purchasingSellers.reduce(
         (sum, s) => sum + Number(s.totalPurchaseValue || 0),
         0
       );
+
+      const assignedBuyersCount = areaBuyers.filter((b) => Boolean(b.assignedEmployeeId)).length;
+      const unassignedBuyersCount = areaBuyers.length - assignedBuyersCount;
 
       return {
         id: area.id,
@@ -175,13 +263,39 @@ export async function getFieldAreas(req: AuthRequest, res: Response) {
         centerLng: area.centerLng,
         radiusMeters: area.radiusMeters,
         isActive: area.isActive,
+        assignmentStatus: resolution.status,
+        hasConflict: resolution.hasConflict,
+        responsibleEmployee: resolution.responsibleEmployee
+          ? {
+              id: resolution.responsibleEmployee.id,
+              employeeId: resolution.responsibleEmployee.employeeId,
+              fullName: resolution.responsibleEmployee.fullName,
+            }
+          : null,
         assignedEmployees: area.assignments.map((a) => ({
           assignmentId: a.id,
           employeeId: a.employee.id,
           employeeName: a.employee.fullName,
           employeeCode: a.employee.employeeId,
           email: a.employee.email,
+          status: a.employee.status,
+          isPrimary: a.isPrimary,
           assignedAt: a.assignedAt,
+          notes: a.notes,
+        })),
+        customerMetrics: {
+          totalCustomers: areaBuyers.length,
+          assignedCustomers: assignedBuyersCount,
+          unassignedCustomers: unassignedBuyersCount,
+        },
+        customersPreview: areaBuyers.map((b) => ({
+          id: b.id,
+          buyerCode: b.buyerCode,
+          businessName: b.businessName,
+          mobile: b.mobile,
+          area: b.area || b.villageTown || b.city,
+          assignedEmployeeId: b.assignedEmployeeId,
+          assignedEmployeeName: b.assignedEmployee?.fullName || 'Unassigned',
         })),
         metrics: {
           visitsCount: visits.length,
@@ -318,7 +432,7 @@ export async function assignAreaToEmployee(req: AuthRequest, res: Response) {
       return res.status(403).json({ error: 'Admin authorization required' });
     }
 
-    const { employeeId, areaId, areaIds, notes } = req.body;
+    const { employeeId, areaId, areaIds, notes, isPrimary = false, replaceExisting = false } = req.body;
     const targetAreaIds: string[] = Array.isArray(areaIds) && areaIds.length > 0
       ? Array.from(new Set(areaIds.map((id: any) => String(id).trim()).filter(Boolean)))
       : areaId
@@ -329,16 +443,49 @@ export async function assignAreaToEmployee(req: AuthRequest, res: Response) {
       return res.status(400).json({ error: 'employeeId and areaId/areaIds are required' });
     }
 
-    const [emp, foundAreas] = await Promise.all([
+    const [emp, foundAreas, allBuyers] = await Promise.all([
       prisma.employee.findUnique({ where: { id: employeeId } }),
-      prisma.fieldArea.findMany({ where: { id: { in: targetAreaIds } } }),
+      prisma.fieldArea.findMany({
+        where: { id: { in: targetAreaIds } },
+        include: {
+          assignments: {
+            where: { isActive: true },
+            include: { employee: { select: { id: true, employeeId: true, fullName: true, status: true } } },
+          },
+        },
+      }),
+      prisma.buyerProfile.findMany({
+        include: { assignedEmployee: { select: { id: true, employeeId: true, fullName: true } } },
+      }),
     ]);
 
-    if (!emp) return res.status(404).json({ error: 'Employee not found' });
+    if (!emp || emp.status !== 'ACTIVE') {
+      return res.status(404).json({ error: 'Active employee not found' });
+    }
     if (foundAreas.length === 0) return res.status(404).json({ error: 'Area not found' });
 
     const createdAssignments = [];
+    const reassignmentPrompts: Array<any> = [];
+
     for (const area of foundAreas) {
+      const priorRes = resolveResponsibleEmployeeForArea(area);
+      const otherActive = area.assignments.filter((a) => a.employeeId !== employeeId);
+      const prevEmp = priorRes.responsibleEmployee || otherActive[0]?.employee || null;
+
+      if (replaceExisting && otherActive.length > 0) {
+        await prisma.fieldAreaAssignment.deleteMany({
+          where: { areaId: area.id, employeeId: { not: employeeId } },
+        });
+      }
+
+      const shouldBePrimary = Boolean(replaceExisting || isPrimary || otherActive.length === 0);
+      if (shouldBePrimary && otherActive.length > 0 && !replaceExisting) {
+        await prisma.fieldAreaAssignment.updateMany({
+          where: { areaId: area.id, employeeId: { not: employeeId }, isActive: true },
+          data: { isPrimary: false },
+        });
+      }
+
       const assignment = await prisma.fieldAreaAssignment.upsert({
         where: {
           employeeId_areaId: {
@@ -348,6 +495,7 @@ export async function assignAreaToEmployee(req: AuthRequest, res: Response) {
         },
         update: {
           isActive: true,
+          isPrimary: shouldBePrimary,
           notes: notes ? String(notes).trim() : undefined,
           assignedById: req.user?.id,
           assignedAt: new Date(),
@@ -358,6 +506,7 @@ export async function assignAreaToEmployee(req: AuthRequest, res: Response) {
           notes: notes ? String(notes).trim() : undefined,
           assignedById: req.user?.id,
           isActive: true,
+          isPrimary: shouldBePrimary,
         },
         include: {
           area: true,
@@ -365,6 +514,57 @@ export async function assignAreaToEmployee(req: AuthRequest, res: Response) {
         },
       });
       createdAssignments.push(assignment);
+
+      const actionType =
+        prevEmp && prevEmp.id !== emp.id
+          ? 'REASSIGNED'
+          : otherActive.length > 0 && shouldBePrimary
+          ? 'CONFLICT_RESOLVED'
+          : 'ASSIGNED';
+
+      await prisma.fieldAreaAssignmentHistory.create({
+        data: {
+          areaId: area.id,
+          previousEmployeeId: prevEmp?.id || null,
+          previousEmployeeName: prevEmp?.fullName || null,
+          previousEmployeeCode: prevEmp?.employeeId || null,
+          newEmployeeId: emp.id,
+          newEmployeeName: emp.fullName,
+          newEmployeeCode: emp.employeeId,
+          action: actionType,
+          changedById: req.user?.id || null,
+          changedByName: req.user?.name || 'Admin',
+          notes: notes ? String(notes).trim() : null,
+        },
+      });
+
+      // Check affected existing customers in this area without silently changing them!
+      const affected = allBuyers
+        .filter((b) => {
+          const match = matchBuyerToFieldArea(b, [area]);
+          const inThisArea = b.fieldAreaId === area.id || match.matchedArea?.id === area.id;
+          return inThisArea && b.assignedEmployeeId !== emp.id;
+        })
+        .map((b) => ({
+          id: b.id,
+          buyerCode: b.buyerCode,
+          businessName: b.businessName,
+          area: b.area || area.name,
+          currentEmployeeId: b.assignedEmployeeId,
+          currentEmployeeName: b.assignedEmployee?.fullName || 'Unassigned',
+        }));
+
+      if (affected.length > 0) {
+        reassignmentPrompts.push({
+          areaId: area.id,
+          areaName: area.name,
+          newEmployeeId: emp.id,
+          newEmployeeName: emp.fullName,
+          newEmployeeCode: emp.employeeId,
+          affectedBuyersCount: affected.length,
+          affectedBuyers: affected,
+        });
+      }
     }
 
     await createAuditLog({
@@ -374,15 +574,22 @@ export async function assignAreaToEmployee(req: AuthRequest, res: Response) {
       action: 'FIELD_AREA_ASSIGNED',
       entityType: 'FIELD_WORK',
       entityId: createdAssignments[0].id,
-      details: `Assigned area(s) ${foundAreas.map((a) => a.name).join(', ')} to employee ${emp.fullName}`,
+      details: `Assigned area(s) ${foundAreas.map((a) => a.name).join(', ')} to employee ${emp.fullName} (${emp.employeeId})`,
       ipAddress: req.ip,
     });
 
     notifyLiveSync({ type: 'FIELD_AREA_UPDATED' });
     return res.json(
       createdAssignments.length === 1
-        ? createdAssignments[0]
-        : { assignments: createdAssignments, count: createdAssignments.length }
+        ? {
+            ...createdAssignments[0],
+            reassignmentPrompt: reassignmentPrompts[0] || null,
+          }
+        : {
+            assignments: createdAssignments,
+            count: createdAssignments.length,
+            reassignmentPrompts,
+          }
     );
   } catch (err: any) {
     console.error('Error assigning field area:', err);
@@ -406,6 +613,19 @@ export async function removeAreaAssignment(req: AuthRequest, res: Response) {
       return res.status(404).json({ error: 'Assignment not found' });
     }
 
+    await prisma.fieldAreaAssignmentHistory.create({
+      data: {
+        areaId: assignment.areaId,
+        previousEmployeeId: assignment.employeeId,
+        previousEmployeeName: assignment.employee.fullName,
+        previousEmployeeCode: assignment.employee.employeeId,
+        action: 'REMOVED',
+        changedById: req.user?.id || null,
+        changedByName: req.user?.name || 'Admin',
+        notes: 'Area assignment removed by Admin',
+      },
+    });
+
     await prisma.fieldAreaAssignment.delete({ where: { id } });
 
     await createAuditLog({
@@ -424,6 +644,274 @@ export async function removeAreaAssignment(req: AuthRequest, res: Response) {
   } catch (err: any) {
     console.error('Error removing assignment:', err);
     return res.status(500).json({ error: 'Failed to remove area assignment' });
+  }
+}
+
+export async function resolveAreaConflictPrimary(req: AuthRequest, res: Response) {
+  try {
+    if (req.user?.role !== 'ADMIN') {
+      return res.status(403).json({ error: 'Admin authorization required' });
+    }
+    const { id } = req.params;
+    const { primaryEmployeeId, removeOtherAssignments = false, notes } = req.body;
+    if (!primaryEmployeeId) {
+      return res.status(400).json({ error: 'primaryEmployeeId is required to resolve conflict' });
+    }
+
+    const area = await prisma.fieldArea.findUnique({
+      where: { id },
+      include: {
+        assignments: {
+          where: { isActive: true },
+          include: { employee: { select: { id: true, employeeId: true, fullName: true, status: true } } },
+        },
+      },
+    });
+    if (!area) return res.status(404).json({ error: 'Area not found' });
+
+    const chosen = area.assignments.find((a) => a.employeeId === primaryEmployeeId);
+    if (!chosen || chosen.employee.status !== 'ACTIVE') {
+      return res.status(400).json({ error: 'Selected primary employee must have an active assignment in this area' });
+    }
+
+    await prisma.$transaction(async (tx) => {
+      if (removeOtherAssignments) {
+        await tx.fieldAreaAssignment.deleteMany({
+          where: { areaId: area.id, employeeId: { not: primaryEmployeeId } },
+        });
+      } else {
+        await tx.fieldAreaAssignment.updateMany({
+          where: { areaId: area.id, employeeId: { not: primaryEmployeeId } },
+          data: { isPrimary: false },
+        });
+      }
+
+      await tx.fieldAreaAssignment.update({
+        where: { id: chosen.id },
+        data: { isPrimary: true, isActive: true, assignedById: req.user?.id },
+      });
+
+      await tx.fieldAreaAssignmentHistory.create({
+        data: {
+          areaId: area.id,
+          newEmployeeId: chosen.employee.id,
+          newEmployeeName: chosen.employee.fullName,
+          newEmployeeCode: chosen.employee.employeeId,
+          action: 'CONFLICT_RESOLVED',
+          changedById: req.user?.id || null,
+          changedByName: req.user?.name || 'Admin',
+          notes: notes
+            ? String(notes).trim()
+            : `Resolved area conflict by setting ${chosen.employee.fullName} as primary${removeOtherAssignments ? ' and removing overlapping assignments' : ''}`,
+        },
+      });
+    });
+
+    await createAuditLog({
+      userId: req.user?.id,
+      userName: req.user?.name || 'Admin',
+      userRole: 'ADMIN',
+      action: 'FIELD_AREA_CONFLICT_RESOLVED',
+      entityType: 'FIELD_WORK',
+      entityId: area.id,
+      details: `Resolved area assignment conflict on "${area.name}": Primary set to ${chosen.employee.fullName} (${chosen.employee.employeeId})`,
+      ipAddress: req.ip,
+    });
+
+    notifyLiveSync({ type: 'FIELD_AREA_UPDATED', entityId: area.id });
+
+    // Return affected buyers prompt if any existing buyers in this area aren't yet assigned to chosen employee
+    const allBuyers = await prisma.buyerProfile.findMany({
+      include: { assignedEmployee: { select: { id: true, employeeId: true, fullName: true } } },
+    });
+    const affectedBuyers = allBuyers
+      .filter((b) => {
+        const m = matchBuyerToFieldArea(b, [area]);
+        return (b.fieldAreaId === area.id || m.matchedArea?.id === area.id) && b.assignedEmployeeId !== chosen.employee.id;
+      })
+      .map((b) => ({
+        id: b.id,
+        buyerCode: b.buyerCode,
+        businessName: b.businessName,
+        area: b.area || area.name,
+        currentEmployeeId: b.assignedEmployeeId,
+        currentEmployeeName: b.assignedEmployee?.fullName || 'Unassigned',
+      }));
+
+    return res.json({
+      message: `Area conflict resolved: ${chosen.employee.fullName} is now primary for "${area.name}".`,
+      reassignmentPrompt:
+        affectedBuyers.length > 0
+          ? {
+              areaId: area.id,
+              areaName: area.name,
+              newEmployeeId: chosen.employee.id,
+              newEmployeeName: chosen.employee.fullName,
+              newEmployeeCode: chosen.employee.employeeId,
+              affectedBuyersCount: affectedBuyers.length,
+              affectedBuyers,
+            }
+          : null,
+    });
+  } catch (err: any) {
+    console.error('resolveAreaConflictPrimary error:', err);
+    return res.status(500).json({ error: err.message || 'Failed to resolve area conflict' });
+  }
+}
+
+export async function reassignAreaCustomers(req: AuthRequest, res: Response) {
+  try {
+    if (req.user?.role !== 'ADMIN') {
+      return res.status(403).json({ error: 'Only Admin can reassign customers in an area' });
+    }
+    const { id } = req.params;
+    const { employeeId, buyerIds, reason } = req.body;
+
+    if (!employeeId) {
+      return res.status(400).json({ error: 'Target employeeId is required' });
+    }
+
+    const [area, emp] = await Promise.all([
+      prisma.fieldArea.findUnique({ where: { id } }),
+      prisma.employee.findUnique({ where: { id: employeeId } }),
+    ]);
+
+    if (!area) return res.status(404).json({ error: 'Area not found' });
+    if (!emp || emp.status !== 'ACTIVE') {
+      return res.status(404).json({ error: 'Target active Sales Employee not found' });
+    }
+
+    const candidates = await prisma.buyerProfile.findMany({
+      where: Array.isArray(buyerIds) && buyerIds.length > 0 ? { id: { in: buyerIds } } : undefined,
+      include: { assignedEmployee: { select: { id: true, employeeId: true, fullName: true } } },
+    });
+
+    const targets = candidates.filter((b) => {
+      if (Array.isArray(buyerIds) && buyerIds.length > 0) return b.assignedEmployeeId !== emp.id;
+      const m = matchBuyerToFieldArea(b, [area]);
+      return (b.fieldAreaId === area.id || m.matchedArea?.id === area.id) && b.assignedEmployeeId !== emp.id;
+    });
+
+    if (targets.length === 0) {
+      return res.json({ message: 'No eligible customers to transfer in this area.', transferredCount: 0 });
+    }
+
+    const cleanReason = reason?.trim() || `Area owner reassignment for "${area.name}" to ${emp.fullName}`;
+    await prisma.$transaction(async (tx) => {
+      for (const b of targets) {
+        await applyBuyerOwnershipChangeTx(tx, {
+          buyer: b,
+          newEmployee: emp,
+          fieldAreaId: area.id,
+          actor: { id: req.user?.id, name: req.user?.name },
+          transferType: 'AREA_REASSIGN',
+          reason: cleanReason,
+          transferNotes: `Reassigned via Area Management (${area.name})`,
+        });
+      }
+    });
+
+    await createAuditLog({
+      userId: req.user?.id,
+      userName: req.user?.name || 'Admin',
+      userRole: 'ADMIN',
+      action: 'AREA_CUSTOMERS_REASSIGNED',
+      entityType: 'FIELD_WORK',
+      entityId: area.id,
+      details: `Transferred ${targets.length} customer(s) in "${area.name}" to ${emp.fullName} (${emp.employeeId})`,
+      ipAddress: req.ip,
+    });
+
+    notifyLiveSync({ type: 'BUYER_UPDATED', entityId: area.id, metadata: { action: 'AREA_REASSIGN', employeeId: emp.id } });
+    return res.json({
+      message: `Transferred ${targets.length} customer(s) in "${area.name}" to ${emp.fullName}.`,
+      transferredCount: targets.length,
+    });
+  } catch (err: any) {
+    console.error('reassignAreaCustomers error:', err);
+    return res.status(500).json({ error: err.message || 'Failed to reassign area customers' });
+  }
+}
+
+export async function getAreaAssignmentHistory(req: AuthRequest, res: Response) {
+  try {
+    if (req.user?.role !== 'ADMIN' && req.user?.role !== 'ACCOUNTANT') {
+      return res.status(403).json({ error: 'Admin authorization required' });
+    }
+    const { areaId } = req.query as { areaId?: string };
+
+    const [history, employees, areas, buyers] = await Promise.all([
+      prisma.fieldAreaAssignmentHistory.findMany({
+        where: areaId && areaId !== 'ALL' ? { areaId } : undefined,
+        include: { area: { select: { id: true, name: true, district: true } } },
+        orderBy: { changedAt: 'desc' },
+        take: 250,
+      }),
+      prisma.employee.findMany({
+        where: { status: 'ACTIVE', OR: [{ isSalesEmployee: true }, { fieldAreaAssignments: { some: { isActive: true } } }] },
+        select: {
+          id: true,
+          employeeId: true,
+          fullName: true,
+          designation: true,
+          department: true,
+          fieldAreaAssignments: {
+            where: { isActive: true },
+            include: { area: { select: { id: true, name: true, district: true } } },
+          },
+          _count: { select: { assignedBuyers: true } },
+        },
+        orderBy: { fullName: 'asc' },
+      }),
+      prisma.fieldArea.findMany({
+        where: { isActive: true },
+        include: {
+          assignments: {
+            where: { isActive: true },
+            include: { employee: { select: { id: true, employeeId: true, fullName: true, status: true } } },
+          },
+        },
+        orderBy: { name: 'asc' },
+      }),
+      prisma.buyerProfile.findMany({
+        select: { id: true, area: true, villageTown: true, city: true, mandal: true, district: true, address: true, fieldAreaId: true, assignedEmployeeId: true },
+      }),
+    ]);
+
+    const conflicts = areas
+      .map((a) => ({ area: a, res: resolveResponsibleEmployeeForArea(a) }))
+      .filter((x) => x.res.hasConflict || x.res.status === 'UNASSIGNED_AREA')
+      .map((x) => ({
+        areaId: x.area.id,
+        areaName: x.area.name,
+        district: x.area.district,
+        issueType: x.res.hasConflict ? 'CONFLICT' : 'UNASSIGNED_AREA',
+        employees: x.res.activeEmployees,
+      }));
+
+    // Count buyers per employee per area
+    const employeeAllocations = employees.map((e) => ({
+      id: e.id,
+      employeeId: e.employeeId,
+      fullName: e.fullName,
+      designation: e.designation,
+      department: e.department,
+      assignedBuyersCount: e._count.assignedBuyers,
+      areas: e.fieldAreaAssignments.map((fa) => ({
+        assignmentId: fa.id,
+        areaId: fa.area.id,
+        areaName: fa.area.name,
+        district: fa.area.district,
+        isPrimary: fa.isPrimary,
+        assignedAt: fa.assignedAt,
+        customersInArea: buyers.filter((b) => b.fieldAreaId === fa.area.id).length,
+      })),
+    }));
+
+    return res.json({ history, employeeAllocations, conflicts });
+  } catch (err: any) {
+    console.error('getAreaAssignmentHistory error:', err);
+    return res.status(500).json({ error: err.message || 'Failed to load area assignment history' });
   }
 }
 

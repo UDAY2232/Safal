@@ -27,6 +27,9 @@ import {
   Percent,
   Layers,
   Truck,
+  ArrowRightLeft,
+  History,
+  X,
 } from 'lucide-react';
 import { api } from '../services/api';
 import { useAuth } from '../context/AuthContext';
@@ -63,7 +66,7 @@ export const PurchaseOrdersPage: React.FC<PurchaseOrdersPageProps> = ({
   onClearInitialAction,
 }) => {
   const { user } = useAuth();
-  const isEmployee = user?.role === 'EMPLOYEE';
+  const isEmployee = user?.role === 'EMPLOYEE' || user?.role === 'SALES_EMPLOYEE';
   const isAdmin = user?.role === 'ADMIN';
   const isAccountant = user?.role === 'ACCOUNTANT';
   const isVendor = user?.role === 'VENDOR';
@@ -71,6 +74,16 @@ export const PurchaseOrdersPage: React.FC<PurchaseOrdersPageProps> = ({
 
   const [orders, setOrders] = useState<PurchaseOrder[]>([]);
   const [loading, setLoading] = useState(true);
+  const [staffEmployees, setStaffEmployees] = useState<any[]>([]);
+  const [selectedCDIds, setSelectedCDIds] = useState<string[]>([]);
+  const [cdTransferTargets, setCdTransferTargets] = useState<PurchaseOrder[] | null>(null);
+  const [cdTransferEmpId, setCdTransferEmpId] = useState('');
+  const [cdTransferReason, setCdTransferReason] = useState('');
+  const [transferringCD, setTransferringCD] = useState(false);
+  const [cdTransferError, setCdTransferError] = useState('');
+  const [showCDHistoryModal, setShowCDHistoryModal] = useState(false);
+  const [cdHistoryRows, setCdHistoryRows] = useState<any[]>([]);
+  const [cdHistoryLoading, setCdHistoryLoading] = useState(false);
   const [search, setSearch] = useState('');
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
@@ -110,6 +123,74 @@ export const PurchaseOrdersPage: React.FC<PurchaseOrdersPageProps> = ({
       if (!silent) onNotify(err.message || 'Failed to fetch records');
     } finally {
       if (!silent) setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (isAdmin && isCD) {
+      api
+        .getEmployees()
+        .then((res) => {
+          const list = Array.isArray(res) ? res : res?.employees || [];
+          setStaffEmployees(list.filter((e: any) => e.status === 'ACTIVE' && e.userId));
+        })
+        .catch(() => {});
+    }
+  }, [isAdmin, isCD]);
+
+  const openCDTransferModal = (targets: PurchaseOrder[]) => {
+    if (!isAdmin) {
+      onNotify('Only Admin can transfer CD responsibility.');
+      return;
+    }
+    if (!targets || targets.length === 0) return;
+    const singleOwnerUid = targets.length === 1 ? (targets[0] as any).createdById : null;
+    const defaultEmp =
+      staffEmployees.find((e: any) => e.userId !== singleOwnerUid)?.id ||
+      staffEmployees[0]?.id ||
+      '';
+    setCdTransferEmpId(defaultEmp);
+    setCdTransferReason('');
+    setCdTransferError('');
+    setCdTransferTargets(targets);
+  };
+
+  const handleConfirmCDTransfer = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!cdTransferTargets || cdTransferTargets.length === 0) return;
+    if (!cdTransferEmpId) {
+      setCdTransferError('Please select a target employee.');
+      return;
+    }
+    try {
+      setTransferringCD(true);
+      setCdTransferError('');
+      const res = await api.transferCDResponsibility({
+        poIds: cdTransferTargets.map((o) => o.id),
+        employeeId: cdTransferEmpId,
+        reason: cdTransferReason.trim() || undefined,
+      });
+      onNotify(res?.message || 'CD responsibility transferred cleanly!');
+      setCdTransferTargets(null);
+      setSelectedCDIds([]);
+      await loadOrders();
+    } catch (err: any) {
+      setCdTransferError(err.message || 'Failed to transfer CD responsibility');
+    } finally {
+      setTransferringCD(false);
+    }
+  };
+
+  const openCDTransferHistory = async () => {
+    setShowCDHistoryModal(true);
+    setCdHistoryLoading(true);
+    try {
+      const res = await api.getCDTransferHistory();
+      setCdHistoryRows(res?.history || []);
+    } catch (err: any) {
+      onNotify(err.message || 'Failed to load CD transfer history');
+    } finally {
+      setCdHistoryLoading(false);
     }
   };
 
@@ -1193,6 +1274,15 @@ export const PurchaseOrdersPage: React.FC<PurchaseOrdersPageProps> = ({
             <span className="text-xs text-gray-500">
               Showing <strong>{displayedOrders.length}</strong> {isCD ? 'customer dues' : 'purchase orders'}
             </span>
+            {isCD && isAdmin && (
+              <button
+                type="button"
+                onClick={openCDTransferHistory}
+                className="inline-flex items-center gap-1.5 px-3 py-1 bg-[#0A2540] hover:bg-[#133b63] text-white rounded-lg text-xs font-bold transition cursor-pointer"
+              >
+                <History size={13} /> CD Transfer History
+              </button>
+            )}
             <button
               onClick={handleExportCSV}
               className="inline-flex items-center gap-1.5 px-3 py-1 bg-emerald-50 hover:bg-emerald-100 text-[#087A3E] border border-emerald-200 rounded-lg text-xs font-bold transition"
@@ -1357,6 +1447,16 @@ export const PurchaseOrdersPage: React.FC<PurchaseOrdersPageProps> = ({
                             >
                               <FileText size={15} />
                             </button>
+                            {isCD && isAdmin && (
+                              <button
+                                type="button"
+                                onClick={() => openCDTransferModal([order])}
+                                className="px-2.5 py-1.5 bg-emerald-50 hover:bg-[#064D2B] text-[#064D2B] hover:text-white border border-emerald-300 rounded-lg font-bold text-xs inline-flex items-center gap-1 transition cursor-pointer"
+                                title="Transfer CD Responsibility to another Employee"
+                              >
+                                <ArrowRightLeft size={13} /> Transfer
+                              </button>
+                            )}
                           </div>
                         </td>
                       </tr>
@@ -1665,12 +1765,54 @@ export const PurchaseOrdersPage: React.FC<PurchaseOrdersPageProps> = ({
       ) : (
         /* MASTER PURCHASE ORDER TABLE (All POs) */
         <section className="bg-white rounded-2xl border border-[#D5E3D8] shadow-sm overflow-hidden">
+          {isCD && isAdmin && selectedCDIds.length > 0 && (
+            <div className="px-4 py-3 bg-emerald-50 border-b-2 border-emerald-300 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2 text-xs">
+                <span className="px-2.5 py-1 rounded-full bg-[#064D2B] text-white font-black">
+                  {selectedCDIds.length} CD(s) Selected
+                </span>
+                <span className="font-bold text-emerald-950">
+                  Transfer selected Customer Due responsibility to another Employee (amounts &amp; due balance stay intact).
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setSelectedCDIds([])}
+                  className="px-3 py-1.5 rounded-lg border border-gray-300 bg-white hover:bg-gray-100 text-xs font-semibold text-gray-700 cursor-pointer"
+                >
+                  Clear
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openCDTransferModal(displayedOrders.filter((o) => selectedCDIds.includes(o.id)))}
+                  className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-[#064D2B] hover:bg-[#087A3E] text-white text-xs font-extrabold shadow-sm cursor-pointer"
+                >
+                  <ArrowRightLeft size={14} /> Transfer Selected CDs ({selectedCDIds.length})
+                </button>
+              </div>
+            </div>
+          )}
           {viewMode === 'reference' ? (
             /* STANDARD REFERENCE VIEW */
             <div className="table-scroll-wrap overflow-x-auto w-full">
               <table className="w-full border-collapse min-w-[920px]">
                 <thead>
                   <tr className="bg-[#064D2B] text-white">
+                    {isCD && isAdmin && (
+                      <th className="text-center py-3.5 px-2.5 font-bold text-xs w-9 border-r border-[#085A33]">
+                        <input
+                          type="checkbox"
+                          aria-label="Select all visible CDs"
+                          checked={displayedOrders.length > 0 && displayedOrders.every((o) => selectedCDIds.includes(o.id))}
+                          onChange={(e) => {
+                            if (e.target.checked) setSelectedCDIds(displayedOrders.map((o) => o.id));
+                            else setSelectedCDIds([]);
+                          }}
+                          className="rounded cursor-pointer"
+                        />
+                      </th>
+                    )}
                     <th className="text-center py-3.5 px-3 font-bold text-xs uppercase tracking-wider w-12 border-r border-[#085A33]">
                       S.No.
                     </th>
@@ -1714,7 +1856,7 @@ export const PurchaseOrdersPage: React.FC<PurchaseOrdersPageProps> = ({
                 <tbody className="divide-y divide-gray-200">
                   {displayedOrders.length === 0 ? (
                     <tr>
-                      <td colSpan={isCD ? 12 : 11} className="text-center py-10 text-gray-400 text-xs">
+                      <td colSpan={isCD ? (isAdmin ? 13 : 12) : 11} className="text-center py-10 text-gray-400 text-xs">
                         {activeSection === 'amount_update_pending'
                           ? 'No CD amount updates awaiting verification. All submitted settlements are verified!'
                           : activeSection === 'pending_verification'
@@ -1757,9 +1899,25 @@ export const PurchaseOrdersPage: React.FC<PurchaseOrdersPageProps> = ({
                       return (
                         <tr
                           key={order.id}
-                          className="hover:bg-[#F4F9F5] transition cursor-pointer text-xs"
+                          className={`hover:bg-[#F4F9F5] transition cursor-pointer text-xs ${selectedCDIds.includes(order.id) ? 'bg-emerald-50/70' : ''}`}
                           onClick={() => setSelectedPO(order)}
                         >
+                          {isCD && isAdmin && (
+                            <td className="text-center py-3 px-2.5 border-r border-gray-200" onClick={(e) => e.stopPropagation()}>
+                              <input
+                                type="checkbox"
+                                checked={selectedCDIds.includes(order.id)}
+                                onChange={(e) =>
+                                  setSelectedCDIds((prev) =>
+                                    e.target.checked
+                                      ? Array.from(new Set([...prev, order.id]))
+                                      : prev.filter((id) => id !== order.id)
+                                  )
+                                }
+                                className="rounded border-gray-300 text-[#064D2B] cursor-pointer"
+                              />
+                            </td>
+                          )}
                           <td className="text-center py-3 px-3 font-bold text-gray-700 border-r border-gray-200">
                             {index + 1}
                           </td>
@@ -2058,6 +2216,16 @@ export const PurchaseOrdersPage: React.FC<PurchaseOrdersPageProps> = ({
                           )}
                           <td className="text-center py-3 px-4 border-l border-gray-200 whitespace-nowrap">
                             <div className="flex items-center justify-center gap-1.5" onClick={(e) => e.stopPropagation()}>
+                              {isCD && isAdmin && (
+                                <button
+                                  type="button"
+                                  onClick={() => openCDTransferModal([order])}
+                                  className="px-2.5 py-1 bg-emerald-50 hover:bg-[#064D2B] text-[#064D2B] hover:text-white border border-emerald-400 rounded-lg font-bold text-[11px] inline-flex items-center gap-1 transition cursor-pointer"
+                                  title="Transfer CD Responsibility to another Employee"
+                                >
+                                  <ArrowRightLeft size={12} /> Transfer
+                                </button>
+                              )}
                               {isCD && !isRejected && !isCancelled && pendingDue > 0 && (
                                 <button
                                   type="button"
@@ -2312,6 +2480,16 @@ export const PurchaseOrdersPage: React.FC<PurchaseOrdersPageProps> = ({
                           </td>
                           <td className="py-3 px-3 text-center">
                             <div className="flex items-center justify-center gap-1.5">
+                              {isCD && isAdmin && (
+                                <button
+                                  type="button"
+                                  onClick={() => openCDTransferModal([order])}
+                                  className="px-2 py-1 bg-emerald-50 hover:bg-[#064D2B] text-[#064D2B] hover:text-white border border-emerald-400 rounded-lg font-bold text-[11px] inline-flex items-center gap-1 transition cursor-pointer"
+                                  title="Transfer CD Responsibility to another Employee"
+                                >
+                                  <ArrowRightLeft size={12} /> Transfer
+                                </button>
+                              )}
                               {isRejected ? (
                                 <span className="px-2 py-0.5 bg-rose-100 text-rose-800 rounded text-[10px] font-black border border-rose-200">
                                   Order Rejected
@@ -2455,6 +2633,165 @@ export const PurchaseOrdersPage: React.FC<PurchaseOrdersPageProps> = ({
             loadOrders();
           }}
         />
+      )}
+
+      {/* CD RESPONSIBILITY TRANSFER MODAL */}
+      {cdTransferTargets && cdTransferTargets.length > 0 && (
+        <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center p-4">
+          <form
+            onSubmit={handleConfirmCDTransfer}
+            className="bg-white rounded-2xl max-w-lg w-full overflow-hidden shadow-2xl border border-emerald-200 text-xs"
+          >
+            <div className="p-4 bg-[#064D2B] text-white flex items-center justify-between">
+              <h3 className="font-extrabold text-sm flex items-center gap-2">
+                <ArrowRightLeft size={17} />
+                {cdTransferTargets.length === 1
+                  ? `Transfer CD Responsibility (${cdTransferTargets[0].poNumber})`
+                  : `Transfer ${cdTransferTargets.length} Selected CDs`}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setCdTransferTargets(null)}
+                className="p-1 rounded-full hover:bg-white/20 cursor-pointer"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4">
+              {cdTransferError && (
+                <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-800 font-semibold flex items-center gap-2">
+                  <AlertCircle size={14} className="shrink-0" />
+                  <span>{cdTransferError}</span>
+                </div>
+              )}
+
+              <div className="p-3 rounded-xl bg-gray-50 border border-gray-200 space-y-1.5">
+                <div className="text-[10px] font-bold uppercase text-gray-500">
+                  Selected CD(s) &amp; Current Employee
+                </div>
+                <div className="max-h-32 overflow-y-auto space-y-1.5 pr-1">
+                  {cdTransferTargets.map((ord) => {
+                    const pend = Math.max(0, Number(ord.grandTotal || 0) - Number(ord.advanceAmount || 0));
+                    return (
+                      <div key={ord.id} className="flex items-center justify-between gap-2 bg-white border border-gray-200 rounded-lg px-2.5 py-1.5">
+                        <div className="min-w-0">
+                          <div className="font-bold text-[#064D2B]">{ord.poNumber} · {ord.supplierName || 'Customer'}</div>
+                          <div className="text-[10px] text-gray-500">
+                            CD: ₹{Number(ord.grandTotal || 0).toLocaleString('en-IN')} · Due: ₹{pend.toLocaleString('en-IN')}
+                          </div>
+                        </div>
+                        <span className="text-[11px] font-bold text-gray-800 shrink-0">
+                          {ord.createdByName || 'Staff'}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div>
+                <label className="block font-bold text-gray-700 mb-1">
+                  New Responsible Employee <span className="text-rose-500">*</span>
+                </label>
+                <select
+                  required
+                  value={cdTransferEmpId}
+                  onChange={(e) => setCdTransferEmpId(e.target.value)}
+                  className="w-full h-10 px-3 border border-gray-300 rounded-xl font-bold text-gray-900 bg-white focus:border-[#064D2B] focus:outline-none"
+                >
+                  <option value="">-- Select Employee --</option>
+                  {staffEmployees.map((emp: any) => (
+                    <option key={emp.id} value={emp.id}>
+                      {emp.fullName} ({emp.employeeId}) · {emp.designation || emp.department || 'Staff'}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block font-bold text-gray-700 mb-1">Transfer Reason (Optional)</label>
+                <input
+                  type="text"
+                  placeholder="e.g., Reassigned to local field employee for due follow-up..."
+                  value={cdTransferReason}
+                  onChange={(e) => setCdTransferReason(e.target.value)}
+                  className="w-full px-3 py-2 border border-gray-300 rounded-xl text-gray-900 focus:border-[#064D2B] focus:outline-none"
+                />
+              </div>
+
+              <div className="p-3 rounded-xl bg-amber-50/70 border border-amber-200 text-[11px] text-amber-950">
+                Only the <strong>Employee (Staff)</strong> responsibility on the selected CD(s) will transfer. All CD amounts, paid amounts, due balances, items, and dates remain unchanged. The previous employee will lose active access and the new employee will immediately see it under <strong>Customer Due (CD)</strong>.
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2 border-t border-gray-100">
+                <button
+                  type="button"
+                  onClick={() => setCdTransferTargets(null)}
+                  className="px-4 py-2 rounded-xl border border-gray-300 hover:bg-gray-50 font-bold text-gray-700 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={transferringCD}
+                  className="px-5 py-2 rounded-xl bg-[#064D2B] hover:bg-[#087A3E] text-white font-extrabold cursor-pointer disabled:opacity-50 inline-flex items-center gap-1.5"
+                >
+                  <CheckCircle2 size={14} />
+                  {transferringCD ? 'Transferring...' : 'Confirm Transfer'}
+                </button>
+              </div>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* CD TRANSFER AUDIT HISTORY MODAL */}
+      {showCDHistoryModal && (
+        <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-4xl w-full max-h-[85vh] flex flex-col overflow-hidden shadow-2xl border border-gray-200 text-xs">
+            <div className="p-4 bg-[#0A2540] text-white flex items-center justify-between">
+              <h3 className="font-extrabold text-sm flex items-center gap-2">
+                <History size={17} /> Customer Due (CD) Responsibility Transfer History
+              </h3>
+              <button type="button" onClick={() => setShowCDHistoryModal(false)} className="p-1 rounded-full hover:bg-white/20 cursor-pointer">
+                <X size={16} />
+              </button>
+            </div>
+            <div className="flex-1 overflow-y-auto p-4">
+              {cdHistoryLoading ? (
+                <div className="py-10 text-center text-gray-500">Loading CD transfer history...</div>
+              ) : cdHistoryRows.length === 0 ? (
+                <div className="py-10 text-center text-gray-500">No CD transfers recorded yet.</div>
+              ) : (
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-gray-50 text-gray-700 font-bold border-b border-gray-200">
+                    <tr>
+                      <th className="px-3 py-2">Date &amp; Time</th>
+                      <th className="px-3 py-2">CD Number</th>
+                      <th className="px-3 py-2">Customer</th>
+                      <th className="px-3 py-2">Current Employee</th>
+                      <th className="px-3 py-2">Transferred By</th>
+                      <th className="px-3 py-2">Details &amp; Reason</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-gray-100">
+                    {cdHistoryRows.map((h: any) => (
+                      <tr key={h.id} className="hover:bg-gray-50">
+                        <td className="px-3 py-2 font-mono whitespace-nowrap">{new Date(h.transferredAt).toLocaleString('en-IN')}</td>
+                        <td className="px-3 py-2 font-bold text-[#064D2B]">{h.poNumber}</td>
+                        <td className="px-3 py-2">{h.customerName}</td>
+                        <td className="px-3 py-2 font-bold text-emerald-900">{h.currentOwnerName}</td>
+                        <td className="px-3 py-2">{h.transferredBy}</td>
+                        <td className="px-3 py-2 text-gray-600">{h.comment}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
+          </div>
+        </div>
       )}
 
       {/* Payment Proof Image Viewer Modal */}

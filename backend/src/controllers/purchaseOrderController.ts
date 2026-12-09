@@ -267,7 +267,7 @@ export async function getPurchaseOrders(req: AuthRequest, res: Response) {
     // Whichever CD an employee created, ONLY that record is visible to that employee.
     // ALL POs and CDs are visible to ADMIN and ACCOUNTANT.
     // Vendors see only their own supply orders (matched via vendorProfileId, supplierCode, or createdById).
-    if (req.user?.role === 'EMPLOYEE') {
+    if (req.user?.role === 'EMPLOYEE' || req.user?.role === 'SALES_EMPLOYEE') {
       andConditions.push({ createdById: req.user.id });
       andConditions.push({ poNumber: { startsWith: 'CD/' } });
     } else if (req.user?.role === 'VENDOR') {
@@ -2694,6 +2694,251 @@ export async function updatePurchaseOrder(req: AuthRequest, res: Response) {
   } catch (error: any) {
     console.error('Error updating purchase order:', error);
     return res.status(500).json({ error: error.message || 'Failed to update order' });
+  }
+}
+
+/**
+ * Transfer responsibility (createdById / owner) of one or multiple Customer Due (CD) entries
+ * from their current Employee/Creator to another active Employee.
+ * Financial totals, paid amounts, due balances, items, dates, and CD numbers remain completely untouched.
+ */
+export async function transferCDResponsibility(req: AuthRequest, res: Response) {
+  try {
+    if (req.user?.role !== 'ADMIN') {
+      return res.status(403).json({ error: 'Only Admin can transfer CD responsibility between employees' });
+    }
+
+    const { poIds, poId, employeeId, targetUserId, reason } = req.body || {};
+    const idsList: string[] = Array.from(
+      new Set(
+        (Array.isArray(poIds) && poIds.length > 0 ? poIds : poId ? [poId] : [])
+          .map((x: any) => String(x || '').trim())
+          .filter(Boolean)
+      )
+    );
+
+    if (idsList.length === 0) {
+      return res.status(400).json({ error: 'Select at least one CD entry to transfer' });
+    }
+    if (!employeeId?.trim() && !targetUserId?.trim()) {
+      return res.status(400).json({ error: 'Select a target Sales/Field Employee to assign responsibility' });
+    }
+
+    let resolvedUser: { id: string; name: string; role: string; isActive: boolean } | null = null;
+    let targetEmpLabel = '';
+
+    if (employeeId?.trim()) {
+      const emp = await prisma.employee.findUnique({
+        where: { id: String(employeeId).trim() },
+        include: { user: { select: { id: true, name: true, role: true, isActive: true } } },
+      });
+      if (!emp || emp.status !== 'ACTIVE') {
+        return res.status(404).json({ error: 'Selected active Employee record not found' });
+      }
+      if (!emp.user || !emp.user.isActive) {
+        return res.status(400).json({ error: `Employee ${emp.fullName} does not have an active user login account` });
+      }
+      resolvedUser = emp.user;
+      targetEmpLabel = `${emp.fullName} (${emp.employeeId})`;
+    } else if (targetUserId?.trim()) {
+      const u = await prisma.user.findUnique({
+        where: { id: String(targetUserId).trim() },
+        select: { id: true, name: true, role: true, isActive: true },
+      });
+      if (!u || !u.isActive) {
+        return res.status(404).json({ error: 'Selected active user account not found' });
+      }
+      resolvedUser = u;
+      targetEmpLabel = u.name;
+    }
+
+    if (!resolvedUser) {
+      return res.status(404).json({ error: 'Target employee account could not be resolved' });
+    }
+
+    const orders = await prisma.purchaseOrder.findMany({
+      where: { id: { in: idsList } },
+      include: {
+        createdBy: { select: { id: true, name: true, role: true } },
+        supplier: { select: { name: true } },
+      },
+    });
+
+    if (orders.length === 0) {
+      return res.status(404).json({ error: 'Selected CD record(s) not found' });
+    }
+
+    const foundMap = new Map(orders.map((o) => [o.id, o]));
+    const failedOrders: Array<{ poId: string; poNumber?: string; reason: string }> = idsList
+      .filter((id) => !foundMap.has(id))
+      .map((id) => ({ poId: id, reason: 'CD record not found' }));
+
+    const transferable = orders.filter((o) => o.createdById !== resolvedUser!.id);
+    const duplicates = orders.filter((o) => o.createdById === resolvedUser!.id);
+
+    for (const dup of duplicates) {
+      failedOrders.push({
+        poId: dup.id,
+        poNumber: dup.poNumber,
+        reason: `Already assigned to ${resolvedUser.name}`,
+      });
+    }
+
+    if (transferable.length === 0) {
+      return res.status(409).json({
+        error:
+          orders.length === 1
+            ? `${orders[0].poNumber} is already under ${resolvedUser.name}'s responsibility.`
+            : `All selected CDs are already under ${resolvedUser.name}'s responsibility.`,
+      });
+    }
+
+    const cleanReason = reason ? String(reason).trim() : '';
+
+    await prisma.$transaction(async (tx) => {
+      for (const po of transferable) {
+        const prevName = po.createdBy?.name || 'Previous Staff';
+        await tx.purchaseOrder.update({
+          where: { id: po.id },
+          data: {
+            createdById: resolvedUser!.id,
+            creatorRole: resolvedUser!.role,
+          },
+        });
+
+        await tx.purchaseOrderStatusHistory.create({
+          data: {
+            purchaseOrderId: po.id,
+            status: po.status,
+            changedById: req.user!.id,
+            comment: `CD Responsibility Transferred from ${prevName} to ${targetEmpLabel}${cleanReason ? ` · Reason: ${cleanReason}` : ''}`,
+          },
+        });
+      }
+    });
+
+    // Notifications to previous owner(s) and new owner
+    const prevUsersMap = new Map<string, string[]>();
+    for (const po of transferable) {
+      if (po.createdById && po.createdById !== resolvedUser.id) {
+        const list = prevUsersMap.get(po.createdById) || [];
+        list.push(po.poNumber);
+        prevUsersMap.set(po.createdById, list);
+      }
+    }
+
+    for (const [prevUid, cdNums] of prevUsersMap.entries()) {
+      await prisma.notification.create({
+        data: {
+          userId: prevUid,
+          title: 'CD Responsibility Transferred Out',
+          message: `Admin transferred responsibility for ${cdNums.join(', ')} to ${resolvedUser.name}.${cleanReason ? ` Reason: ${cleanReason}` : ''}`,
+          type: 'INFO',
+        },
+      });
+    }
+
+    await prisma.notification.create({
+      data: {
+        userId: resolvedUser.id,
+        title: 'New CD Responsibility Assigned',
+        message: `Admin transferred ${transferable.length} Customer Due(s) (${transferable.map((o) => o.poNumber).join(', ')}) to your responsibility. Check Customer Due (CD) to manage and collect payments.`,
+        type: 'INFO',
+      },
+    });
+
+    await createAuditLog({
+      userId: req.user.id,
+      userName: req.user.name || 'Admin',
+      userRole: req.user.role,
+      action: 'CD_RESPONSIBILITY_TRANSFERRED',
+      entityType: 'PURCHASE_ORDER',
+      entityId: transferable[0].id,
+      details: `Transferred ${transferable.length} CD(s) [${transferable.map((o) => `${o.poNumber} (from ${o.createdBy?.name || 'Staff'})`).join(', ')}] to ${targetEmpLabel}${cleanReason ? ` · Reason: ${cleanReason}` : ''}`,
+      ipAddress: req.ip,
+    });
+
+    clearDashboardCache();
+    notifyLiveSync({
+      type: 'PO_UPDATED',
+      entityId: transferable[0].id,
+      metadata: {
+        action: 'CD_TRANSFERRED',
+        poIds: transferable.map((o) => o.id),
+        newOwnerUserId: resolvedUser.id,
+      },
+    });
+
+    return res.json({
+      message:
+        transferable.length === 1
+          ? `${transferable[0].poNumber} transferred from ${transferable[0].createdBy?.name || 'Previous Staff'} to ${resolvedUser.name} cleanly.`
+          : `Transferred ${transferable.length} CD(s) to ${resolvedUser.name} cleanly.${failedOrders.length > 0 ? ` (${failedOrders.length} skipped)` : ''}`,
+      transferredCount: transferable.length,
+      failedCount: failedOrders.length,
+      failedOrders,
+      targetEmployee: {
+        userId: resolvedUser.id,
+        name: resolvedUser.name,
+        role: resolvedUser.role,
+      },
+    });
+  } catch (error: any) {
+    console.error('Error in transferCDResponsibility:', error);
+    return res.status(500).json({ error: error.message || 'Failed to transfer CD responsibility' });
+  }
+}
+
+export async function getCDTransferHistory(req: AuthRequest, res: Response) {
+  try {
+    if (req.user?.role !== 'ADMIN' && req.user?.role !== 'ACCOUNTANT') {
+      return res.status(403).json({ error: 'Only Admin or Accountant can view CD transfer audit history' });
+    }
+
+    const historyRows = await prisma.purchaseOrderStatusHistory.findMany({
+      where: {
+        comment: { contains: 'CD Responsibility Transferred', mode: 'insensitive' },
+      },
+      include: {
+        purchaseOrder: {
+          select: {
+            id: true,
+            poNumber: true,
+            grandTotal: true,
+            pendingAmount: true,
+            status: true,
+            supplier: { select: { name: true } },
+            createdBy: { select: { id: true, name: true } },
+          },
+        },
+      },
+      orderBy: { createdAt: 'desc' },
+      take: 200,
+    });
+
+    const userIds = Array.from(new Set(historyRows.map((h) => h.changedById).filter(Boolean)));
+    const actors = userIds.length
+      ? await prisma.user.findMany({ where: { id: { in: userIds } }, select: { id: true, name: true } })
+      : [];
+    const actorMap = new Map(actors.map((a) => [a.id, a.name]));
+
+    return res.json({
+      history: historyRows.map((h) => ({
+        id: h.id,
+        purchaseOrderId: h.purchaseOrderId,
+        poNumber: h.purchaseOrder?.poNumber || h.purchaseOrderId,
+        customerName: h.purchaseOrder?.supplier?.name || 'Customer',
+        currentOwnerName: h.purchaseOrder?.createdBy?.name || 'Staff',
+        grandTotal: Number(h.purchaseOrder?.grandTotal || 0),
+        pendingAmount: Number(h.purchaseOrder?.pendingAmount || 0),
+        transferredBy: actorMap.get(h.changedById) || 'Admin',
+        comment: h.comment || '',
+        transferredAt: h.createdAt,
+      })),
+    });
+  } catch (error: any) {
+    console.error('Error in getCDTransferHistory:', error);
+    return res.status(500).json({ error: error.message || 'Failed to load CD transfer history' });
   }
 }
 

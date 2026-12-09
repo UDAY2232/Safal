@@ -8,6 +8,9 @@ import {
   updateFieldArea,
   assignAreaToEmployee,
   removeAreaAssignment,
+  resolveAreaConflictPrimary,
+  reassignAreaCustomers,
+  getAreaAssignmentHistory,
   getMyActiveFieldSession,
   startFieldTrackingSession,
   pingFieldTracking,
@@ -59,9 +62,12 @@ router.get('/dashboard/admin', getAdminFieldDashboard);
 
 // Area Allocation & Management
 router.get('/areas', getFieldAreas);
+router.get('/areas/history', getAreaAssignmentHistory);
 router.post('/areas', createFieldArea);
 router.put('/areas/:id', updateFieldArea);
 router.post('/areas/assign', assignAreaToEmployee);
+router.post('/areas/:id/resolve-primary', resolveAreaConflictPrimary);
+router.post('/areas/:id/reassign-customers', reassignAreaCustomers);
 router.delete('/areas/assignment/:id', removeAreaAssignment);
 
 // Live Employee Field Location Tracking

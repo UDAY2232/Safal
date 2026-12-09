@@ -22,6 +22,8 @@ import {
   assignBuyerToEmployeeAdmin,
   transferCustomersAdmin,
   getCustomerTransferHistoryAdmin,
+  previewExistingCustomerMappingAdmin,
+  confirmExistingCustomerMappingAdmin,
   convertLeadToBuyerAdmin,
   reviewSalesOrderRequestAdmin,
   updateSalesScoringConfigAdmin,
@@ -62,6 +64,9 @@ router.get('/admin/assignments', getBuyerAssignmentsAdmin);
 router.post('/admin/assignments', requireRole('ADMIN'), assignBuyerToEmployeeAdmin);
 router.post('/admin/transfers', requireRole('ADMIN'), transferCustomersAdmin);
 router.get('/admin/transfers/history', getCustomerTransferHistoryAdmin);
+router.get('/admin/map-existing/preview', previewExistingCustomerMappingAdmin);
+router.post('/admin/map-existing/preview', previewExistingCustomerMappingAdmin);
+router.post('/admin/map-existing/confirm', requireRole('ADMIN'), confirmExistingCustomerMappingAdmin);
 router.post('/admin/leads/:id/convert-to-buyer', requireRole('ADMIN', 'ACCOUNTANT'), convertLeadToBuyerAdmin);
 router.post('/admin/order-requests/:id/review', requireRole('ADMIN'), reviewSalesOrderRequestAdmin);
 router.put('/admin/scoring-config', requireRole('ADMIN'), updateSalesScoringConfigAdmin);

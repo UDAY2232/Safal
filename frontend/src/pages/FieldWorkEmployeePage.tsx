@@ -1424,14 +1424,38 @@ export const FieldWorkEmployeePage: React.FC<FieldWorkEmployeePageProps> = ({ on
                             <span className="font-extrabold text-gray-900 text-sm">{areaSellers.length}</span>
                           </div>
                           <div className="bg-gray-50 p-2 rounded-xl">
+                            <span className="text-gray-500 block text-[10px]">Customers in Area</span>
+                            <span className="font-extrabold text-[#064D2B] text-sm">
+                              {area.metrics?.totalCustomersInArea ?? 0} ({area.metrics?.myAssignedCustomersInArea ?? 0} yours)
+                            </span>
+                          </div>
+                          <div className="bg-gray-50 p-2 rounded-xl">
                             <span className="text-gray-500 block text-[10px]">Purchasing Clients</span>
                             <span className="font-extrabold text-emerald-700 text-sm">{purchasingCount}</span>
                           </div>
-                          <div className="bg-gray-50 p-2 rounded-xl col-span-2">
-                            <span className="text-gray-500 block text-[10px]">Total Purchase Value Generated</span>
+                          <div className="bg-gray-50 p-2 rounded-xl">
+                            <span className="text-gray-500 block text-[10px]">Purchase Value</span>
                             <span className="font-extrabold text-[#064D2B] text-sm">{fmt(totalVal)}</span>
                           </div>
                         </div>
+
+                        {(area.customersInArea || []).length > 0 && (
+                          <div className="mt-3 pt-2 border-t border-gray-100 space-y-1">
+                            <span className="text-[10px] font-bold uppercase text-gray-500 block">
+                              ERP Customers in {area.name}
+                            </span>
+                            <div className="max-h-24 overflow-y-auto space-y-1 pr-1">
+                              {area.customersInArea.slice(0, 6).map((c: any) => (
+                                <div key={c.id} className="flex items-center justify-between text-[11px] bg-gray-50 px-2 py-1 rounded">
+                                  <span className="font-semibold text-gray-800 truncate">{c.businessName}</span>
+                                  <span className={`text-[10px] font-bold shrink-0 ${c.isAssignedToMe ? 'text-emerald-700' : 'text-gray-500'}`}>
+                                    {c.isAssignedToMe ? 'Assigned to You' : c.assignedEmployeeName}
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        )}
 
                         <div className="mt-4 pt-3 border-t border-gray-100 flex items-center justify-between">
                           <button

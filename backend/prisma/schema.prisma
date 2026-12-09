@@ -753,8 +753,10 @@ model FieldArea {
   centerLng   Float?
   radiusMeters Int                   @default(3000)
   isActive    Boolean                @default(true)
-  assignments FieldAreaAssignment[]
-  sellers     FieldSeller[]
+  assignments       FieldAreaAssignment[]
+  assignmentHistory FieldAreaAssignmentHistory[]
+  buyers            BuyerProfile[]
+  sellers           FieldSeller[]
   sellerOrders FieldSellerOrder[]
   visits      FieldVisit[]
   dailyReports DailyFieldReport[]
@@ -775,12 +777,33 @@ model FieldAreaAssignment {
   assignedById String?
   assignedAt   DateTime  @default(now())
   isActive     Boolean   @default(true)
+  isPrimary    Boolean   @default(false)
   notes        String?
   createdAt    DateTime  @default(now())
   updatedAt    DateTime  @updatedAt
 
   @@unique([employeeId, areaId])
   @@map("field_area_assignments")
+}
+
+model FieldAreaAssignmentHistory {
+  id                   String    @id @default(cuid())
+  areaId               String
+  area                 FieldArea @relation(fields: [areaId], references: [id], onDelete: Cascade)
+  previousEmployeeId   String?
+  previousEmployeeName String?
+  previousEmployeeCode String?
+  newEmployeeId        String?
+  newEmployeeName      String?
+  newEmployeeCode      String?
+  action               String    @default("ASSIGNED") // ASSIGNED, REASSIGNED, REMOVED, CONFLICT_RESOLVED
+  changedById          String?
+  changedByName        String?
+  notes                String?
+  changedAt            DateTime  @default(now())
+
+  @@index([areaId, changedAt])
+  @@map("field_area_assignment_history")
 }
 
 model FieldSeller {
@@ -1182,6 +1205,11 @@ model BuyerProfile {
   address            String?
   area               String?
   city               String?
+  villageTown        String?
+  mandal             String?
+  district           String?
+  fieldAreaId        String?
+  fieldArea          FieldArea?         @relation(fields: [fieldAreaId], references: [id], onDelete: SetNull)
   gstNumber          String?
   aadharNumber       String?
   aadharDocUrl       String?
@@ -1214,6 +1242,7 @@ model BuyerProfile {
   @@index([city])
   @@index([status])
   @@index([assignedEmployeeId])
+  @@index([fieldAreaId])
   @@map("buyer_profiles")
 }
 
@@ -1307,7 +1336,9 @@ model BuyerEmployeeAssignment {
   isActive             Boolean      @default(true)
   status               String       @default("ACTIVE") // ACTIVE, REASSIGNED, ENDED
   transferStatus       String       @default("COMPLETED") // COMPLETED, FAILED
+  transferType         String       @default("INDIVIDUAL") // INDIVIDUAL, BULK, BULK_MAP, AUTO_AREA, AREA_REASSIGN
   reason               String?
+  transferNotes        String?
   createdAt            DateTime     @default(now())
   updatedAt            DateTime     @updatedAt
 

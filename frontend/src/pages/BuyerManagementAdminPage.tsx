@@ -26,6 +26,10 @@ import {
   Upload,
   ArrowRightLeft,
   History,
+  MapPin,
+  Layers,
+  AlertTriangle,
+  UserCheck,
 } from 'lucide-react';
 import { api } from '../services/api';
 import { useAuth } from '../context/AuthContext';
@@ -33,6 +37,7 @@ import { ProofViewerModal } from '../components/ProofViewerModal';
 
 export type BuyerAdminSection =
   | 'All Buyers'
+  | 'Area Management'
   | 'Transfer History'
   | 'Add Buyer'
   | 'Buyer Accounts'
@@ -50,6 +55,7 @@ interface BuyerManagementAdminPageProps {
 
 const SECTIONS: Array<{ key: BuyerAdminSection; label: string; icon: any }> = [
   { key: 'All Buyers', label: 'All Customers (Buyers)', icon: Users },
+  { key: 'Area Management', label: 'Area Management', icon: MapPin },
   { key: 'Transfer History', label: 'Transfer History', icon: History },
   { key: 'Add Buyer', label: 'Add Buyer', icon: UserPlus },
   { key: 'Buyer Accounts', label: 'Buyer Accounts', icon: ShieldCheck },
@@ -121,6 +127,7 @@ export const BuyerManagementAdminPage: React.FC<BuyerManagementAdminPageProps> =
   const [transferForm, setTransferForm] = useState({
     newEmployeeId: '',
     reason: '',
+    transferNotes: '',
     confirmBulk: false,
   });
   const [transferring, setTransferring] = useState(false);
@@ -128,10 +135,35 @@ export const BuyerManagementAdminPage: React.FC<BuyerManagementAdminPageProps> =
   const [transferHistoryResp, setTransferHistoryResp] = useState<any>(null);
   const [transferHistoryFilters, setTransferHistoryFilters] = useState({
     search: '',
-    employeeId: 'ALL',
+    previousEmployeeId: 'ALL',
+    newEmployeeId: 'ALL',
+    transferType: 'ALL',
     fromDate: '',
     toDate: '',
   });
+
+  // Area Management & Existing Customer Bulk Mapping State
+  const [fieldAreasList, setFieldAreasList] = useState<any[]>([]);
+  const [areaHistoryData, setAreaHistoryData] = useState<any>(null);
+  const [areaFormModal, setAreaFormModal] = useState<any>(null); // { mode: 'create' | 'edit', ... }
+  const [areaAssignModal, setAreaAssignModal] = useState<{ area: any; employeeId: string; isPrimary: boolean; replaceExisting: boolean; notes: string } | null>(null);
+  const [areaReassignPrompt, setAreaReassignPrompt] = useState<{
+    areaId: string;
+    areaName: string;
+    newEmployeeId: string;
+    newEmployeeName: string;
+    newEmployeeCode?: string;
+    affectedBuyers: any[];
+    selectedIds: string[];
+    reason: string;
+  } | null>(null);
+  const [mapPreviewModalOpen, setMapPreviewModalOpen] = useState(false);
+  const [mapPreviewLoading, setMapPreviewLoading] = useState(false);
+  const [mapPreviewData, setMapPreviewData] = useState<any>(null);
+  const [mapPreviewFilters, setMapPreviewFilters] = useState({ areaFilter: 'ALL', employeeFilter: 'ALL', statusFilter: 'ALL', search: '' });
+  const [mapDecisions, setMapDecisions] = useState<Record<string, { included: boolean; targetEmployeeId: string; fieldAreaId: string; allowOverwrite: boolean }>>({});
+  const [mapConfirming, setMapConfirming] = useState(false);
+  const [mapReason, setMapReason] = useState('Area-wise Existing Customer Mapping confirmed by Admin');
 
   // Filters for Transactions/Bills/Payments
   const [txFilters, setTxFilters] = useState({ buyerId: 'ALL', fromDate: '', toDate: '', paymentStatus: 'ALL', search: '' });
@@ -154,7 +186,11 @@ export const BuyerManagementAdminPage: React.FC<BuyerManagementAdminPageProps> =
     email: '',
     address: '',
     area: '',
+    villageTown: '',
+    mandal: '',
+    district: '',
     city: '',
+    fieldAreaId: '',
     gstNumber: '',
     aadharNumber: '',
     panNumber: '',
@@ -223,12 +259,14 @@ export const BuyerManagementAdminPage: React.FC<BuyerManagementAdminPageProps> =
 
   const loadEmployeesAndDir = useCallback(async () => {
     try {
-      const [empRes, dirRes] = await Promise.all([
+      const [empRes, dirRes, areasRes] = await Promise.all([
         api.getEmployees().catch(() => []),
         api.getBuyersDirectory().catch(() => ({ buyers: [] })),
+        api.getFieldAreas().catch(() => []),
       ]);
       setEmployees(Array.isArray(empRes) ? empRes : empRes?.employees || []);
       setBuyerDirectory(dirRes?.buyers || []);
+      setFieldAreasList(Array.isArray(areasRes) ? areasRes : []);
     } catch {}
   }, []);
 
@@ -264,7 +302,9 @@ export const BuyerManagementAdminPage: React.FC<BuyerManagementAdminPageProps> =
     try {
       const params: Record<string, string> = {};
       if (transferHistoryFilters.search.trim()) params.search = transferHistoryFilters.search.trim();
-      if (transferHistoryFilters.employeeId !== 'ALL') params.employeeId = transferHistoryFilters.employeeId;
+      if (transferHistoryFilters.previousEmployeeId !== 'ALL') params.previousEmployeeId = transferHistoryFilters.previousEmployeeId;
+      if (transferHistoryFilters.newEmployeeId !== 'ALL') params.newEmployeeId = transferHistoryFilters.newEmployeeId;
+      if (transferHistoryFilters.transferType !== 'ALL') params.transferType = transferHistoryFilters.transferType;
       if (transferHistoryFilters.fromDate) params.fromDate = transferHistoryFilters.fromDate;
       if (transferHistoryFilters.toDate) params.toDate = transferHistoryFilters.toDate;
       const res = await api.getCustomerTransferHistoryAdmin(params);
@@ -276,9 +316,27 @@ export const BuyerManagementAdminPage: React.FC<BuyerManagementAdminPageProps> =
     }
   }, [transferHistoryFilters]);
 
+  const loadAreaManagementData = useCallback(async () => {
+    setLoading(true);
+    try {
+      const [areasRes, histRes] = await Promise.all([
+        api.getFieldAreas(),
+        api.getAreaAssignmentHistory().catch(() => ({ history: [], employeeAllocations: [], conflicts: [] })),
+      ]);
+      setFieldAreasList(Array.isArray(areasRes) ? areasRes : []);
+      setAreaHistoryData(histRes);
+    } catch (err: any) {
+      if (err?.status !== 401) notifyRef.current(err.message || 'Failed to load Area Management data');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
   const loadSectionData = useCallback(async () => {
     if (section === 'All Buyers' || section === 'Buyer Accounts') {
       await loadBuyersList();
+    } else if (section === 'Area Management') {
+      await loadAreaManagementData();
     } else if (section === 'Transfer History') {
       await loadTransferHistory();
     } else if (section === 'Add Buyer') {
@@ -352,7 +410,7 @@ export const BuyerManagementAdminPage: React.FC<BuyerManagementAdminPageProps> =
         setLoading(false);
       }
     }
-  }, [section, loadBuyersList, loadTransferHistory, loadEmployeesAndDir, txFilters, billFilters, payFilters, analyticsFilter]);
+  }, [section, loadBuyersList, loadAreaManagementData, loadTransferHistory, loadEmployeesAndDir, txFilters, billFilters, payFilters, analyticsFilter]);
 
   useEffect(() => {
     loadEmployeesAndDir();
@@ -455,7 +513,7 @@ export const BuyerManagementAdminPage: React.FC<BuyerManagementAdminPageProps> =
       if (editAadharDoc || editPanDoc || editMarketCertDoc) {
         const fd = new FormData();
         const fields = [
-          'businessName', 'contactPerson', 'mobile', 'email', 'address', 'area', 'city',
+          'businessName', 'contactPerson', 'mobile', 'email', 'address', 'area', 'villageTown', 'mandal', 'district', 'city', 'fieldAreaId',
           'gstNumber', 'marketCertNumber', 'category', 'status', 'assignedEmployeeId', 'notes',
         ];
         fields.forEach((f) => fd.append(f, String(editingBuyer[f] ?? '')));
@@ -701,6 +759,175 @@ export const BuyerManagementAdminPage: React.FC<BuyerManagementAdminPageProps> =
   const allBuyersList = buyersResp?.buyers || buyerDirectory || [];
   const activeSalesEmployees = (employees || []).filter((e: any) => e.status === 'ACTIVE');
 
+  const openMapExistingModal = async (customFilters = mapPreviewFilters) => {
+    setMapPreviewModalOpen(true);
+    setMapPreviewLoading(true);
+    try {
+      const params: Record<string, string> = {};
+      if (customFilters.areaFilter !== 'ALL') params.areaFilter = customFilters.areaFilter;
+      if (customFilters.employeeFilter !== 'ALL') params.employeeFilter = customFilters.employeeFilter;
+      if (customFilters.statusFilter !== 'ALL') params.statusFilter = customFilters.statusFilter;
+      if (customFilters.search.trim()) params.search = customFilters.search.trim();
+      const res = await api.previewExistingCustomerMappingAdmin(params);
+      setMapPreviewData(res);
+      setMapDecisions((prev) => {
+        const next: Record<string, { included: boolean; targetEmployeeId: string; fieldAreaId: string; allowOverwrite: boolean }> = { ...prev };
+        for (const r of res.rows || []) {
+          if (!next[r.buyerId]) {
+            next[r.buyerId] = {
+              included: r.mappingStatus === 'READY',
+              targetEmployeeId: r.suggestedEmployeeId || '',
+              fieldAreaId: r.detectedAreaId || '',
+              allowOverwrite: false,
+            };
+          }
+        }
+        return next;
+      });
+    } catch (err: any) {
+      onNotify(err.message || 'Failed to generate area mapping preview');
+    } finally {
+      setMapPreviewLoading(false);
+    }
+  };
+
+  const handleConfirmBulkMapExisting = async () => {
+    const rows = mapPreviewData?.rows || [];
+    const selectedDecisions = rows
+      .map((r: any) => ({ row: r, dec: mapDecisions[r.buyerId] }))
+      .filter(({ row, dec }: any) => dec?.included && (dec?.targetEmployeeId || row?.suggestedEmployeeId));
+
+    if (selectedDecisions.length === 0) {
+      onNotify('Select at least one customer with a target Sales Employee to confirm mapping.');
+      return;
+    }
+
+    setMapConfirming(true);
+    try {
+      const payloadDecisions = selectedDecisions.map(({ row, dec }: any) => ({
+        buyerId: row.buyerId,
+        targetEmployeeId: dec.targetEmployeeId || row.suggestedEmployeeId,
+        fieldAreaId: dec.fieldAreaId || row.detectedAreaId || null,
+        allowOverwrite: Boolean(dec.allowOverwrite),
+      }));
+      const res = await api.confirmExistingCustomerMappingAdmin({
+        decisions: payloadDecisions,
+        reason: mapReason.trim() || 'Bulk Area-wise Customer Mapping',
+      });
+      onNotify(res.message || `Mapped ${res.assignedCount} customer(s) cleanly!`);
+      setMapPreviewModalOpen(false);
+      setMapDecisions({});
+      await Promise.all([loadBuyersList(), loadTransferHistory(), loadAreaManagementData()]);
+    } catch (err: any) {
+      onNotify(err.message || 'Failed to confirm area mapping');
+    } finally {
+      setMapConfirming(false);
+    }
+  };
+
+  const handleSaveAreaForm = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!areaFormModal?.name?.trim()) return;
+    setSubmitting(true);
+    try {
+      if (areaFormModal.mode === 'edit' && areaFormModal.id) {
+        await api.updateFieldArea(areaFormModal.id, {
+          name: areaFormModal.name.trim(),
+          district: areaFormModal.district?.trim() || null,
+          state: areaFormModal.state?.trim() || 'Telangana',
+          address: areaFormModal.address?.trim() || null,
+          isActive: areaFormModal.isActive !== false,
+        });
+        onNotify(`Area "${areaFormModal.name.trim()}" updated successfully.`);
+      } else {
+        await api.createFieldArea({
+          name: areaFormModal.name.trim(),
+          district: areaFormModal.district?.trim() || null,
+          state: areaFormModal.state?.trim() || 'Telangana',
+          address: areaFormModal.address?.trim() || null,
+        });
+        onNotify(`Area "${areaFormModal.name.trim()}" added successfully.`);
+      }
+      setAreaFormModal(null);
+      await loadAreaManagementData();
+    } catch (err: any) {
+      onNotify(err.message || 'Failed to save geographical area');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleAssignAreaSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!areaAssignModal?.area || !areaAssignModal.employeeId) return;
+    setSubmitting(true);
+    try {
+      const res = await api.assignFieldArea({
+        areaId: areaAssignModal.area.id,
+        employeeId: areaAssignModal.employeeId,
+        isPrimary: areaAssignModal.isPrimary,
+        replaceExisting: areaAssignModal.replaceExisting,
+        notes: areaAssignModal.notes.trim() || undefined,
+      });
+      onNotify(`Assigned "${areaAssignModal.area.name}" to employee cleanly.`);
+      setAreaAssignModal(null);
+      await loadAreaManagementData();
+      if (res?.reassignmentPrompt && res.reassignmentPrompt.affectedBuyersCount > 0) {
+        setAreaReassignPrompt({
+          ...res.reassignmentPrompt,
+          selectedIds: res.reassignmentPrompt.affectedBuyers.map((b: any) => b.id),
+          reason: `Area "${res.reassignmentPrompt.areaName}" primary responsibility assigned to ${res.reassignmentPrompt.newEmployeeName}`,
+        });
+      }
+    } catch (err: any) {
+      onNotify(err.message || 'Failed to assign area to employee');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleResolveConflictPrimary = async (areaId: string, primaryEmployeeId: string, removeOthers: boolean) => {
+    try {
+      const res = await api.resolveAreaConflictPrimary(areaId, {
+        primaryEmployeeId,
+        removeOtherAssignments: removeOthers,
+      });
+      onNotify(res.message || 'Area conflict resolved cleanly.');
+      await loadAreaManagementData();
+      if (res?.reassignmentPrompt && res.reassignmentPrompt.affectedBuyersCount > 0) {
+        setAreaReassignPrompt({
+          ...res.reassignmentPrompt,
+          selectedIds: res.reassignmentPrompt.affectedBuyers.map((b: any) => b.id),
+          reason: `Area "${res.reassignmentPrompt.areaName}" conflict resolved; transferring existing customers`,
+        });
+      }
+    } catch (err: any) {
+      onNotify(err.message || 'Failed to resolve area conflict');
+    }
+  };
+
+  const handleConfirmAreaCustomersReassign = async () => {
+    if (!areaReassignPrompt || areaReassignPrompt.selectedIds.length === 0) {
+      setAreaReassignPrompt(null);
+      return;
+    }
+    setTransferring(true);
+    try {
+      const res = await api.reassignAreaCustomers(areaReassignPrompt.areaId, {
+        employeeId: areaReassignPrompt.newEmployeeId,
+        buyerIds: areaReassignPrompt.selectedIds,
+        reason: areaReassignPrompt.reason.trim() || undefined,
+      });
+      onNotify(res.message || 'Existing area customers reassigned cleanly.');
+      setAreaReassignPrompt(null);
+      await Promise.all([loadAreaManagementData(), loadBuyersList(), loadTransferHistory()]);
+    } catch (err: any) {
+      onNotify(err.message || 'Failed to reassign existing customers');
+    } finally {
+      setTransferring(false);
+    }
+  };
+
   const openTransferModal = (targets: any[]) => {
     if (!isAdmin) {
       onNotify('Only Admin can transfer customers between employees.');
@@ -719,6 +946,7 @@ export const BuyerManagementAdminPage: React.FC<BuyerManagementAdminPageProps> =
     setTransferForm({
       newEmployeeId: defaultNewEmp,
       reason: '',
+      transferNotes: '',
       confirmBulk: targets.length === 1,
     });
     setTransferModalBuyers(targets);
@@ -743,8 +971,14 @@ export const BuyerManagementAdminPage: React.FC<BuyerManagementAdminPageProps> =
         buyerIds: transferModalBuyers.map((b) => b.id),
         employeeId: transferForm.newEmployeeId,
         reason: transferForm.reason.trim() || undefined,
+        transferNotes: transferForm.transferNotes.trim() || undefined,
+        transferType: transferModalBuyers.length > 1 ? 'BULK' : 'INDIVIDUAL',
       });
-      onNotify(res?.message || 'Customer transfer completed successfully!');
+      const failDetail =
+        res?.failedBuyers?.length > 0
+          ? ` (${res.failedBuyers.map((f: any) => `${f.buyerCode || f.buyerId}: ${f.reason}`).join('; ')})`
+          : '';
+      onNotify((res?.message || 'Customer transfer completed successfully!') + failDetail);
       setTransferModalBuyers(null);
       setSelectedBuyerIds([]);
       await Promise.all([loadBuyersList(), loadTransferHistory()]);
@@ -769,6 +1003,15 @@ export const BuyerManagementAdminPage: React.FC<BuyerManagementAdminPageProps> =
           <h1 className="text-xl font-bold text-gray-900 mt-0.5">{section}</h1>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={() => openMapExistingModal()}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-bold rounded-lg bg-[#0A2540] hover:bg-[#133b63] text-white cursor-pointer"
+            >
+              <Layers size={14} /> Map Existing Customers
+            </button>
+          )}
           <button
             onClick={() => openRecordSale()}
             className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg bg-[#064D2B] hover:bg-[#087A3E] text-white cursor-pointer"
@@ -984,6 +1227,7 @@ export const BuyerManagementAdminPage: React.FC<BuyerManagementAdminPageProps> =
                     )}
                     <th className="px-3 py-3">Customer Name</th>
                     <th className="px-3 py-3">Mobile</th>
+                    <th className="px-3 py-3">Village / Town</th>
                     <th className="px-3 py-3">Area</th>
                     <th className="px-3 py-3">Assigned Sales Employee</th>
                     <th className="px-3 py-3 text-right">Total Purchases</th>
@@ -997,9 +1241,9 @@ export const BuyerManagementAdminPage: React.FC<BuyerManagementAdminPageProps> =
                 </thead>
                 <tbody className="divide-y divide-gray-100">
                   {loading ? (
-                    <tr><td colSpan={isAdmin ? 12 : 11} className="px-4 py-8 text-center text-gray-500">Loading customers...</td></tr>
+                    <tr><td colSpan={isAdmin ? 13 : 12} className="px-4 py-8 text-center text-gray-500">Loading customers...</td></tr>
                   ) : allBuyersList.length === 0 ? (
-                    <tr><td colSpan={isAdmin ? 12 : 11} className="px-4 py-8 text-center text-gray-500">No customers match the current filter.</td></tr>
+                    <tr><td colSpan={isAdmin ? 13 : 12} className="px-4 py-8 text-center text-gray-500">No customers match the current filter.</td></tr>
                   ) : (
                     allBuyersList.map((b: any) => {
                       const isSelected = selectedBuyerIds.includes(b.id);
@@ -1032,7 +1276,8 @@ export const BuyerManagementAdminPage: React.FC<BuyerManagementAdminPageProps> =
                           <div className="text-[10px] text-gray-500">{b.buyerCode} · {b.contactPerson}</div>
                         </td>
                         <td className="px-3 py-2.5 font-medium text-gray-700">{b.mobile}</td>
-                        <td className="px-3 py-2.5 text-gray-600">{b.area || b.city || '—'}</td>
+                        <td className="px-3 py-2.5 text-gray-600">{b.villageTown || b.city || '—'}</td>
+                        <td className="px-3 py-2.5 text-gray-700 font-medium">{b.fieldArea?.name || b.area || '—'}</td>
                         <td className="px-3 py-2.5">
                           {b.assignedEmployee ? (
                             <div>
@@ -1119,10 +1364,286 @@ export const BuyerManagementAdminPage: React.FC<BuyerManagementAdminPageProps> =
         </div>
       )}
 
+      {/* 1A. AREA MANAGEMENT VIEW */}
+      {section === 'Area Management' && (
+        <div className="space-y-5">
+          <div className="bg-white border border-gray-200 rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-base font-bold text-gray-900 flex items-center gap-2">
+                <MapPin size={18} className="text-[#064D2B]" /> Geographical Area Allocation &amp; Customer Ownership
+              </h2>
+              <p className="text-xs text-gray-500 mt-0.5">
+                Assign primary responsible Sales Employees per area, detect overlapping area conflicts, and map existing customers cleanly.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {isAdmin && (
+                <button
+                  type="button"
+                  onClick={() => openMapExistingModal()}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#0A2540] hover:bg-[#133b63] text-white text-xs font-bold cursor-pointer"
+                >
+                  <Layers size={14} /> Map Existing Customers
+                </button>
+              )}
+              {isAdmin && (
+                <button
+                  type="button"
+                  onClick={() => setAreaFormModal({ mode: 'create', name: '', district: '', state: 'Telangana', address: '' })}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#064D2B] hover:bg-[#087A3E] text-white text-xs font-bold cursor-pointer"
+                >
+                  <Plus size={14} /> Add Area
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Conflict & Unassigned Area Alert Banner */}
+          {(areaHistoryData?.conflicts || []).length > 0 && (
+            <div className="bg-amber-50 border border-amber-300 rounded-xl p-4 space-y-2 text-xs">
+              <div className="font-extrabold text-amber-950 flex items-center gap-2">
+                <AlertTriangle size={16} className="text-amber-700" />
+                Area Assignment Attention Required ({areaHistoryData.conflicts.length})
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                {areaHistoryData.conflicts.map((c: any) => (
+                  <div key={c.areaId} className="bg-white border border-amber-200 rounded-lg p-2.5 flex items-center justify-between gap-2">
+                    <div>
+                      <span className="font-bold text-gray-900">{c.areaName}</span>{' '}
+                      <span className="text-[10px] px-2 py-0.5 rounded-full font-bold bg-amber-100 text-amber-900">
+                        {c.issueType === 'CONFLICT' ? 'Multiple Employees Overlap' : 'Unassigned Area'}
+                      </span>
+                      <div className="text-[11px] text-gray-600 mt-0.5">
+                        {c.issueType === 'CONFLICT'
+                          ? `Assigned: ${c.employees.map((e: any) => `${e.fullName} (${e.employeeId})`).join(', ')}`
+                          : 'No Sales Employee assigned — new customers here remain unassigned.'}
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Areas Grid / Table */}
+          <div className="bg-white border border-gray-200 rounded-xl overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs text-left">
+                <thead className="bg-[#064D2B] text-white font-semibold">
+                  <tr>
+                    <th className="px-3 py-3">Geographical Area</th>
+                    <th className="px-3 py-3">Responsible Sales Employee(s)</th>
+                    <th className="px-3 py-3 text-right">Total Customers</th>
+                    <th className="px-3 py-3 text-right">Assigned</th>
+                    <th className="px-3 py-3 text-right">Unassigned</th>
+                    <th className="px-3 py-3">Assignment Status</th>
+                    <th className="px-3 py-3 text-center">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-gray-100">
+                  {loading ? (
+                    <tr><td colSpan={7} className="px-4 py-8 text-center text-gray-500">Loading geographical areas...</td></tr>
+                  ) : fieldAreasList.length === 0 ? (
+                    <tr><td colSpan={7} className="px-4 py-8 text-center text-gray-500">No geographical areas configured yet. Click "Add Area" to begin.</td></tr>
+                  ) : (
+                    fieldAreasList.map((area: any) => (
+                      <tr key={area.id} className="hover:bg-gray-50 align-top">
+                        <td className="px-3 py-2.5">
+                          <div className="font-bold text-gray-900">{area.name}</div>
+                          <div className="text-[10px] text-gray-500">
+                            {[area.district, area.state].filter(Boolean).join(', ') || '—'}
+                          </div>
+                        </td>
+                        <td className="px-3 py-2.5 space-y-1">
+                          {(area.assignedEmployees || []).length === 0 ? (
+                            <span className="text-amber-700 font-semibold">No Responsible Employee</span>
+                          ) : (
+                            (area.assignedEmployees || []).map((ae: any) => (
+                              <div key={ae.assignmentId} className="flex items-center gap-1.5 flex-wrap">
+                                <span className={`px-2 py-0.5 rounded-full text-[11px] font-bold border ${
+                                  ae.isPrimary || area.assignedEmployees.length === 1
+                                    ? 'bg-emerald-50 text-emerald-900 border-emerald-300'
+                                    : 'bg-slate-100 text-slate-700 border-slate-300'
+                                }`}>
+                                  {ae.employeeName} ({ae.employeeCode})
+                                  {(ae.isPrimary || area.assignedEmployees.length === 1) ? ' · Primary' : ''}
+                                </span>
+                                {isAdmin && area.hasConflict && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleResolveConflictPrimary(area.id, ae.employeeId, false)}
+                                    className="text-[10px] font-bold text-[#0A2540] hover:underline cursor-pointer"
+                                    title="Mark as primary responsible employee to resolve conflict"
+                                  >
+                                    Set Primary
+                                  </button>
+                                )}
+                                {isAdmin && (
+                                  <button
+                                    type="button"
+                                    onClick={async () => {
+                                      try {
+                                        await api.removeFieldAreaAssignment(ae.assignmentId);
+                                        onNotify(`Removed ${ae.employeeName} from ${area.name}`);
+                                        loadAreaManagementData();
+                                      } catch (err: any) {
+                                        onNotify(err.message || 'Failed to remove assignment');
+                                      }
+                                    }}
+                                    className="text-rose-600 hover:text-rose-800 text-[10px] font-bold cursor-pointer"
+                                  >
+                                    ×
+                                  </button>
+                                )}
+                              </div>
+                            ))
+                          )}
+                        </td>
+                        <td className="px-3 py-2.5 text-right font-bold">{area.customerMetrics?.totalCustomers ?? 0}</td>
+                        <td className="px-3 py-2.5 text-right text-emerald-700 font-semibold">{area.customerMetrics?.assignedCustomers ?? 0}</td>
+                        <td className="px-3 py-2.5 text-right text-amber-700 font-bold">{area.customerMetrics?.unassignedCustomers ?? 0}</td>
+                        <td className="px-3 py-2.5">
+                          <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                            area.hasConflict
+                              ? 'bg-rose-50 text-rose-800 border-rose-200'
+                              : area.responsibleEmployee
+                              ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                              : 'bg-amber-50 text-amber-800 border-amber-200'
+                          }`}>
+                            {area.hasConflict ? 'Conflict Overlap' : area.responsibleEmployee ? 'Assigned' : 'Unassigned'}
+                          </span>
+                        </td>
+                        <td className="px-3 py-2.5 text-center whitespace-nowrap space-x-1">
+                          {isAdmin && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setAreaAssignModal({
+                                    area,
+                                    employeeId: area.responsibleEmployee?.id || activeSalesEmployees[0]?.id || '',
+                                    isPrimary: true,
+                                    replaceExisting: false,
+                                    notes: '',
+                                  })
+                                }
+                                className="px-2.5 py-1 rounded border border-emerald-400 bg-emerald-50 hover:bg-[#064D2B] hover:text-white text-[#064D2B] font-bold text-[11px] cursor-pointer"
+                              >
+                                Assign Employee
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setAreaFormModal({
+                                    mode: 'edit',
+                                    id: area.id,
+                                    name: area.name,
+                                    district: area.district || '',
+                                    state: area.state || 'Telangana',
+                                    address: area.address || '',
+                                    isActive: area.isActive,
+                                  })
+                                }
+                                className="p-1 rounded border border-gray-300 hover:bg-gray-100 text-gray-700 cursor-pointer"
+                                title="Edit Area Details"
+                              >
+                                <Edit3 size={13} />
+                              </button>
+                            </>
+                          )}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {/* Employee-wise Area Allocation & Area Assignment History */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+            <div className="bg-white border border-gray-200 rounded-xl p-4">
+              <h3 className="text-sm font-bold text-gray-900 mb-3 flex items-center gap-1.5">
+                <UserCheck size={15} className="text-[#064D2B]" /> Employee-Wise Area Allocation
+              </h3>
+              <div className="overflow-x-auto">
+                <table className="w-full text-xs text-left">
+                  <thead className="bg-gray-50 text-gray-600 font-semibold border-b border-gray-200">
+                    <tr>
+                      <th className="px-2.5 py-2">Sales Employee</th>
+                      <th className="px-2.5 py-2">Allocated Areas</th>
+                      <th className="px-2.5 py-2 text-right">Active Customers</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-gray-100">
+                    {(areaHistoryData?.employeeAllocations || []).map((ea: any) => (
+                      <tr key={ea.id}>
+                        <td className="px-2.5 py-2 font-bold text-gray-900">
+                          {ea.fullName}
+                          <div className="text-[10px] font-mono text-gray-500">{ea.employeeId}</div>
+                        </td>
+                        <td className="px-2.5 py-2">
+                          {ea.areas.length === 0 ? (
+                            <span className="text-gray-400">No areas assigned</span>
+                          ) : (
+                            <div className="flex flex-wrap gap-1">
+                              {ea.areas.map((a: any) => (
+                                <span key={a.assignmentId} className="px-2 py-0.5 rounded bg-emerald-50 text-emerald-900 border border-emerald-200 text-[10px] font-semibold">
+                                  {a.areaName} ({a.customersInArea})
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                        </td>
+                        <td className="px-2.5 py-2 text-right font-bold text-[#064D2B]">{ea.assignedBuyersCount}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <div className="bg-white border border-gray-200 rounded-xl p-4">
+              <h3 className="text-sm font-bold text-gray-900 mb-3 flex items-center gap-1.5">
+                <History size={15} className="text-[#0A2540]" /> Area Assignment Change History
+              </h3>
+              <div className="overflow-x-auto max-h-80 overflow-y-auto">
+                <table className="w-full text-xs text-left">
+                  <thead className="bg-gray-50 text-gray-600 font-semibold border-b border-gray-200">
+                    <tr>
+                      <th className="px-2.5 py-2">Date</th>
+                      <th className="px-2.5 py-2">Area</th>
+                      <th className="px-2.5 py-2">Change</th>
+                      <th className="px-2.5 py-2">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-gray-100">
+                    {(areaHistoryData?.history || []).slice(0, 30).map((h: any) => (
+                      <tr key={h.id}>
+                        <td className="px-2.5 py-2 font-mono text-[10px] text-gray-500 whitespace-nowrap">
+                          {new Date(h.changedAt).toLocaleString('en-IN')}
+                        </td>
+                        <td className="px-2.5 py-2 font-bold text-gray-900">{h.area?.name || '—'}</td>
+                        <td className="px-2.5 py-2 text-gray-700">
+                          {h.previousEmployeeName || 'Unassigned'} → <strong>{h.newEmployeeName || 'Removed'}</strong>
+                        </td>
+                        <td className="px-2.5 py-2">
+                          <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-800 text-[10px] font-bold">{h.action}</span>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* 1B. TRANSFER HISTORY & AUDIT LOG VIEW */}
       {section === 'Transfer History' && (
         <div className="space-y-4">
-          <div className="bg-white border border-gray-200 rounded-xl p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 text-xs items-end">
+          <div className="bg-white border border-gray-200 rounded-xl p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 text-xs items-end">
             <div className="lg:col-span-2">
               <label className="block font-semibold text-gray-600 mb-1">Search Customer / Employee / Reason</label>
               <div className="relative">
@@ -1137,13 +1658,29 @@ export const BuyerManagementAdminPage: React.FC<BuyerManagementAdminPageProps> =
               </div>
             </div>
             <div>
-              <label className="block font-semibold text-gray-600 mb-1">Filter Employee</label>
+              <label className="block font-semibold text-gray-600 mb-1">Previous Employee</label>
               <select
-                value={transferHistoryFilters.employeeId}
-                onChange={(e) => setTransferHistoryFilters({ ...transferHistoryFilters, employeeId: e.target.value })}
+                value={transferHistoryFilters.previousEmployeeId}
+                onChange={(e) => setTransferHistoryFilters({ ...transferHistoryFilters, previousEmployeeId: e.target.value })}
                 className="w-full border border-gray-300 rounded-lg px-2.5 py-1.5 bg-white"
               >
-                <option value="ALL">All Employees</option>
+                <option value="ALL">All Previous</option>
+                <option value="UNASSIGNED">Unassigned Only</option>
+                {employees.map((emp: any) => (
+                  <option key={emp.id} value={emp.id}>
+                    {emp.fullName} ({emp.employeeId})
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block font-semibold text-gray-600 mb-1">New Employee</label>
+              <select
+                value={transferHistoryFilters.newEmployeeId}
+                onChange={(e) => setTransferHistoryFilters({ ...transferHistoryFilters, newEmployeeId: e.target.value })}
+                className="w-full border border-gray-300 rounded-lg px-2.5 py-1.5 bg-white"
+              >
+                <option value="ALL">All New</option>
                 {employees.map((emp: any) => (
                   <option key={emp.id} value={emp.id}>
                     {emp.fullName} ({emp.employeeId})
@@ -1175,7 +1712,7 @@ export const BuyerManagementAdminPage: React.FC<BuyerManagementAdminPageProps> =
                 onClick={() =>
                   exportCsv(
                     `safal-customer-transfer-history-${new Date().toISOString().slice(0, 10)}.csv`,
-                    ['Date & Time', 'Customer ID', 'Customer Name', 'Area', 'Previous Employee', 'New Employee', 'Transferred By', 'Reason', 'Status'],
+                    ['Date & Time', 'Customer ID', 'Customer Name', 'Area', 'Previous Employee', 'New Employee', 'Type', 'Transferred By', 'Reason', 'Notes', 'Status'],
                     (transferHistoryResp?.history || []).map((h: any) => [
                       new Date(h.transferredAt).toLocaleString('en-IN'),
                       h.customerId,
@@ -1183,8 +1720,10 @@ export const BuyerManagementAdminPage: React.FC<BuyerManagementAdminPageProps> =
                       h.area,
                       `${h.previousEmployeeName}${h.previousEmployeeCode ? ` (${h.previousEmployeeCode})` : ''}`,
                       `${h.newEmployeeName}${h.newEmployeeCode ? ` (${h.newEmployeeCode})` : ''}`,
+                      h.transferType || 'INDIVIDUAL',
                       h.transferredByAdmin,
                       h.reason,
+                      h.transferNotes || '',
                       h.transferStatus,
                     ])
                   )
@@ -1207,16 +1746,17 @@ export const BuyerManagementAdminPage: React.FC<BuyerManagementAdminPageProps> =
                     <th className="px-3 py-3">Area</th>
                     <th className="px-3 py-3">Previous Employee</th>
                     <th className="px-3 py-3">New Employee</th>
+                    <th className="px-3 py-3">Type</th>
                     <th className="px-3 py-3">Transferred By Admin</th>
-                    <th className="px-3 py-3">Transfer Reason</th>
+                    <th className="px-3 py-3">Transfer Reason &amp; Notes</th>
                     <th className="px-3 py-3 text-center">Transfer Status</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-100">
                   {loading ? (
-                    <tr><td colSpan={8} className="px-4 py-8 text-center text-gray-500">Loading transfer audit history...</td></tr>
+                    <tr><td colSpan={9} className="px-4 py-8 text-center text-gray-500">Loading transfer audit history...</td></tr>
                   ) : (transferHistoryResp?.history || []).length === 0 ? (
-                    <tr><td colSpan={8} className="px-4 py-8 text-center text-gray-500">No customer transfers recorded yet.</td></tr>
+                    <tr><td colSpan={9} className="px-4 py-8 text-center text-gray-500">No customer transfers recorded yet.</td></tr>
                   ) : (
                     (transferHistoryResp?.history || []).map((h: any) => (
                       <tr key={h.id} className="hover:bg-gray-50">
@@ -1246,8 +1786,18 @@ export const BuyerManagementAdminPage: React.FC<BuyerManagementAdminPageProps> =
                             <span className="text-[10px] font-mono text-gray-500">{h.newEmployeeCode}</span>
                           )}
                         </td>
+                        <td className="px-3 py-2.5">
+                          <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-800 font-bold text-[10px]">
+                            {h.transferType || 'INDIVIDUAL'}
+                          </span>
+                        </td>
                         <td className="px-3 py-2.5 font-semibold text-gray-800">{h.transferredByAdmin}</td>
-                        <td className="px-3 py-2.5 text-gray-600 max-w-xs">{h.reason}</td>
+                        <td className="px-3 py-2.5 text-gray-600 max-w-xs">
+                          <div>{h.reason}</div>
+                          {h.transferNotes && (
+                            <div className="text-[10px] text-gray-500 italic mt-0.5">{h.transferNotes}</div>
+                          )}
+                        </td>
                         <td className="px-3 py-2.5 text-center whitespace-nowrap">
                           <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${badgeClass(h.transferStatus)}`}>
                             {h.transferStatus}
@@ -1318,6 +1868,29 @@ export const BuyerManagementAdminPage: React.FC<BuyerManagementAdminPageProps> =
                 />
               </div>
               <div>
+                <label className="block font-semibold text-gray-700 mb-1">Registered Geographical Area (Auto-Assign)</label>
+                <select
+                  value={addForm.fieldAreaId}
+                  onChange={(e) => {
+                    const selected = fieldAreasList.find((a: any) => a.id === e.target.value);
+                    setAddForm({
+                      ...addForm,
+                      fieldAreaId: e.target.value,
+                      area: selected ? selected.name : addForm.area,
+                      district: selected?.district || addForm.district,
+                    });
+                  }}
+                  className="w-full border border-gray-300 rounded-lg px-3 py-2 bg-white"
+                >
+                  <option value="">-- Match automatically from Area / Village --</option>
+                  {fieldAreasList.map((fa: any) => (
+                    <option key={fa.id} value={fa.id}>
+                      {fa.name}{fa.responsibleEmployee ? ` (${fa.responsibleEmployee.fullName})` : fa.hasConflict ? ' [Conflict Overlap]' : ' [Unassigned Area]'}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
                 <label className="block font-semibold text-gray-700 mb-1">Area / Market</label>
                 <input
                   type="text"
@@ -1328,12 +1901,42 @@ export const BuyerManagementAdminPage: React.FC<BuyerManagementAdminPageProps> =
                 />
               </div>
               <div>
+                <label className="block font-semibold text-gray-700 mb-1">Village / Town</label>
+                <input
+                  type="text"
+                  value={addForm.villageTown}
+                  onChange={(e) => setAddForm({ ...addForm, villageTown: e.target.value })}
+                  placeholder="e.g. Parkal"
+                  className="w-full border border-gray-300 rounded-lg px-3 py-2"
+                />
+              </div>
+              <div>
                 <label className="block font-semibold text-gray-700 mb-1">City</label>
                 <input
                   type="text"
                   value={addForm.city}
                   onChange={(e) => setAddForm({ ...addForm, city: e.target.value })}
-                  placeholder="e.g. Hyderabad"
+                  placeholder="e.g. Warangal"
+                  className="w-full border border-gray-300 rounded-lg px-3 py-2"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-gray-700 mb-1">Mandal</label>
+                <input
+                  type="text"
+                  value={addForm.mandal}
+                  onChange={(e) => setAddForm({ ...addForm, mandal: e.target.value })}
+                  placeholder="e.g. Parkal Mandal"
+                  className="w-full border border-gray-300 rounded-lg px-3 py-2"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-gray-700 mb-1">District</label>
+                <input
+                  type="text"
+                  value={addForm.district}
+                  onChange={(e) => setAddForm({ ...addForm, district: e.target.value })}
+                  placeholder="e.g. Hanamkonda"
                   className="w-full border border-gray-300 rounded-lg px-3 py-2"
                 />
               </div>
@@ -2181,6 +2784,36 @@ export const BuyerManagementAdminPage: React.FC<BuyerManagementAdminPageProps> =
             </div>
           </div>
 
+          {/* Allocation & Ownership KPIs (Phase 9 Real DB Metrics) */}
+          <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-3">
+            <div className="bg-white border border-gray-200 rounded-xl p-3">
+              <span className="text-[11px] font-semibold text-gray-500">Assigned Customers</span>
+              <p className="text-xl font-bold text-emerald-800 mt-0.5">{analyticsResp?.kpis?.assignedBuyersCount || 0}</p>
+            </div>
+            <div className="bg-white border border-gray-200 rounded-xl p-3">
+              <span className="text-[11px] font-semibold text-gray-500">Unassigned</span>
+              <p className="text-xl font-bold text-amber-700 mt-0.5">{analyticsResp?.kpis?.unassignedBuyersCount || 0}</p>
+            </div>
+            <div className="bg-white border border-gray-200 rounded-xl p-3">
+              <span className="text-[11px] font-semibold text-gray-500">Awaiting Area Map</span>
+              <p className="text-xl font-bold text-[#0A2540] mt-0.5">{analyticsResp?.kpis?.awaitingMappingCount || 0}</p>
+            </div>
+            <div className="bg-white border border-gray-200 rounded-xl p-3">
+              <span className="text-[11px] font-semibold text-gray-500">Newly Assigned (30d)</span>
+              <p className="text-xl font-bold text-gray-900 mt-0.5">{analyticsResp?.kpis?.newlyAssignedCount || 0}</p>
+            </div>
+            <div className="bg-white border border-gray-200 rounded-xl p-3">
+              <span className="text-[11px] font-semibold text-gray-500">Transfers Recorded</span>
+              <p className="text-xl font-bold text-gray-900 mt-0.5">{analyticsResp?.kpis?.transferredBuyersCount || 0}</p>
+            </div>
+            <div className="bg-white border border-gray-200 rounded-xl p-3">
+              <span className="text-[11px] font-semibold text-gray-500">Area Alerts (Unass / Conf)</span>
+              <p className="text-xl font-bold text-rose-700 mt-0.5">
+                {analyticsResp?.kpis?.areasWithoutEmployeesCount || 0} / {analyticsResp?.kpis?.areasWithConflictsCount || 0}
+              </p>
+            </div>
+          </div>
+
           {/* Charts / Tables Grid */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
             {/* Top Buyers */}
@@ -2285,6 +2918,138 @@ export const BuyerManagementAdminPage: React.FC<BuyerManagementAdminPageProps> =
                         <td className="px-2.5 py-2 text-right font-bold">{fmtCurrency(m.sales)}</td>
                         <td className="px-2.5 py-2 text-right text-emerald-700">{fmtCurrency(m.collected)}</td>
                         <td className="px-2.5 py-2 text-right text-red-700">{fmtCurrency(m.outstanding)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            {/* Area-Wise Customer Allocation Distribution */}
+            <div className="bg-white border border-gray-200 rounded-xl p-4">
+              <h3 className="text-sm font-bold text-gray-900 mb-3">Area-Wise Customer Allocation &amp; Ownership</h3>
+              <div className="overflow-x-auto max-h-72 overflow-y-auto">
+                <table className="w-full text-xs text-left">
+                  <thead className="bg-gray-50 text-gray-600 font-semibold border-b border-gray-200">
+                    <tr>
+                      <th className="px-2.5 py-2">Area</th>
+                      <th className="px-2.5 py-2">Responsible Owner</th>
+                      <th className="px-2.5 py-2 text-right">Assigned / Unass</th>
+                      <th className="px-2.5 py-2 text-right">Sales</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-gray-100">
+                    {(analyticsResp?.areaWiseDistribution || []).map((a: any) => (
+                      <tr key={a.areaId}>
+                        <td className="px-2.5 py-2 font-bold text-gray-900">{a.area}</td>
+                        <td className="px-2.5 py-2">
+                          <span className={a.hasConflict ? 'text-rose-700 font-bold' : a.responsibleEmployeeName === 'Unassigned' ? 'text-amber-700 font-semibold' : 'text-emerald-800 font-semibold'}>
+                            {a.responsibleEmployeeName}
+                          </span>
+                        </td>
+                        <td className="px-2.5 py-2 text-right">{a.assignedCount} / {a.unassignedCount}</td>
+                        <td className="px-2.5 py-2 text-right font-bold">{fmtCurrency(a.totalSales)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            {/* Employee-Wise Customer Distribution & Verified Purchase Value */}
+            <div className="bg-white border border-gray-200 rounded-xl p-4">
+              <h3 className="text-sm font-bold text-gray-900 mb-3">Employee-Wise Customer &amp; Verified Purchase Report</h3>
+              <div className="overflow-x-auto max-h-72 overflow-y-auto">
+                <table className="w-full text-xs text-left">
+                  <thead className="bg-gray-50 text-gray-600 font-semibold border-b border-gray-200">
+                    <tr>
+                      <th className="px-2.5 py-2">Employee</th>
+                      <th className="px-2.5 py-2 text-right">Customers</th>
+                      <th className="px-2.5 py-2 text-right">Boxes</th>
+                      <th className="px-2.5 py-2 text-right">Verified Sales</th>
+                      <th className="px-2.5 py-2 text-right">Outstanding</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-gray-100">
+                    {(analyticsResp?.employeeWiseDistribution || []).map((e: any) => (
+                      <tr key={e.employeeId}>
+                        <td className="px-2.5 py-2 font-bold text-gray-900">
+                          {e.fullName}
+                          <div className="text-[10px] font-mono text-gray-500">{e.employeeCode}</div>
+                        </td>
+                        <td className="px-2.5 py-2 text-right font-bold text-[#064D2B]">{e.assignedCustomersCount}</td>
+                        <td className="px-2.5 py-2 text-right">{e.boxesSold}</td>
+                        <td className="px-2.5 py-2 text-right font-bold">{fmtCurrency(e.verifiedPurchaseValue)}</td>
+                        <td className="px-2.5 py-2 text-right text-red-700">{fmtCurrency(e.outstandingBalance)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            {/* Unassigned Customers Report */}
+            <div className="bg-white border border-gray-200 rounded-xl p-4">
+              <div className="flex items-center justify-between mb-3">
+                <h3 className="text-sm font-bold text-gray-900">Unassigned Customers Report ({(analyticsResp?.unassignedCustomersReport || []).length})</h3>
+                {isAdmin && (
+                  <button
+                    type="button"
+                    onClick={() => openMapExistingModal()}
+                    className="text-[11px] font-bold text-[#0A2540] hover:underline cursor-pointer"
+                  >
+                    Map via Area →
+                  </button>
+                )}
+              </div>
+              <div className="overflow-x-auto max-h-72 overflow-y-auto">
+                <table className="w-full text-xs text-left">
+                  <thead className="bg-gray-50 text-gray-600 font-semibold border-b border-gray-200">
+                    <tr>
+                      <th className="px-2.5 py-2">Customer</th>
+                      <th className="px-2.5 py-2">Area</th>
+                      <th className="px-2.5 py-2 text-right">Total Value</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-gray-100">
+                    {(analyticsResp?.unassignedCustomersReport || []).length === 0 ? (
+                      <tr><td colSpan={3} className="px-3 py-4 text-center text-gray-400">All customers are assigned!</td></tr>
+                    ) : (
+                      (analyticsResp?.unassignedCustomersReport || []).map((u: any) => (
+                        <tr key={u.id}>
+                          <td className="px-2.5 py-2 font-semibold text-gray-900">
+                            {u.businessName} <span className="text-[10px] font-mono text-gray-500">({u.buyerCode})</span>
+                          </td>
+                          <td className="px-2.5 py-2 text-gray-600">{u.area}</td>
+                          <td className="px-2.5 py-2 text-right font-bold">{fmtCurrency(u.totalPurchases)}</td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            {/* Monthly Customer Acquisition & Recent Assignments */}
+            <div className="bg-white border border-gray-200 rounded-xl p-4">
+              <h3 className="text-sm font-bold text-gray-900 mb-3">Monthly Customer Acquisition Report</h3>
+              <div className="overflow-x-auto max-h-72 overflow-y-auto">
+                <table className="w-full text-xs text-left">
+                  <thead className="bg-gray-50 text-gray-600 font-semibold border-b border-gray-200">
+                    <tr>
+                      <th className="px-2.5 py-2">Month</th>
+                      <th className="px-2.5 py-2 text-right">New Customers</th>
+                      <th className="px-2.5 py-2 text-right">Assigned</th>
+                      <th className="px-2.5 py-2 text-right">Unassigned</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-gray-100">
+                    {(analyticsResp?.monthlyAcquisitionReport || []).map((m: any) => (
+                      <tr key={m.month}>
+                        <td className="px-2.5 py-2 font-semibold">{m.label}</td>
+                        <td className="px-2.5 py-2 text-right font-bold">{m.newCustomers}</td>
+                        <td className="px-2.5 py-2 text-right text-emerald-700 font-semibold">{m.assignedCount}</td>
+                        <td className="px-2.5 py-2 text-right text-amber-700">{m.unassignedCount}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -2789,8 +3554,32 @@ export const BuyerManagementAdminPage: React.FC<BuyerManagementAdminPageProps> =
                 <input type="email" value={editingBuyer.email || ''} onChange={(e) => setEditingBuyer({ ...editingBuyer, email: e.target.value })} className="w-full border border-gray-300 rounded px-2.5 py-1.5" />
               </div>
               <div>
+                <label className="block font-semibold mb-1">Registered Area (Match)</label>
+                <select
+                  value={editingBuyer.fieldAreaId || ''}
+                  onChange={(e) => {
+                    const fa = fieldAreasList.find((a: any) => a.id === e.target.value);
+                    setEditingBuyer({
+                      ...editingBuyer,
+                      fieldAreaId: e.target.value,
+                      ...(fa ? { area: fa.name, district: fa.district || editingBuyer.district } : {}),
+                    });
+                  }}
+                  className="w-full border border-gray-300 rounded px-2.5 py-1.5 bg-white"
+                >
+                  <option value="">-- Match by Area Text --</option>
+                  {fieldAreasList.map((fa: any) => (
+                    <option key={fa.id} value={fa.id}>{fa.name}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
                 <label className="block font-semibold mb-1">Area</label>
                 <input value={editingBuyer.area || ''} onChange={(e) => setEditingBuyer({ ...editingBuyer, area: e.target.value })} className="w-full border border-gray-300 rounded px-2.5 py-1.5" />
+              </div>
+              <div>
+                <label className="block font-semibold mb-1">Village / Town</label>
+                <input value={editingBuyer.villageTown || ''} onChange={(e) => setEditingBuyer({ ...editingBuyer, villageTown: e.target.value })} className="w-full border border-gray-300 rounded px-2.5 py-1.5" />
               </div>
               <div>
                 <label className="block font-semibold mb-1">City</label>
@@ -3307,22 +4096,46 @@ export const BuyerManagementAdminPage: React.FC<BuyerManagementAdminPageProps> =
                 </select>
               </div>
 
-              {/* Optional Reason */}
+              {/* Transfer Reason & Notes */}
               <div>
-                <label className="block font-bold text-gray-700 mb-1">Transfer Reason (Optional)</label>
-                <textarea
-                  rows={2}
+                <label className="block font-bold text-gray-700 mb-1">Transfer Reason</label>
+                <input
+                  type="text"
                   placeholder="e.g., Territory reassignment, employee leave coverage, portfolio rebalancing..."
                   value={transferForm.reason}
                   onChange={(e) => setTransferForm({ ...transferForm, reason: e.target.value })}
+                  className="w-full px-3 py-2 border border-gray-300 rounded-xl text-gray-900 focus:border-[#064D2B] focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="block font-bold text-gray-700 mb-1">Transfer Notes (Optional)</label>
+                <textarea
+                  rows={2}
+                  placeholder="Additional handover instructions for the receiving employee..."
+                  value={transferForm.transferNotes}
+                  onChange={(e) => setTransferForm({ ...transferForm, transferNotes: e.target.value })}
                   className="w-full p-2.5 border border-gray-300 rounded-xl text-gray-900 focus:border-[#064D2B] focus:outline-none"
                 />
               </div>
 
-              {/* Business Rules & Bulk Confirmation */}
+              {/* Business Rules & Exact Confirmation Banner */}
               <div className="p-3 rounded-xl bg-amber-50/70 border border-amber-200 text-[11px] text-amber-950 space-y-2">
                 <p>
-                  Existing <strong>purchase history, invoices, payments, outstanding dues, and customer area</strong> will remain intact and linked to the same customer record.
+                  {(() => {
+                    const prevNames = Array.from(
+                      new Set(
+                        transferModalBuyers.map((b) =>
+                          b.assignedEmployee ? b.assignedEmployee.fullName : 'Unassigned'
+                        )
+                      )
+                    );
+                    const prevLabel = prevNames.length === 1 ? prevNames[0] : 'their current employee(s)';
+                    const nextEmp = activeSalesEmployees.find((emp: any) => emp.id === transferForm.newEmployeeId);
+                    const nextLabel = nextEmp ? nextEmp.fullName : 'the selected employee';
+                    return transferModalBuyers.length === 1
+                      ? `You are transferring this customer from ${prevLabel} to ${nextLabel}. The customer's purchase history, invoices, payments, and outstanding balance will remain unchanged.`
+                      : `You are transferring ${transferModalBuyers.length} customers from ${prevLabel} to ${nextLabel}. Existing purchase history, invoices, payments, and outstanding balance will remain unchanged.`;
+                  })()}
                 </p>
                 {transferModalBuyers.length > 1 && (
                   <label className="flex items-start gap-2 font-bold cursor-pointer">
@@ -3358,6 +4171,434 @@ export const BuyerManagementAdminPage: React.FC<BuyerManagementAdminPageProps> =
               </div>
             </div>
           </form>
+        </div>
+      )}
+
+      {/* MAP EXISTING CUSTOMERS PREVIEW & CONFIRMATION MODAL */}
+      {mapPreviewModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5">
+          <div className="bg-white rounded-2xl max-w-6xl w-full max-h-[92vh] flex flex-col overflow-hidden shadow-2xl border border-emerald-200">
+            <div className="p-4 bg-[#064D2B] text-white flex items-center justify-between">
+              <div>
+                <h3 className="font-extrabold text-base flex items-center gap-2">
+                  <Layers size={18} /> Map Existing Customers by Geographical Area
+                </h3>
+                <p className="text-[11px] text-emerald-100 mt-0.5">
+                  Review matched geographical areas and suggested Sales Employees before applying bulk ownership updates. Existing assignments and financial histories stay untouched unless explicitly overridden.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMapPreviewModalOpen(false)}
+                className="p-1.5 rounded-full hover:bg-white/20 cursor-pointer"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            {/* Summary KPIs + Filters */}
+            <div className="p-4 border-b border-gray-200 bg-gray-50 space-y-3 text-xs">
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                <div className="bg-white border border-gray-200 rounded-lg p-2.5">
+                  <span className="text-[10px] font-semibold text-gray-500">Total Customers</span>
+                  <p className="text-lg font-extrabold text-gray-900">{mapPreviewData?.summary?.totalCustomers ?? 0}</p>
+                </div>
+                <div className="bg-emerald-50 border border-emerald-200 rounded-lg p-2.5">
+                  <span className="text-[10px] font-semibold text-emerald-700">Ready to Map</span>
+                  <p className="text-lg font-extrabold text-emerald-900">{mapPreviewData?.summary?.readyCount ?? 0}</p>
+                </div>
+                <div className="bg-slate-50 border border-slate-200 rounded-lg p-2.5">
+                  <span className="text-[10px] font-semibold text-slate-600">Already Assigned</span>
+                  <p className="text-lg font-extrabold text-slate-800">{mapPreviewData?.summary?.alreadyAssignedCount ?? 0}</p>
+                </div>
+                <div className="bg-rose-50 border border-rose-200 rounded-lg p-2.5">
+                  <span className="text-[10px] font-semibold text-rose-700">Area Conflicts</span>
+                  <p className="text-lg font-extrabold text-rose-900">{mapPreviewData?.summary?.conflictCount ?? 0}</p>
+                </div>
+                <div className="bg-amber-50 border border-amber-200 rounded-lg p-2.5">
+                  <span className="text-[10px] font-semibold text-amber-700">Needs Review</span>
+                  <p className="text-lg font-extrabold text-amber-900">{mapPreviewData?.summary?.needsReviewCount ?? 0}</p>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+                <input
+                  type="text"
+                  placeholder="Search customer, code, area..."
+                  value={mapPreviewFilters.search}
+                  onChange={(e) => {
+                    const next = { ...mapPreviewFilters, search: e.target.value };
+                    setMapPreviewFilters(next);
+                    openMapExistingModal(next);
+                  }}
+                  className="border border-gray-300 rounded-lg px-2.5 py-1.5 bg-white"
+                />
+                <select
+                  value={mapPreviewFilters.statusFilter}
+                  onChange={(e) => {
+                    const next = { ...mapPreviewFilters, statusFilter: e.target.value };
+                    setMapPreviewFilters(next);
+                    openMapExistingModal(next);
+                  }}
+                  className="border border-gray-300 rounded-lg px-2.5 py-1.5 bg-white"
+                >
+                  <option value="ALL">All Mapping Statuses</option>
+                  <option value="READY">Ready Only</option>
+                  <option value="ALREADY_ASSIGNED">Already Assigned Only</option>
+                  <option value="CONFLICT">Conflicts Only</option>
+                  <option value="NEEDS_REVIEW">Needs Review / Unmatched Only</option>
+                </select>
+                <select
+                  value={mapPreviewFilters.areaFilter}
+                  onChange={(e) => {
+                    const next = { ...mapPreviewFilters, areaFilter: e.target.value };
+                    setMapPreviewFilters(next);
+                    openMapExistingModal(next);
+                  }}
+                  className="border border-gray-300 rounded-lg px-2.5 py-1.5 bg-white"
+                >
+                  <option value="ALL">All Areas</option>
+                  {(mapPreviewData?.areas || []).map((a: any) => (
+                    <option key={a.id} value={a.id}>{a.name}</option>
+                  ))}
+                </select>
+                <select
+                  value={mapPreviewFilters.employeeFilter}
+                  onChange={(e) => {
+                    const next = { ...mapPreviewFilters, employeeFilter: e.target.value };
+                    setMapPreviewFilters(next);
+                    openMapExistingModal(next);
+                  }}
+                  className="border border-gray-300 rounded-lg px-2.5 py-1.5 bg-white"
+                >
+                  <option value="ALL">All Employees</option>
+                  <option value="UNASSIGNED">Currently Unassigned</option>
+                  {(mapPreviewData?.employees || []).map((emp: any) => (
+                    <option key={emp.id} value={emp.id}>{emp.fullName} ({emp.employeeId})</option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            {/* Preview Table */}
+            <div className="flex-1 overflow-y-auto p-4">
+              {mapPreviewLoading ? (
+                <div className="py-12 text-center text-sm text-gray-500">Inspecting customers and matching geographical areas...</div>
+              ) : (mapPreviewData?.rows || []).length === 0 ? (
+                <div className="py-12 text-center text-sm text-gray-500">No customers matched your preview filter.</div>
+              ) : (
+                <table className="w-full text-xs text-left">
+                  <thead className="bg-[#0A2540] text-white font-semibold sticky top-0">
+                    <tr>
+                      <th className="px-2.5 py-2.5 w-8 text-center">Map</th>
+                      <th className="px-2.5 py-2.5">Customer</th>
+                      <th className="px-2.5 py-2.5">Detected Area</th>
+                      <th className="px-2.5 py-2.5">Current Employee</th>
+                      <th className="px-2.5 py-2.5">Suggested / Override Employee</th>
+                      <th className="px-2.5 py-2.5">Mapping Status</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-gray-100">
+                    {(mapPreviewData?.rows || []).map((row: any) => {
+                      const dec = mapDecisions[row.buyerId] || {
+                        included: row.mappingStatus === 'READY',
+                        targetEmployeeId: row.suggestedEmployeeId || '',
+                        fieldAreaId: row.detectedAreaId || '',
+                        allowOverwrite: false,
+                      };
+                      const canCheck = Boolean(dec.targetEmployeeId || row.suggestedEmployeeId);
+                      return (
+                        <tr key={row.buyerId} className={dec.included ? 'bg-emerald-50/40' : 'hover:bg-gray-50'}>
+                          <td className="px-2.5 py-2 text-center">
+                            <input
+                              type="checkbox"
+                              disabled={!canCheck}
+                              checked={dec.included && canCheck}
+                              onChange={(e) =>
+                                setMapDecisions((prev) => ({
+                                  ...prev,
+                                  [row.buyerId]: {
+                                    ...dec,
+                                    included: e.target.checked,
+                                    allowOverwrite: Boolean(row.currentEmployeeId) && e.target.checked,
+                                  },
+                                }))
+                              }
+                              className="rounded border-gray-300 text-[#064D2B] cursor-pointer"
+                            />
+                          </td>
+                          <td className="px-2.5 py-2">
+                            <div className="font-bold text-gray-900">{row.businessName}</div>
+                            <div className="text-[10px] font-mono text-gray-500">{row.buyerCode} · {row.mobile}</div>
+                          </td>
+                          <td className="px-2.5 py-2">
+                            <div className="font-semibold text-gray-800">{row.detectedAreaName}</div>
+                            <div className="text-[10px] text-gray-500">{[row.villageTown, row.city, row.district].filter(Boolean).join(', ')}</div>
+                          </td>
+                          <td className="px-2.5 py-2">
+                            {row.currentEmployeeId ? (
+                              <span className="font-semibold text-gray-900">{row.currentEmployeeName} ({row.currentEmployeeCode})</span>
+                            ) : (
+                              <span className="text-amber-700 font-semibold">Unassigned</span>
+                            )}
+                          </td>
+                          <td className="px-2.5 py-2">
+                            <select
+                              value={dec.targetEmployeeId}
+                              onChange={(e) =>
+                                setMapDecisions((prev) => ({
+                                  ...prev,
+                                  [row.buyerId]: {
+                                    ...dec,
+                                    targetEmployeeId: e.target.value,
+                                    included: Boolean(e.target.value) && (!row.currentEmployeeId || dec.included),
+                                  },
+                                }))
+                              }
+                              className="w-full max-w-[220px] border border-gray-300 rounded px-2 py-1 bg-white text-xs"
+                            >
+                              <option value="">-- Select Employee --</option>
+                              {(mapPreviewData?.employees || []).map((emp: any) => (
+                                <option key={emp.id} value={emp.id}>
+                                  {emp.fullName} ({emp.employeeId})
+                                </option>
+                              ))}
+                            </select>
+                          </td>
+                          <td className="px-2.5 py-2">
+                            <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border inline-block ${
+                              row.mappingStatus === 'READY'
+                                ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                : row.mappingStatus === 'ALREADY_ASSIGNED'
+                                ? 'bg-slate-100 text-slate-700 border-slate-200'
+                                : row.mappingStatus === 'CONFLICT'
+                                ? 'bg-rose-50 text-rose-800 border-rose-200'
+                                : 'bg-amber-50 text-amber-800 border-amber-200'
+                            }`}>
+                              {row.mappingStatus.replace(/_/g, ' ')}
+                            </span>
+                            <div className="text-[10px] text-gray-500 mt-0.5 max-w-[220px]">{row.statusReason}</div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              )}
+            </div>
+
+            <div className="p-4 border-t border-gray-200 bg-gray-50 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+              <div className="flex-1 flex items-center gap-2">
+                <label className="font-semibold text-gray-700 shrink-0">Audit Note:</label>
+                <input
+                  type="text"
+                  value={mapReason}
+                  onChange={(e) => setMapReason(e.target.value)}
+                  className="flex-1 border border-gray-300 rounded-lg px-2.5 py-1.5 bg-white"
+                />
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setMapPreviewModalOpen(false)}
+                  className="px-4 py-2 rounded-xl border border-gray-300 bg-white hover:bg-gray-100 font-bold text-gray-700 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={mapConfirming}
+                  onClick={handleConfirmBulkMapExisting}
+                  className="px-5 py-2 rounded-xl bg-[#064D2B] hover:bg-[#087A3E] text-white font-extrabold cursor-pointer disabled:opacity-50"
+                >
+                  {mapConfirming ? 'Applying Area Mapping...' : 'Confirm Area Mapping'}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ADD / EDIT AREA MODAL */}
+      {areaFormModal && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <form onSubmit={handleSaveAreaForm} className="bg-white rounded-2xl max-w-md w-full overflow-hidden shadow-xl border border-gray-200 text-xs">
+            <div className="p-4 bg-[#064D2B] text-white flex items-center justify-between">
+              <h3 className="font-bold text-sm">{areaFormModal.mode === 'edit' ? 'Edit Geographical Area' : 'Add New Geographical Area'}</h3>
+              <button type="button" onClick={() => setAreaFormModal(null)} className="cursor-pointer"><X size={16} /></button>
+            </div>
+            <div className="p-4 space-y-3">
+              <div>
+                <label className="block font-semibold text-gray-700 mb-1">Area Name *</label>
+                <input
+                  required
+                  value={areaFormModal.name}
+                  onChange={(e) => setAreaFormModal({ ...areaFormModal, name: e.target.value })}
+                  placeholder="e.g. Parkal"
+                  className="w-full border border-gray-300 rounded-lg px-3 py-2"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block font-semibold text-gray-700 mb-1">District</label>
+                  <input
+                    value={areaFormModal.district}
+                    onChange={(e) => setAreaFormModal({ ...areaFormModal, district: e.target.value })}
+                    placeholder="e.g. Hanamkonda"
+                    className="w-full border border-gray-300 rounded-lg px-3 py-2"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-gray-700 mb-1">State</label>
+                  <input
+                    value={areaFormModal.state}
+                    onChange={(e) => setAreaFormModal({ ...areaFormModal, state: e.target.value })}
+                    className="w-full border border-gray-300 rounded-lg px-3 py-2"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block font-semibold text-gray-700 mb-1">Landmark / Coverage Notes</label>
+                <input
+                  value={areaFormModal.address}
+                  onChange={(e) => setAreaFormModal({ ...areaFormModal, address: e.target.value })}
+                  placeholder="Mandi / Market boundaries"
+                  className="w-full border border-gray-300 rounded-lg px-3 py-2"
+                />
+              </div>
+              <div className="flex justify-end gap-2 pt-2 border-t border-gray-100">
+                <button type="button" onClick={() => setAreaFormModal(null)} className="px-4 py-2 rounded-lg border border-gray-300 font-semibold cursor-pointer">
+                  Cancel
+                </button>
+                <button type="submit" disabled={submitting} className="px-4 py-2 rounded-lg bg-[#064D2B] text-white font-bold cursor-pointer">
+                  {submitting ? 'Saving...' : 'Save Area'}
+                </button>
+              </div>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* ASSIGN EMPLOYEE TO AREA MODAL */}
+      {areaAssignModal && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <form onSubmit={handleAssignAreaSubmit} className="bg-white rounded-2xl max-w-md w-full overflow-hidden shadow-xl border border-gray-200 text-xs">
+            <div className="p-4 bg-[#0A2540] text-white flex items-center justify-between">
+              <h3 className="font-bold text-sm">Assign Responsible Employee — {areaAssignModal.area.name}</h3>
+              <button type="button" onClick={() => setAreaAssignModal(null)} className="cursor-pointer"><X size={16} /></button>
+            </div>
+            <div className="p-4 space-y-3">
+              <div>
+                <label className="block font-semibold text-gray-700 mb-1">Select Sales Employee *</label>
+                <select
+                  required
+                  value={areaAssignModal.employeeId}
+                  onChange={(e) => setAreaAssignModal({ ...areaAssignModal, employeeId: e.target.value })}
+                  className="w-full border border-gray-300 rounded-lg px-3 py-2 bg-white"
+                >
+                  <option value="">-- Select Sales Employee --</option>
+                  {activeSalesEmployees.map((emp: any) => (
+                    <option key={emp.id} value={emp.id}>{emp.fullName} ({emp.employeeId})</option>
+                  ))}
+                </select>
+              </div>
+              <label className="flex items-start gap-2 font-semibold text-gray-800 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={areaAssignModal.replaceExisting}
+                  onChange={(e) => setAreaAssignModal({ ...areaAssignModal, replaceExisting: e.target.checked })}
+                  className="mt-0.5 rounded border-gray-300"
+                />
+                <span>Replace any existing assigned employee on this area (prevents multi-employee conflict)</span>
+              </label>
+              <div>
+                <label className="block font-semibold text-gray-700 mb-1">Notes</label>
+                <input
+                  value={areaAssignModal.notes}
+                  onChange={(e) => setAreaAssignModal({ ...areaAssignModal, notes: e.target.value })}
+                  placeholder="Optional allocation notes..."
+                  className="w-full border border-gray-300 rounded-lg px-3 py-2"
+                />
+              </div>
+              <div className="flex justify-end gap-2 pt-2 border-t border-gray-100">
+                <button type="button" onClick={() => setAreaAssignModal(null)} className="px-4 py-2 rounded-lg border border-gray-300 font-semibold cursor-pointer">
+                  Cancel
+                </button>
+                <button type="submit" disabled={submitting} className="px-4 py-2 rounded-lg bg-[#064D2B] text-white font-bold cursor-pointer">
+                  {submitting ? 'Assigning...' : 'Confirm Area Assignment'}
+                </button>
+              </div>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* AREA REASSIGNMENT -> EXISTING CUSTOMERS REVIEW PROMPT MODAL (Phase 4) */}
+      {areaReassignPrompt && (
+        <div className="fixed inset-0 z-50 bg-black/55 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-lg w-full overflow-hidden shadow-2xl border border-amber-300 text-xs">
+            <div className="p-4 bg-[#0A2540] text-white flex items-center justify-between">
+              <h3 className="font-bold text-sm">Review Existing Customers in &ldquo;{areaReassignPrompt.areaName}&rdquo;</h3>
+              <button type="button" onClick={() => setAreaReassignPrompt(null)} className="cursor-pointer"><X size={16} /></button>
+            </div>
+            <div className="p-4 space-y-3">
+              <p className="text-gray-700">
+                Area responsibility changed to <strong>{areaReassignPrompt.newEmployeeName} ({areaReassignPrompt.newEmployeeCode})</strong>.{' '}
+                <strong>{areaReassignPrompt.affectedBuyers.length}</strong> existing customer(s) in this area currently belong to other employees or are unassigned. Select customers you want to transfer now (existing customers are never transferred silently):
+              </p>
+              <div className="max-h-48 overflow-y-auto border border-gray-200 rounded-xl divide-y divide-gray-100">
+                {areaReassignPrompt.affectedBuyers.map((b: any) => {
+                  const checked = areaReassignPrompt.selectedIds.includes(b.id);
+                  return (
+                    <label key={b.id} className="flex items-center justify-between px-3 py-2 hover:bg-gray-50 cursor-pointer">
+                      <span className="flex items-center gap-2">
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={(e) => {
+                            setAreaReassignPrompt({
+                              ...areaReassignPrompt,
+                              selectedIds: e.target.checked
+                                ? [...areaReassignPrompt.selectedIds, b.id]
+                                : areaReassignPrompt.selectedIds.filter((id) => id !== b.id),
+                            });
+                          }}
+                        />
+                        <span className="font-bold text-gray-900">{b.businessName}</span>
+                        <span className="text-[10px] font-mono text-gray-500">{b.buyerCode}</span>
+                      </span>
+                      <span className="text-[11px] text-gray-600">{b.currentEmployeeName}</span>
+                    </label>
+                  );
+                })}
+              </div>
+              <div>
+                <label className="block font-semibold text-gray-700 mb-1">Transfer Reason</label>
+                <input
+                  value={areaReassignPrompt.reason}
+                  onChange={(e) => setAreaReassignPrompt({ ...areaReassignPrompt, reason: e.target.value })}
+                  className="w-full border border-gray-300 rounded-lg px-2.5 py-1.5"
+                />
+              </div>
+              <div className="flex justify-end gap-2 pt-2 border-t border-gray-100">
+                <button
+                  type="button"
+                  onClick={() => setAreaReassignPrompt(null)}
+                  className="px-4 py-2 rounded-lg border border-gray-300 font-semibold text-gray-700 cursor-pointer"
+                >
+                  Keep Existing Assignments
+                </button>
+                <button
+                  type="button"
+                  disabled={transferring || areaReassignPrompt.selectedIds.length === 0}
+                  onClick={handleConfirmAreaCustomersReassign}
+                  className="px-4 py-2 rounded-lg bg-[#064D2B] text-white font-bold cursor-pointer disabled:opacity-50"
+                >
+                  {transferring ? 'Transferring...' : `Transfer ${areaReassignPrompt.selectedIds.length} Customer(s)`}
+                </button>
+              </div>
+            </div>
+          </div>
         </div>
       )}
 

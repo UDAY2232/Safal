@@ -754,18 +754,19 @@ export const SalesEmployeePage: React.FC<SalesEmployeePageProps> = ({
                   <thead className="bg-[#087A3E] text-white uppercase text-[11px]">
                     <tr>
                       <th className="py-3 px-4">Buyer Code &amp; Business</th>
-                      <th className="py-3 px-3">Contact &amp; Area</th>
-                      <th className="py-3 px-3 text-right">Txns</th>
+                      <th className="py-3 px-3">Contact, Area &amp; Reg Date</th>
+                      <th className="py-3 px-3 text-right">POs / Txns</th>
                       <th className="py-3 px-3 text-right">Boxes</th>
-                      <th className="py-3 px-3 text-right">Verified Sales</th>
+                      <th className="py-3 px-3 text-right">Purchase Value</th>
                       <th className="py-3 px-3 text-right">Outstanding Due</th>
-                      <th className="py-3 px-3">Relationship Status</th>
+                      <th className="py-3 px-3">Last Purchase</th>
+                      <th className="py-3 px-3">Status &amp; Repeat</th>
                       <th className="py-3 px-4 text-center">Actions</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-gray-100">
                     {filteredBuyers.length === 0 ? (
-                      <tr><td colSpan={8} className="py-10 text-center text-gray-400">No assigned buyers matched your search.</td></tr>
+                      <tr><td colSpan={9} className="py-10 text-center text-gray-400">No assigned buyers matched your search.</td></tr>
                     ) : (
                       filteredBuyers.map((b: any) => (
                         <tr key={b.id} className="hover:bg-emerald-50/30">
@@ -775,14 +776,22 @@ export const SalesEmployeePage: React.FC<SalesEmployeePageProps> = ({
                           </td>
                           <td className="py-3 px-3">
                             <div className="font-semibold text-gray-800">{b.contactPerson} · {b.mobile}</div>
-                            <div className="text-[11px] text-gray-500">{b.area || b.city || '—'}</div>
+                            <div className="text-[11px] text-gray-500">
+                              {b.area || b.villageTown || b.city || '—'} · Reg: {b.registrationDate ? new Date(b.registrationDate).toLocaleDateString('en-IN') : '—'}
+                            </div>
                           </td>
-                          <td className="py-3 px-3 text-right font-mono font-bold">{b.totalTransactions}</td>
+                          <td className="py-3 px-3 text-right font-mono font-bold">{b.totalPurchaseOrders ?? b.totalTransactions}</td>
                           <td className="py-3 px-3 text-right font-mono">{b.boxesPurchased}</td>
                           <td className="py-3 px-3 text-right font-mono font-bold text-emerald-800">{fmtInr(b.lifetimeSales)}</td>
                           <td className="py-3 px-3 text-right font-mono font-bold text-rose-700">{fmtInr(b.outstandingBalance)}</td>
-                          <td className="py-3 px-3">
-                            <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${b.isInactiveByPeriod ? 'bg-amber-100 text-amber-900' : 'bg-emerald-100 text-emerald-800'}`}>
+                          <td className="py-3 px-3 text-gray-600 whitespace-nowrap">
+                            {b.lastPurchaseDate ? new Date(b.lastPurchaseDate).toLocaleDateString('en-IN') : '—'}
+                          </td>
+                          <td className="py-3 px-3 space-y-0.5">
+                            <span className={`block w-fit px-2 py-0.5 rounded-full text-[10px] font-bold ${b.status === 'ACTIVE' ? 'bg-emerald-50 text-emerald-800 border border-emerald-200' : 'bg-gray-100 text-gray-600'}`}>
+                              {b.status || 'ACTIVE'}
+                            </span>
+                            <span className={`block w-fit px-2 py-0.5 rounded-full text-[10px] font-bold ${b.isInactiveByPeriod ? 'bg-amber-100 text-amber-900' : 'bg-emerald-100 text-emerald-800'}`}>
                               {b.isInactiveByPeriod ? `Inactive (${b.daysSinceLastPurchase}d)` : b.repeatPurchaseStatus}
                             </span>
                           </td>

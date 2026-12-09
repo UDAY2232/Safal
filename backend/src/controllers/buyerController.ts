@@ -6,6 +6,11 @@ import { createAuditLog } from '../services/auditService.js';
 import { notifyLiveSync } from '../services/liveSyncService.js';
 import { generateInvoicePDF } from '../services/pdfService.js';
 import { syncSalesAttributionOnVerifiedTransaction } from './salesTeamController.js';
+import {
+  evaluateAndAutoAssignBuyer,
+  matchBuyerToFieldArea,
+  resolveResponsibleEmployeeForArea,
+} from '../services/areaAssignmentService.js';
 
 function round2(val: number): number {
   return Math.round((Number(val || 0) + Number.EPSILON) * 100) / 100;
@@ -1049,6 +1054,7 @@ export async function getAllBuyersAdmin(req: AuthRequest, res: Response) {
       include: {
         user: { select: { id: true, email: true, isActive: true, lastLoginAt: true } },
         assignedEmployee: { select: { id: true, employeeId: true, fullName: true } },
+        fieldArea: { select: { id: true, name: true, district: true } },
       },
       orderBy: { createdAt: 'desc' },
     });
@@ -1081,6 +1087,8 @@ export async function getAllBuyersAdmin(req: AuthRequest, res: Response) {
           b.buyerCode.toLowerCase().includes(q) ||
           b.mobile.toLowerCase().includes(q) ||
           (b.area || '').toLowerCase().includes(q) ||
+          (b.villageTown || '').toLowerCase().includes(q) ||
+          (b.mandal || '').toLowerCase().includes(q) ||
           (b.city || '').toLowerCase().includes(q) ||
           (b.email || '').toLowerCase().includes(q)
       );
@@ -1189,6 +1197,10 @@ export async function createBuyerAdmin(req: AuthRequest, res: Response) {
       address,
       area,
       city,
+      villageTown,
+      mandal,
+      district,
+      fieldAreaId,
       gstNumber,
       aadharNumber,
       panNumber,
@@ -1243,6 +1255,18 @@ export async function createBuyerAdmin(req: AuthRequest, res: Response) {
     const passwordHash = await bcrypt.hash(loginPassword, 10);
     const activeStatus = String(status).toUpperCase() === 'INACTIVE' ? 'INACTIVE' : 'ACTIVE';
 
+    let validManualEmp: { id: string; employeeId: string; fullName: string; userId: string | null } | null = null;
+    if (assignedEmployeeId && String(assignedEmployeeId).trim()) {
+      const empCheck = await prisma.employee.findUnique({
+        where: { id: String(assignedEmployeeId).trim() },
+        select: { id: true, employeeId: true, fullName: true, status: true, userId: true },
+      });
+      if (!empCheck || empCheck.status !== 'ACTIVE') {
+        return res.status(400).json({ error: 'Selected Sales Employee is not found or inactive' });
+      }
+      validManualEmp = empCheck;
+    }
+
     const created = await prisma.$transaction(async (tx) => {
       const buyerCode = await generateNextBuyerCode(tx);
 
@@ -1270,6 +1294,10 @@ export async function createBuyerAdmin(req: AuthRequest, res: Response) {
           address: address?.trim() || null,
           area: area?.trim() || null,
           city: city?.trim() || null,
+          villageTown: villageTown?.trim() || null,
+          mandal: mandal?.trim() || null,
+          district: district?.trim() || null,
+          fieldAreaId: fieldAreaId?.trim() || null,
           gstNumber: gstNumber?.trim() ? String(gstNumber).trim().toUpperCase() : null,
           aadharNumber: cleanAadhar,
           aadharDocUrl,
@@ -1280,7 +1308,7 @@ export async function createBuyerAdmin(req: AuthRequest, res: Response) {
           category: String(category || 'WHOLESALER').toUpperCase(),
           status: activeStatus,
           registrationDate: registrationDate ? new Date(registrationDate) : new Date(),
-          assignedEmployeeId: assignedEmployeeId || null,
+          assignedEmployeeId: validManualEmp ? validManualEmp.id : null,
           fieldSellerId: fieldSellerId || null,
           notes: notes?.trim() || null,
         },
@@ -1288,6 +1316,22 @@ export async function createBuyerAdmin(req: AuthRequest, res: Response) {
           assignedEmployee: { select: { id: true, employeeId: true, fullName: true } },
         },
       });
+
+      if (validManualEmp) {
+        await tx.buyerEmployeeAssignment.create({
+          data: {
+            buyerId: buyer.id,
+            employeeId: validManualEmp.id,
+            assignedById: req.user?.id || null,
+            assignedByName: req.user?.name || 'Admin',
+            status: 'ACTIVE',
+            isActive: true,
+            transferStatus: 'COMPLETED',
+            transferType: 'INDIVIDUAL',
+            reason: 'Manually assigned during buyer registration',
+          },
+        });
+      }
 
       if (fieldSellerId) {
         await tx.fieldSellerOrder.updateMany({
@@ -1299,6 +1343,21 @@ export async function createBuyerAdmin(req: AuthRequest, res: Response) {
       return { buyer, user };
     });
 
+    const autoAssignment = await evaluateAndAutoAssignBuyer({
+      buyerId: created.buyer.id,
+      actor: { id: req.user?.id, name: req.user?.name, role: req.user?.role },
+      respectExistingAssignment: Boolean(validManualEmp),
+      ipAddress: req.ip,
+    });
+
+    const refreshedBuyer = await prisma.buyerProfile.findUnique({
+      where: { id: created.buyer.id },
+      include: {
+        assignedEmployee: { select: { id: true, employeeId: true, fullName: true } },
+        fieldArea: { select: { id: true, name: true, district: true } },
+      },
+    });
+
     await createAuditLog({
       userId: req.user?.id,
       userName: req.user?.name || 'Admin',
@@ -1306,15 +1365,16 @@ export async function createBuyerAdmin(req: AuthRequest, res: Response) {
       action: 'BUYER_CREATED',
       entityType: 'BUYER',
       entityId: created.buyer.id,
-      details: `Registered buyer ${created.buyer.buyerCode} (${created.buyer.businessName}) · Mobile: ${cleanMobile}`,
+      details: `Registered buyer ${created.buyer.buyerCode} (${created.buyer.businessName}) · Mobile: ${cleanMobile} · Assignment: ${autoAssignment.status}`,
       ipAddress: req.ip,
     });
 
     notifyLiveSync({ type: 'BUYER_UPDATED', entityId: created.buyer.id });
 
     return res.status(201).json({
-      message: `Buyer account ${created.buyer.buyerCode} registered successfully!`,
-      buyer: created.buyer,
+      message: `Buyer account ${created.buyer.buyerCode} registered successfully! ${autoAssignment.message}`,
+      buyer: refreshedBuyer || created.buyer,
+      autoAssignment,
       credentials: {
         buyerCode: created.buyer.buyerCode,
         loginEmail: resolvedLoginEmail,
@@ -1344,6 +1404,10 @@ export async function updateBuyerAdmin(req: AuthRequest, res: Response) {
       address,
       area,
       city,
+      villageTown,
+      mandal,
+      district,
+      fieldAreaId,
       gstNumber,
       aadharNumber,
       panNumber,
@@ -1429,6 +1493,10 @@ export async function updateBuyerAdmin(req: AuthRequest, res: Response) {
           address: address !== undefined ? address?.trim() || null : existing.address,
           area: area !== undefined ? area?.trim() || null : existing.area,
           city: city !== undefined ? city?.trim() || null : existing.city,
+          villageTown: villageTown !== undefined ? villageTown?.trim() || null : existing.villageTown,
+          mandal: mandal !== undefined ? mandal?.trim() || null : existing.mandal,
+          district: district !== undefined ? district?.trim() || null : existing.district,
+          fieldAreaId: fieldAreaId !== undefined ? fieldAreaId?.trim() || null : existing.fieldAreaId,
           gstNumber: gstNumber !== undefined ? (gstNumber?.trim() ? String(gstNumber).trim().toUpperCase() : null) : existing.gstNumber,
           aadharNumber: cleanAadhar || null,
           aadharDocUrl: nextAadharDocUrl,
@@ -1452,6 +1520,21 @@ export async function updateBuyerAdmin(req: AuthRequest, res: Response) {
       });
     });
 
+    const autoAssignment = await evaluateAndAutoAssignBuyer({
+      buyerId: updated.id,
+      actor: { id: req.user?.id, name: req.user?.name, role: req.user?.role },
+      respectExistingAssignment: true,
+      ipAddress: req.ip,
+    });
+
+    const finalUpdated = await prisma.buyerProfile.findUnique({
+      where: { id: updated.id },
+      include: {
+        assignedEmployee: { select: { id: true, employeeId: true, fullName: true } },
+        fieldArea: { select: { id: true, name: true, district: true } },
+      },
+    });
+
     await createAuditLog({
       userId: req.user?.id,
       userName: req.user?.name || 'Admin',
@@ -1465,7 +1548,11 @@ export async function updateBuyerAdmin(req: AuthRequest, res: Response) {
 
     notifyLiveSync({ type: 'BUYER_UPDATED', entityId: updated.id });
 
-    return res.json({ message: 'Buyer details updated successfully', buyer: updated });
+    return res.json({
+      message: 'Buyer details updated successfully',
+      buyer: finalUpdated || updated,
+      autoAssignment,
+    });
   } catch (err: any) {
     console.error('updateBuyerAdmin error:', err);
     return res.status(500).json({ error: err.message || 'Failed to update buyer' });
@@ -2173,6 +2260,116 @@ export async function getBuyerAnalyticsAdmin(req: AuthRequest, res: Response) {
     const totalCollected = round2(buyerMetrics.reduce((s, b) => s + b.totalPaid, 0));
     const totalOutstanding = round2(buyerMetrics.reduce((s, b) => s + b.outstandingBalance, 0));
 
+    const [allFieldAreas, salesEmployees, transferRows, allBuyersRaw] = await Promise.all([
+      prisma.fieldArea.findMany({
+        where: { isActive: true },
+        include: {
+          assignments: {
+            where: { isActive: true },
+            include: {
+              employee: { select: { id: true, employeeId: true, fullName: true, status: true, userId: true, isSalesEmployee: true } },
+            },
+          },
+        },
+        orderBy: { name: 'asc' },
+      }),
+      prisma.employee.findMany({
+        where: { status: 'ACTIVE', OR: [{ isSalesEmployee: true }, { assignedBuyers: { some: {} } }] },
+        select: { id: true, employeeId: true, fullName: true, designation: true, department: true },
+        orderBy: { fullName: 'asc' },
+      }),
+      prisma.buyerEmployeeAssignment.findMany({
+        include: {
+          buyer: { select: { id: true, buyerCode: true, businessName: true, area: true, city: true } },
+          employee: { select: { id: true, employeeId: true, fullName: true } },
+        },
+        orderBy: { assignedAt: 'desc' },
+        take: 150,
+      }),
+      prisma.buyerProfile.findMany({
+        where,
+        include: {
+          assignedEmployee: { select: { id: true, employeeId: true, fullName: true } },
+          fieldArea: { select: { id: true, name: true, district: true } },
+        },
+      }),
+    ]);
+
+    const buyerByIdMap = new Map(buyerMetrics.map((bm) => [bm.id, bm]));
+    const assignedBuyersList = allBuyersRaw.filter((b) => Boolean(b.assignedEmployeeId));
+    const unassignedBuyersList = allBuyersRaw.filter((b) => !b.assignedEmployeeId);
+
+    const areaResolutions = allFieldAreas.map((fa) => {
+      const resArea = resolveResponsibleEmployeeForArea(fa);
+      const areaBuyers = allBuyersRaw.filter((b) => {
+        const m = matchBuyerToFieldArea(b, allFieldAreas);
+        return b.fieldAreaId === fa.id || m.matchedArea?.id === fa.id;
+      });
+      const assignedCount = areaBuyers.filter((b) => Boolean(b.assignedEmployeeId)).length;
+      const salesSum = round2(areaBuyers.reduce((s, b) => s + (buyerByIdMap.get(b.id)?.totalPurchases || 0), 0));
+      const collectedSum = round2(areaBuyers.reduce((s, b) => s + (buyerByIdMap.get(b.id)?.totalPaid || 0), 0));
+      const outSum = round2(areaBuyers.reduce((s, b) => s + (buyerByIdMap.get(b.id)?.outstandingBalance || 0), 0));
+      return {
+        areaId: fa.id,
+        area: fa.name,
+        district: fa.district || '—',
+        assignmentStatus: resArea.status,
+        hasConflict: resArea.hasConflict,
+        responsibleEmployeeName: resArea.responsibleEmployee?.fullName || (resArea.hasConflict ? 'Conflict (Multiple)' : 'Unassigned'),
+        responsibleEmployeeCode: resArea.responsibleEmployee?.employeeId || null,
+        buyersCount: areaBuyers.length,
+        assignedCount,
+        unassignedCount: areaBuyers.length - assignedCount,
+        totalSales: salesSum,
+        totalCollected: collectedSum,
+        outstanding: outSum,
+      };
+    });
+
+    const employeeWiseDistribution = salesEmployees
+      .map((emp) => {
+        const empBuyers = allBuyersRaw.filter((b) => b.assignedEmployeeId === emp.id);
+        const verifiedPurchaseValue = round2(empBuyers.reduce((s, b) => s + (buyerByIdMap.get(b.id)?.totalPurchases || 0), 0));
+        const collectedValue = round2(empBuyers.reduce((s, b) => s + (buyerByIdMap.get(b.id)?.totalPaid || 0), 0));
+        const outstandingBalance = round2(empBuyers.reduce((s, b) => s + (buyerByIdMap.get(b.id)?.outstandingBalance || 0), 0));
+        const boxesSold = round2(empBuyers.reduce((s, b) => s + (buyerByIdMap.get(b.id)?.totalBoxes || 0), 0));
+        return {
+          employeeId: emp.id,
+          employeeCode: emp.employeeId,
+          fullName: emp.fullName,
+          designation: emp.designation || emp.department || 'Sales',
+          assignedCustomersCount: empBuyers.length,
+          verifiedPurchaseValue,
+          collectedValue,
+          outstandingBalance,
+          boxesSold,
+        };
+      })
+      .sort((a, b) => b.verifiedPurchaseValue - a.verifiedPurchaseValue || b.assignedCustomersCount - a.assignedCustomersCount);
+
+    const transferredHistoryRows = transferRows.filter((tr) => Boolean(tr.previousEmployeeId));
+    const awaitingMappingCount = unassignedBuyersList.filter((b) => {
+      const m = matchBuyerToFieldArea(b, allFieldAreas);
+      return Boolean(m.matchedArea && m.resolution?.responsibleEmployee);
+    }).length;
+
+    const thirtyDaysAgoMs = Date.now() - 30 * 86400000;
+    const newlyAssignedCustomers = allBuyersRaw.filter(
+      (b) => b.assignedEmployeeId && new Date(b.registrationDate || b.createdAt).getTime() >= thirtyDaysAgoMs
+    );
+
+    const monthlyAcqMap = new Map<string, { month: string; label: string; newCustomers: number; assignedCount: number; unassignedCount: number }>();
+    for (const b of allBuyersRaw) {
+      const d = new Date(b.registrationDate || b.createdAt);
+      const mKey = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+      const label = d.toLocaleDateString('en-IN', { month: 'short', year: 'numeric' });
+      const entry = monthlyAcqMap.get(mKey) || { month: mKey, label, newCustomers: 0, assignedCount: 0, unassignedCount: 0 };
+      entry.newCustomers += 1;
+      if (b.assignedEmployeeId) entry.assignedCount += 1;
+      else entry.unassignedCount += 1;
+      monthlyAcqMap.set(mKey, entry);
+    }
+
     return res.json({
       kpis: {
         totalBuyers: buyerMetrics.length,
@@ -2183,6 +2380,14 @@ export async function getBuyerAnalyticsAdmin(req: AuthRequest, res: Response) {
         totalCollected,
         totalOutstanding,
         totalBoxesSold: round2(buyerMetrics.reduce((s, b) => s + b.totalBoxes, 0)),
+        assignedBuyersCount: assignedBuyersList.length,
+        unassignedBuyersCount: unassignedBuyersList.length,
+        newlyAssignedCount: newlyAssignedCustomers.length,
+        transferredBuyersCount: transferredHistoryRows.length,
+        awaitingMappingCount,
+        totalActiveAreas: allFieldAreas.length,
+        areasWithoutEmployeesCount: areaResolutions.filter((a) => a.assignmentStatus === 'UNASSIGNED_AREA').length,
+        areasWithConflictsCount: areaResolutions.filter((a) => a.hasConflict).length,
       },
       topBuyers,
       repeatBuyers,
@@ -2192,6 +2397,39 @@ export async function getBuyerAnalyticsAdmin(req: AuthRequest, res: Response) {
         .sort((a, b) => b.totalValue - a.totalValue),
       monthlySalesTrend: Array.from(monthlyAgg.values()).sort((a, b) => a.month.localeCompare(b.month)),
       areaWiseSales: Array.from(areaAgg.values()).sort((a, b) => b.totalSales - a.totalSales),
+      areaWiseDistribution: areaResolutions,
+      employeeWiseDistribution,
+      unassignedCustomersReport: unassignedBuyersList.map((b) => ({
+        id: b.id,
+        buyerCode: b.buyerCode,
+        businessName: b.businessName,
+        mobile: b.mobile,
+        area: b.area || b.villageTown || b.city || 'Unknown',
+        registrationDate: b.registrationDate,
+        totalPurchases: buyerByIdMap.get(b.id)?.totalPurchases || 0,
+      })),
+      newCustomerAssignmentsReport: newlyAssignedCustomers.map((b) => ({
+        id: b.id,
+        buyerCode: b.buyerCode,
+        businessName: b.businessName,
+        area: b.area || b.fieldArea?.name || b.city || '—',
+        assignedEmployeeName: b.assignedEmployee?.fullName || '—',
+        assignedEmployeeCode: b.assignedEmployee?.employeeId || null,
+        registrationDate: b.registrationDate,
+      })),
+      recentTransfersReport: transferredHistoryRows.slice(0, 50).map((r) => ({
+        id: r.id,
+        buyerId: r.buyerId,
+        customerId: r.buyer?.buyerCode || r.buyerId,
+        customerName: r.buyer?.businessName || 'Customer',
+        area: r.buyer?.area || r.buyer?.city || '—',
+        previousEmployeeName: r.previousEmployeeName || 'Unassigned',
+        newEmployeeName: r.employee?.fullName || '—',
+        transferType: (r as any).transferType || 'INDIVIDUAL',
+        transferredAt: r.assignedAt,
+        reason: r.reason || '—',
+      })),
+      monthlyAcquisitionReport: Array.from(monthlyAcqMap.values()).sort((a, b) => b.month.localeCompare(a.month)),
       buyerMetrics,
     });
   } catch (err: any) {

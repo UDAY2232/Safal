@@ -53,6 +53,7 @@ interface NavEntry {
 
 const BUYER_ADMIN_SUBSECTIONS: Array<{ label: string; page: string }> = [
   { label: 'All Buyers', page: 'Buyer Mgmt: All Buyers' },
+  { label: 'Area Management', page: 'Buyer Mgmt: Area Management' },
   { label: 'Transfer History', page: 'Buyer Mgmt: Transfer History' },
   { label: 'Add Buyer', page: 'Buyer Mgmt: Add Buyer' },
   { label: 'Buyer Accounts', page: 'Buyer Mgmt: Buyer Accounts' },

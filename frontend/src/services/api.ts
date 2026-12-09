@@ -152,6 +152,12 @@ export const api = {
       body: isForm ? data : JSON.stringify(data),
     });
   },
+  transferCDResponsibility: (data: { poIds: string[]; employeeId: string; reason?: string }) =>
+    request<any>('/purchase-orders/transfer-cd', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+  getCDTransferHistory: () => request<any>('/purchase-orders/cd-transfer-history'),
   updatePOFinancials: (id: string, data: any) =>
     request<any>(`/purchase-orders/${id}/financials`, { method: 'POST', body: JSON.stringify(data) }),
   recordDuePayment: (id: string, data: FormData | {
@@ -392,10 +398,23 @@ export const api = {
   getFieldEmployeeDashboard: () => request<any>('/field/dashboard/employee'),
   getFieldAdminDashboard: () => request<any>('/field/dashboard/admin'),
   getFieldAreas: () => request<any[]>('/field/areas'),
+  getAreaAssignmentHistory: (areaId?: string) =>
+    request<any>(`/field/areas/history${areaId && areaId !== 'ALL' ? `?areaId=${encodeURIComponent(areaId)}` : ''}`),
   createFieldArea: (data: any) => request<any>('/field/areas', { method: 'POST', body: JSON.stringify(data) }),
   updateFieldArea: (id: string, data: any) => request<any>(`/field/areas/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(data) }),
-  assignFieldArea: (data: { employeeId: string; areaId?: string; areaIds?: string[]; notes?: string }) =>
+  assignFieldArea: (data: {
+    employeeId: string;
+    areaId?: string;
+    areaIds?: string[];
+    notes?: string;
+    isPrimary?: boolean;
+    replaceExisting?: boolean;
+  }) =>
     request<any>('/field/areas/assign', { method: 'POST', body: JSON.stringify(data) }),
+  resolveAreaConflictPrimary: (areaId: string, data: { primaryEmployeeId: string; removeOtherAssignments?: boolean; notes?: string }) =>
+    request<any>(`/field/areas/${encodeURIComponent(areaId)}/resolve-primary`, { method: 'POST', body: JSON.stringify(data) }),
+  reassignAreaCustomers: (areaId: string, data: { employeeId: string; buyerIds?: string[]; reason?: string }) =>
+    request<any>(`/field/areas/${encodeURIComponent(areaId)}/reassign-customers`, { method: 'POST', body: JSON.stringify(data) }),
   removeFieldAreaAssignment: (id: string) => request<any>(`/field/areas/assignment/${id}`, { method: 'DELETE' }),
   getMyFieldTrackingSession: () => request<any>('/field/tracking/my-session'),
   startFieldTracking: (data: any) =>
@@ -704,12 +723,35 @@ export const api = {
   getBuyerAssignmentsAdmin: () => request<any>('/sales-team/admin/assignments'),
   assignBuyerToEmployeeAdmin: (data: any) =>
     request<any>('/sales-team/admin/assignments', { method: 'POST', body: JSON.stringify(data) }),
-  transferCustomersAdmin: (data: { buyerIds: string[]; employeeId: string; reason?: string }) =>
+  transferCustomersAdmin: (data: {
+    buyerIds: string[];
+    employeeId: string;
+    reason?: string;
+    transferNotes?: string;
+    transferType?: 'INDIVIDUAL' | 'BULK';
+  }) =>
     request<any>('/sales-team/admin/transfers', { method: 'POST', body: JSON.stringify(data) }),
   getCustomerTransferHistoryAdmin: (params?: Record<string, string>) => {
     const qs = params ? '?' + new URLSearchParams(params).toString() : '';
     return request<any>(`/sales-team/admin/transfers/history${qs}`);
   },
+  previewExistingCustomerMappingAdmin: (params?: Record<string, string>) => {
+    const qs = params ? '?' + new URLSearchParams(params).toString() : '';
+    return request<any>(`/sales-team/admin/map-existing/preview${qs}`);
+  },
+  confirmExistingCustomerMappingAdmin: (data: {
+    decisions: Array<{
+      buyerId: string;
+      targetEmployeeId?: string | null;
+      fieldAreaId?: string | null;
+      allowOverwrite?: boolean;
+    }>;
+    reason?: string;
+  }) =>
+    request<any>('/sales-team/admin/map-existing/confirm', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
   convertLeadToBuyerAdmin: (id: string, data: any = {}) =>
     request<any>(`/sales-team/admin/leads/${id}/convert-to-buyer`, {
       method: 'POST',
