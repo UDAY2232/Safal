@@ -197,9 +197,9 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onNotify }) => {
                           type="button"
                           className="view-button"
                           onClick={() => openProfile(e.id)}
-                          title="View Employee Profile"
+                          title="View Employee Operations, Areas & CDs"
                         >
-                          Profile <ArrowRight size={13} />
+                          Operations <ArrowRight size={13} />
                         </button>
 
                         {isAdmin && (
@@ -244,11 +244,12 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onNotify }) => {
         />
       )}
 
-      {/* View Employee Profile Modal */}
+      {/* View Employee Profile & Operations Modal */}
       {selectedEmployee && (
         <EmployeeProfileModal
           employee={selectedEmployee}
           isAdmin={isAdmin}
+          allEmployees={employees}
           onClose={() => setSelectedEmployee(null)}
           onEdit={(emp) => {
             setEditingEmployee(emp);
@@ -258,6 +259,13 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onNotify }) => {
           onDelete={(emp) => {
             handleDeleteEmployee(emp);
           }}
+          onRefreshOperations={async () => {
+            if (selectedEmployee?.id) {
+              await openProfile(selectedEmployee.id);
+            }
+            await loadEmployees();
+          }}
+          onNotify={onNotify}
         />
       )}
 

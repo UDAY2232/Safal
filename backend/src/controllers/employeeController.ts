@@ -143,13 +143,90 @@ export async function getEmployeeById(req: AuthRequest, res: Response) {
     const employee = await prisma.employee.findUnique({
       where: { id },
       include: {
+        user: {
+          select: { id: true, email: true, role: true, isActive: true, lastLoginAt: true },
+        },
         wageRecords: {
           orderBy: { createdAt: 'desc' },
+          take: 24,
           include: { payments: true },
         },
         expenseClaims: {
-          orderBy: { createdAt: 'desc' },
+          orderBy: { expenseDate: 'desc' },
+          take: 30,
           include: { payments: true },
+        },
+        attendanceRecords: {
+          orderBy: { date: 'desc' },
+          take: 30,
+        },
+        fieldAreaAssignments: {
+          where: { isActive: true },
+          include: {
+            area: {
+              select: {
+                id: true,
+                name: true,
+                district: true,
+                state: true,
+                address: true,
+                _count: { select: { buyers: true, sellers: true } },
+              },
+            },
+          },
+          orderBy: { assignedAt: 'desc' },
+        },
+        assignedBuyers: {
+          include: {
+            fieldArea: { select: { id: true, name: true, district: true } },
+            invoices: {
+              where: { status: { not: 'CANCELLED' } },
+              select: { grandTotal: true, amountPaid: true, balanceDue: true, invoiceDate: true },
+            },
+            orders: {
+              where: { orderStatus: { not: 'CANCELLED' }, linkedInvoiceId: null },
+              select: { orderValue: true, paidAmount: true, dueAmount: true, orderDate: true },
+            },
+          },
+          orderBy: { createdAt: 'desc' },
+        },
+        assignedSalesLeads: {
+          orderBy: { createdAt: 'desc' },
+          take: 30,
+        },
+        buyerFollowUps: {
+          orderBy: { scheduledAt: 'desc' },
+          take: 25,
+          include: {
+            buyer: { select: { id: true, buyerCode: true, businessName: true } },
+            lead: { select: { id: true, leadCode: true, businessName: true } },
+          },
+        },
+        fieldVisits: {
+          orderBy: { visitDate: 'desc' },
+          take: 30,
+          include: {
+            seller: { select: { id: true, sellerCode: true, shopName: true, mobile: true } },
+            area: { select: { id: true, name: true } },
+          },
+        },
+        assignedSellers: {
+          orderBy: { createdAt: 'desc' },
+          take: 40,
+          include: { area: { select: { id: true, name: true } } },
+        },
+        fieldWorkTargets: {
+          orderBy: { targetDate: 'desc' },
+          take: 25,
+          include: { area: { select: { id: true, name: true } } },
+        },
+        fieldTrackingSessions: {
+          orderBy: { startedAt: 'desc' },
+          take: 15,
+        },
+        dailyFieldReports: {
+          orderBy: { reportDate: 'desc' },
+          take: 15,
         },
       },
     });
@@ -158,16 +235,131 @@ export async function getEmployeeById(req: AuthRequest, res: Response) {
       return res.status(404).json({ error: 'Employee not found' });
     }
 
+    // Load Customer Dues (CDs) & Purchase Orders owned/created by this employee's login user
+    const rawCDs = employee.userId
+      ? await prisma.purchaseOrder.findMany({
+          where: { createdById: employee.userId },
+          include: {
+            supplier: { select: { id: true, supplierCode: true, name: true, address: true } },
+            buyer: { select: { id: true, buyerCode: true, businessName: true, area: true } },
+            items: { select: { fruitName: true, quantity: true, unit: true } },
+          },
+          orderBy: { poDate: 'desc' },
+          take: 100,
+        })
+      : [];
+
+    const cds = rawCDs
+      .filter((po) => String(po.poNumber || '').startsWith('CD/'))
+      .map((po) => {
+        const total = Number(po.grandTotal || 0);
+        const paid = Number(po.advanceAmount || 0);
+        const due = po.status === 'CLOSED' || po.status === 'REJECTED' || po.status === 'CANCELLED'
+          ? 0
+          : Math.max(0, Number(po.pendingAmount ?? total - paid));
+        return {
+          id: po.id,
+          poNumber: po.poNumber,
+          poDate: po.poDate,
+          status: po.status,
+          createdById: po.createdById,
+          supplierName: po.buyer?.businessName || po.supplier?.name || 'Customer',
+          area: po.buyer?.area || po.orderPersonPlace || po.deliveryAddress || '—',
+          deliveryAddress: po.deliveryAddress || po.orderPersonPlace || '—',
+          grandTotal: total,
+          advanceAmount: paid,
+          pendingAmount: due,
+          itemsSummary: (po.items || [])
+            .map((it) => `${it.fruitName} (${Number(it.quantity)} ${it.unit})`)
+            .join(', '),
+        };
+      });
+
+    const assignedBuyers = (employee.assignedBuyers || []).map((b) => {
+      const invTotal = (b.invoices || []).reduce((s, i) => s + Number(i.grandTotal || 0), 0);
+      const ordTotal = (b.orders || []).reduce((s, o) => s + Number(o.orderValue || 0), 0);
+      const invDue = (b.invoices || []).reduce((s, i) => s + Number(i.balanceDue || 0), 0);
+      const ordDue = (b.orders || []).reduce((s, o) => s + Number(o.dueAmount || 0), 0);
+      return {
+        id: b.id,
+        buyerCode: b.buyerCode,
+        businessName: b.businessName,
+        contactPerson: b.contactPerson,
+        mobile: b.mobile,
+        area: b.fieldArea?.name || b.area || b.villageTown || b.city || '—',
+        status: b.status,
+        category: b.category,
+        totalPurchases: Math.round((invTotal + ordTotal) * 100) / 100,
+        outstandingDue: Math.round((invDue + ordDue) * 100) / 100,
+      };
+    });
+
+    const areas = (employee.fieldAreaAssignments || []).map((a) => ({
+      assignmentId: a.id,
+      areaId: a.area.id,
+      name: a.area.name,
+      district: a.area.district,
+      state: a.area.state,
+      address: a.area.address,
+      isPrimary: a.isPrimary,
+      assignedAt: a.assignedAt,
+      notes: a.notes,
+      buyersCount: a.area._count?.buyers || 0,
+      sellersCount: a.area._count?.sellers || 0,
+    }));
+
     const isExternal = Boolean(employee.isExternalPayroll);
     const companyCost = isExternal ? Number(employee.companyWageRate || 0) : Number(employee.baseWageRate);
+    const shiftConfig = getEmployeeShiftConfig(employee);
+
+    const openCDs = cds.filter((c) => c.pendingAmount > 0 && c.status !== 'CLOSED' && c.status !== 'CANCELLED' && c.status !== 'REJECTED');
+    const expensesTotal = (employee.expenseClaims || []).reduce((s, c) => s + Number(c.amountSpent || 0), 0);
+    const wagesTotalPaid = (employee.wageRecords || []).reduce((s, w) => s + Number(w.amountPaid || 0), 0);
 
     return res.json({
       ...employee,
       baseWageRate: Number(employee.baseWageRate),
       companyWageRate: companyCost,
       adminWageRate: companyCost,
+      shiftConfig,
+      shiftTiming: shiftConfig.displayTiming,
+      operations: {
+        summary: {
+          areasCount: areas.length,
+          cdsCount: cds.length,
+          openCDsCount: openCDs.length,
+          totalCDAmount: Math.round(cds.reduce((s, c) => s + c.grandTotal, 0) * 100) / 100,
+          totalCDPaid: Math.round(cds.reduce((s, c) => s + c.advanceAmount, 0) * 100) / 100,
+          totalCDDue: Math.round(cds.reduce((s, c) => s + c.pendingAmount, 0) * 100) / 100,
+          buyersCount: assignedBuyers.length,
+          buyersSalesTotal: Math.round(assignedBuyers.reduce((s, b) => s + b.totalPurchases, 0) * 100) / 100,
+          buyersDueTotal: Math.round(assignedBuyers.reduce((s, b) => s + b.outstandingDue, 0) * 100) / 100,
+          sellersCount: (employee.assignedSellers || []).length,
+          visitsCount: (employee.fieldVisits || []).length,
+          leadsCount: (employee.assignedSalesLeads || []).length,
+          pendingFollowUpsCount: (employee.buyerFollowUps || []).filter((f) => ['PENDING', 'OVERDUE', 'RESCHEDULED'].includes(f.status)).length,
+          targetsCount: (employee.fieldWorkTargets || []).length,
+          completedTargetsCount: (employee.fieldWorkTargets || []).filter((t) => t.status === 'COMPLETED').length,
+          attendanceCount: (employee.attendanceRecords || []).length,
+          expensesCount: (employee.expenseClaims || []).length,
+          expensesTotal: Math.round(expensesTotal * 100) / 100,
+          wagesTotalPaid: Math.round(wagesTotalPaid * 100) / 100,
+        },
+        areas,
+        cds,
+        assignedBuyers,
+        sellers: employee.assignedSellers || [],
+        visits: employee.fieldVisits || [],
+        leads: employee.assignedSalesLeads || [],
+        followUps: employee.buyerFollowUps || [],
+        targets: employee.fieldWorkTargets || [],
+        trackingSessions: employee.fieldTrackingSessions || [],
+        dailyReports: employee.dailyFieldReports || [],
+        attendanceRecords: employee.attendanceRecords || [],
+      },
     });
   } catch (error) {
+    console.error('getEmployeeById error:', error);
     return res.status(500).json({ error: 'Failed to fetch employee details' });
   }
 }
