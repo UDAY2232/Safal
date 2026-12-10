@@ -9,11 +9,13 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.Typeface
+import android.location.LocationManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
 import android.provider.Settings
+import androidx.core.location.LocationManagerCompat
 import android.text.InputType
 import android.view.Gravity
 import android.view.View
@@ -53,6 +55,7 @@ class MainActivity : AppCompatActivity() {
     private var pendingApiBase: String = SafalLocationService.DEFAULT_API_BASE
     private var bgPromptShown: Boolean = false
     private var batteryPromptShown: Boolean = false
+    private var locationOffDialogShown: Boolean = false
     private val lookupExecutor = Executors.newSingleThreadExecutor()
 
     private val fileChooserLauncher = registerForActivityResult(
@@ -105,9 +108,15 @@ class MainActivity : AppCompatActivity() {
         super.onResume()
         val prefs = getSharedPreferences(SafalLocationService.PREFS_NAME, Context.MODE_PRIVATE)
         val savedToken = prefs.getString(SafalLocationService.KEY_TOKEN, "").orEmpty()
+        if (savedToken.isNotEmpty() && !isDeviceLocationEnabledInternal()) {
+            promptTurnOnLocationIfOff()
+        } else {
+            locationOffDialogShown = false
+        }
         if (savedToken.isNotEmpty() && hasLocationPermissionInternal()) {
             startForegroundLocationService(savedToken, SafalLocationService.DEFAULT_API_BASE)
         }
+        notifyWebPermissionState()
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -393,13 +402,44 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun isDeviceLocationEnabledInternal(): Boolean {
+        val lm = getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return false
+        return try {
+            LocationManagerCompat.isLocationEnabled(lm)
+        } catch (_: Exception) {
+            lm.isProviderEnabled(LocationManager.GPS_PROVIDER) || lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)
+        }
+    }
+
+    private fun openDeviceLocationSettings() {
+        try {
+            startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
+        } catch (_: Exception) {}
+    }
+
+    private fun promptTurnOnLocationIfOff() {
+        if (locationOffDialogShown || isDeviceLocationEnabledInternal()) return
+        locationOffDialogShown = true
+        AlertDialog.Builder(this)
+            .setTitle("Turn ON Phone Location")
+            .setMessage("SAFAL Live Tracking needs your phone Location turned ON so dispatch can track your truck even when the screen is off.")
+            .setCancelable(true)
+            .setPositiveButton("Turn ON Location") { _, _ ->
+                locationOffDialogShown = false
+                openDeviceLocationSettings()
+            }
+            .setNegativeButton("Later") { _, _ -> }
+            .show()
+    }
+
     private fun notifyWebPermissionState() {
         val fg = hasLocationPermissionInternal()
         val bg = hasAllTimeLocationInternal()
+        val locEnabled = isDeviceLocationEnabledInternal()
         if (::webView.isInitialized) {
             webView.post {
                 webView.evaluateJavascript(
-                    "window.onSafalNativePermissionResult && window.onSafalNativePermissionResult($fg, $bg);",
+                    "window.onSafalNativePermissionResult && window.onSafalNativePermissionResult($fg, $bg, $locEnabled);",
                     null
                 )
             }
@@ -504,6 +544,16 @@ class MainActivity : AppCompatActivity() {
 
         @JavascriptInterface
         fun hasAllTimeLocation(): Boolean = hasAllTimeLocationInternal()
+
+        @JavascriptInterface
+        fun isDeviceLocationEnabled(): Boolean = isDeviceLocationEnabledInternal()
+
+        @JavascriptInterface
+        fun openLocationSettings() {
+            runOnUiThread {
+                openDeviceLocationSettings()
+            }
+        }
 
         @JavascriptInterface
         fun requestAllTimeLocation() {

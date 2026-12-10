@@ -25,12 +25,14 @@ declare global {
       isNativeApp?: () => boolean;
       hasLocationPermission?: () => boolean;
       hasAllTimeLocation?: () => boolean;
+      isDeviceLocationEnabled?: () => boolean;
+      openLocationSettings?: () => void;
       requestAllTimeLocation?: () => void;
       startForegroundTracking?: (token: string, apiBase: string) => void;
       stopForegroundTracking?: () => void;
       clearSavedToken?: () => void;
     };
-    onSafalNativePermissionResult?: (fgGranted: boolean, bgGranted: boolean) => void;
+    onSafalNativePermissionResult?: (fgGranted: boolean, bgGranted: boolean, locationEnabled?: boolean) => void;
   }
 }
 
@@ -65,6 +67,13 @@ export const DriverMobileTrackingPage: React.FC<DriverMobileTrackingPageProps> =
   const [hasAllTimeLocation, setHasAllTimeLocation] = useState<boolean>(() =>
     Boolean(window.SafalNativeAndroid?.hasAllTimeLocation?.())
   );
+  const [deviceLocationOff, setDeviceLocationOff] = useState<boolean>(() => {
+    const isNative = Boolean(window.SafalNativeAndroid?.isNativeApp?.());
+    if (isNative && typeof window.SafalNativeAndroid?.isDeviceLocationEnabled === 'function') {
+      return !window.SafalNativeAndroid.isDeviceLocationEnabled();
+    }
+    return false;
+  });
 
   const watchIdRef = useRef<number | null>(null);
   const pingIntervalRef = useRef<any>(null);
@@ -118,12 +127,15 @@ export const DriverMobileTrackingPage: React.FC<DriverMobileTrackingPageProps> =
     return () => clearInterval(syncTimer);
   }, [token]);
 
-  // Listen for native Android "Allow all the time" permission completion and auto-activate GPS
+  // Listen for native Android "Allow all the time" & Location toggle changes and auto-start GPS
   useEffect(() => {
-    window.onSafalNativePermissionResult = (fgGranted: boolean, bgGranted: boolean) => {
+    window.onSafalNativePermissionResult = (fgGranted: boolean, bgGranted: boolean, locationEnabled?: boolean) => {
       setHasAllTimeLocation(bgGranted);
-      if (fgGranted && trip && trip.status !== 'COMPLETED' && trip.status !== 'CANCELLED') {
-        handleEnableLocationAndAcceptTrip();
+      if (typeof locationEnabled === 'boolean') {
+        setDeviceLocationOff(!locationEnabled);
+      }
+      if (fgGranted && locationEnabled !== false && trip && trip.status !== 'COMPLETED' && trip.status !== 'CANCELLED') {
+        handleOneTapStartTrip();
       }
     };
     return () => {
@@ -131,14 +143,19 @@ export const DriverMobileTrackingPage: React.FC<DriverMobileTrackingPageProps> =
     };
   }, [trip?.id, trip?.status]);
 
-  // Auto-run Step 1 when native APK already has location permission so Admin sees driver immediately
+  // Auto-start immediately inside SAFAL Driver APK when location & permission are already ON
   useEffect(() => {
     if (!trip || trip.status === 'COMPLETED' || trip.status === 'CANCELLED') return;
     if (autoActivatedRef.current) return;
-    const needsStep1 = trip.status === 'ASSIGNED' || !consentGiven || !lastCoords;
-    if (needsStep1 && isNativeDriverApp && window.SafalNativeAndroid?.hasLocationPermission?.()) {
+    const isLocEnabled =
+      typeof window.SafalNativeAndroid?.isDeviceLocationEnabled === 'function'
+        ? window.SafalNativeAndroid.isDeviceLocationEnabled()
+        : true;
+    setDeviceLocationOff(!isLocEnabled);
+    const needsStart = !['IN_TRANSIT', 'DELAYED', 'ARRIVED', 'DELIVERED', 'COMPLETED'].includes(trip.status) || !consentGiven;
+    if (needsStart && isNativeDriverApp && isLocEnabled && window.SafalNativeAndroid?.hasLocationPermission?.()) {
       autoActivatedRef.current = true;
-      handleEnableLocationAndAcceptTrip();
+      handleOneTapStartTrip();
     }
   }, [trip?.id, trip?.status, consentGiven]);
 
@@ -304,10 +321,25 @@ export const DriverMobileTrackingPage: React.FC<DriverMobileTrackingPageProps> =
     setIsTracking(false);
   };
 
-  // Auto-start live GPS tracking + Android Native Foreground Service & Screen Wake Lock
+  const acquireScreenWakeLock = () => {
+    try {
+      if ((navigator as any).wakeLock?.request && !wakeLockRef.current) {
+        (navigator as any).wakeLock.request('screen').then((sentinel: any) => {
+          wakeLockRef.current = sentinel;
+          sentinel?.addEventListener?.('release', () => {
+            wakeLockRef.current = null;
+          });
+        }).catch(() => {});
+      }
+    } catch {}
+  };
+
+  // Auto-start live GPS tracking + Android Native Foreground Service & Screen Wake Lock + Visibility Recovery
   useEffect(() => {
     const activeStatuses = ['ACCEPTED', 'VEHICLE_CONFIRMED', 'LOADING', 'IN_TRANSIT', 'DELAYED'];
-    if (trip && activeStatuses.includes(trip.status) && consentGiven) {
+    const isActiveTrip = Boolean(trip && activeStatuses.includes(trip.status) && consentGiven);
+
+    if (isActiveTrip) {
       if (!isTracking) {
         startGPSWatcher();
       }
@@ -315,26 +347,62 @@ export const DriverMobileTrackingPage: React.FC<DriverMobileTrackingPageProps> =
       try {
         window.SafalNativeAndroid?.startForegroundTracking?.(token, resolveTrackingApiBase());
       } catch {}
-      // Request web Screen Wake Lock if supported
-      try {
-        if ((navigator as any).wakeLock?.request && !wakeLockRef.current) {
-          (navigator as any).wakeLock.request('screen').then((sentinel: any) => {
-            wakeLockRef.current = sentinel;
-          }).catch(() => {});
-        }
-      } catch {}
+      acquireScreenWakeLock();
     } else if (trip && ['COMPLETED', 'CANCELLED'].includes(trip.status)) {
       try {
         window.SafalNativeAndroid?.stopForegroundTracking?.();
       } catch {}
     }
+
+    const handleResumeOrOnline = () => {
+      if (!isActiveTrip) return;
+      if (isNativeDriverApp && typeof window.SafalNativeAndroid?.isDeviceLocationEnabled === 'function') {
+        setDeviceLocationOff(!window.SafalNativeAndroid.isDeviceLocationEnabled());
+      }
+      if (document.visibilityState === 'visible') {
+        acquireScreenWakeLock();
+      }
+      if (navigator.geolocation) {
+        navigator.geolocation.getCurrentPosition(
+          (pos) => {
+            setDeviceLocationOff(false);
+            transmitGPSPing(pos.coords);
+          },
+          (err) => {
+            if (err.code === 2) setDeviceLocationOff(true);
+          },
+          { enableHighAccuracy: true, timeout: 12000, maximumAge: 5000 }
+        );
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleResumeOrOnline);
+    window.addEventListener('focus', handleResumeOrOnline);
+    window.addEventListener('pageshow', handleResumeOrOnline);
+    window.addEventListener('online', handleResumeOrOnline);
+
     return () => {
+      document.removeEventListener('visibilitychange', handleResumeOrOnline);
+      window.removeEventListener('focus', handleResumeOrOnline);
+      window.removeEventListener('pageshow', handleResumeOrOnline);
+      window.removeEventListener('online', handleResumeOrOnline);
       stopGPSWatcher();
     };
   }, [trip?.status, consentGiven]);
 
-  // Step 1: Allow Location (All the Time) -> capture GPS, register consent & accept trip immediately
-  const handleEnableLocationAndAcceptTrip = async () => {
+  // ONE-TAP START: Check Location ON -> capture GPS -> consent -> start IN_TRANSIT + Screen-Off service in 1 click
+  const handleOneTapStartTrip = async () => {
+    if (isNativeDriverApp && typeof window.SafalNativeAndroid?.isDeviceLocationEnabled === 'function') {
+      const locOn = window.SafalNativeAndroid.isDeviceLocationEnabled();
+      setDeviceLocationOff(!locOn);
+      if (!locOn) {
+        setPermissionState('UNAVAILABLE');
+        setPermissionErrorMsg('Phone Location is OFF! Turn ON Location so live tracking can stay active.');
+        window.SafalNativeAndroid.openLocationSettings?.();
+        return;
+      }
+    }
+
     if (isNativeDriverApp && !window.SafalNativeAndroid?.hasAllTimeLocation?.()) {
       try {
         window.SafalNativeAndroid?.requestAllTimeLocation?.();
@@ -361,10 +429,11 @@ export const DriverMobileTrackingPage: React.FC<DriverMobileTrackingPageProps> =
 
           if (acc > 1500) {
             setPermissionState('POOR_ACCURACY');
-            setPermissionErrorMsg(`GPS signal is weak (±${Math.round(acc)}m). Step outdoors and tap Retry.`);
+            setPermissionErrorMsg(`GPS signal is weak (±${Math.round(acc)}m). Step outdoors and tap Start again.`);
             return;
           }
 
+          setDeviceLocationOff(false);
           setLastCoords({ lat, lng });
           setAccuracy(acc);
           setSpeed(spd > 0 ? Math.round(spd * 3.6) : 0);
@@ -389,13 +458,15 @@ export const DriverMobileTrackingPage: React.FC<DriverMobileTrackingPageProps> =
 
           await api.driverRecordConsent(token);
           setConsentGiven(true);
+
           try {
             window.SafalNativeAndroid?.startForegroundTracking?.(token, resolveTrackingApiBase());
           } catch {}
 
-          if (trip?.status === 'ASSIGNED') {
+          // Immediately transition directly to IN_TRANSIT in 1 tap (no separate Accept / Step 2 needed)
+          if (!['IN_TRANSIT', 'DELAYED', 'ARRIVED', 'DELIVERED', 'COMPLETED'].includes(trip?.status || '')) {
             const res = await api.driverPostAction(token, {
-              action: 'ACCEPT_TRIP',
+              action: 'START_TRIP',
               lat,
               lng,
             });
@@ -404,8 +475,10 @@ export const DriverMobileTrackingPage: React.FC<DriverMobileTrackingPageProps> =
             }
           }
 
+          startGPSWatcher();
+          acquireScreenWakeLock();
           setPermissionState('GRANTED');
-          showToast('Live GPS Activated — Your location is now visible on Admin Map!');
+          showToast('Live Tracking Started — Keep phone Location ON!');
         } catch (err: any) {
           setPermissionState('UNAVAILABLE');
           setPermissionErrorMsg('Could not connect to SAFAL server: ' + err.message);
@@ -414,13 +487,14 @@ export const DriverMobileTrackingPage: React.FC<DriverMobileTrackingPageProps> =
       (err) => {
         if (err.code === 1) {
           setPermissionState('DENIED');
-          setPermissionErrorMsg('Location permission denied. Tap Allow Location (All the Time) and select Allow.');
+          setPermissionErrorMsg('Location permission denied. Tap Start Live Tracking and select Allow.');
         } else if (err.code === 2) {
+          setDeviceLocationOff(true);
           setPermissionState('UNAVAILABLE');
-          setPermissionErrorMsg('Phone GPS is OFF. Turn ON Location in phone quick settings and tap Retry.');
+          setPermissionErrorMsg('Phone Location is OFF! Turn ON Location in quick settings and tap Retry.');
         } else {
           setPermissionState('UNAVAILABLE');
-          setPermissionErrorMsg('GPS timed out. Make sure Location is ON and tap Retry.');
+          setPermissionErrorMsg('GPS timed out. Keep Location ON and tap Retry.');
         }
       },
       { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 }
@@ -693,61 +767,85 @@ export const DriverMobileTrackingPage: React.FC<DriverMobileTrackingPageProps> =
             </button>
           </div>
         )}
+        {deviceLocationOff && trip.status !== 'COMPLETED' && (
+          <div className="bg-amber-50 border-2 border-amber-400 text-amber-950 rounded-xl p-3 flex items-center justify-between gap-2.5 text-xs shadow-sm">
+            <div className="min-w-0 flex items-start gap-2">
+              <AlertTriangle size={18} className="text-amber-600 shrink-0 mt-0.5" />
+              <div>
+                <strong className="block font-black">Phone Location is OFF!</strong>
+                <span className="text-[11px] text-amber-900 block">
+                  Keep phone Location ON so SAFAL tracks your truck even when screen is off.
+                </span>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                if (isNativeDriverApp && window.SafalNativeAndroid?.openLocationSettings) {
+                  window.SafalNativeAndroid.openLocationSettings();
+                } else {
+                  handleOneTapStartTrip();
+                }
+              }}
+              className="px-3 py-2 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-black text-[11px] shrink-0 cursor-pointer"
+            >
+              Turn ON Location
+            </button>
+          </div>
+        )}
         {!isNativeDriverApp && trip.status !== 'COMPLETED' && (
-          <div className="bg-emerald-950 text-white rounded-xl p-3 flex items-center justify-between gap-2.5 text-xs shadow-sm">
+          <div className="bg-emerald-950 text-white rounded-xl p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs shadow-sm">
             <div className="min-w-0">
-              <strong className="block font-bold text-emerald-300">Background GPS Tracking Mode</strong>
+              <strong className="block font-bold text-emerald-300">Screen-Off Background GPS Mode</strong>
               <span className="text-[11px] text-emerald-100 block">
-                Install SAFAL Driver Android App so GPS keeps running even when your screen locks or you switch apps.
+                Use SAFAL Driver App so GPS continues automatically even when screen is locked or off.
               </span>
             </div>
-            <a
-              href={`/api/tracking/driver/${encodeURIComponent(token)}/download-apk`}
-              download="safal-driver.apk"
-              onClick={() => {
-                try {
-                  navigator.clipboard?.writeText?.(window.location.href).catch(() => {});
-                } catch {}
-                api.driverReportApkStatus(token, 'DOWNLOAD_CLICKED').catch(() => {});
-              }}
-              className="px-3 py-1.5 rounded-lg bg-[#FC8019] hover:bg-[#ea700c] text-white font-black text-[11px] shrink-0 whitespace-nowrap shadow-xs"
-            >
-              Install APK
-            </a>
+            <div className="flex items-center gap-2 shrink-0">
+              <a
+                href={`intent://safalexports.com/track/${encodeURIComponent(token)}#Intent;scheme=https;package=com.safalexports.driver;S.browser_fallback_url=${encodeURIComponent(`${window.location.origin}/api/tracking/driver/${encodeURIComponent(token)}/download-apk`)};end`}
+                className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-black text-[11px] whitespace-nowrap shadow-xs"
+              >
+                Open App
+              </a>
+              <a
+                href={`/api/tracking/driver/${encodeURIComponent(token)}/download-apk`}
+                download="safal-driver.apk"
+                onClick={() => {
+                  try {
+                    navigator.clipboard?.writeText?.(window.location.href).catch(() => {});
+                  } catch {}
+                  api.driverReportApkStatus(token, 'DOWNLOAD_CLICKED').catch(() => {});
+                }}
+                className="px-3 py-1.5 rounded-lg bg-[#FC8019] hover:bg-[#ea700c] text-white font-black text-[11px] whitespace-nowrap shadow-xs"
+              >
+                Install APK
+              </a>
+            </div>
           </div>
         )}
 
         {/* =========================================================================
-            1.5 QUICK 3-STEP DRIVER CONTROL (Right at top for instant 1-tap access)
+            1.5 ONE-TAP DRIVER TRACKING CONTROL
            ========================================================================= */}
         {(() => {
-          const step1Done = Boolean(consentGiven && lastCoords && trip.status !== 'ASSIGNED');
-          const step2Done = ['IN_TRANSIT', 'DELAYED', 'ARRIVED', 'DELIVERED', 'COMPLETED'].includes(trip.status);
-          const step3Done = trip.status === 'COMPLETED';
+          const isStarted = ['IN_TRANSIT', 'DELAYED', 'ARRIVED', 'DELIVERED', 'COMPLETED'].includes(trip.status);
+          const isCompleted = trip.status === 'COMPLETED';
           return (
             <section className="bg-white rounded-xl border border-[#CFD8DC] p-4 shadow-xs flex flex-col gap-3">
               <div className="flex items-center justify-between border-b border-[#E0E6E4] pb-2">
                 <h3 className="text-xs font-bold uppercase tracking-wider text-[#263238] flex items-center gap-1.5">
-                  <ShieldCheck size={14} className="text-[#075B3B]" /> Quick 3-Step Trip Control
+                  <ShieldCheck size={14} className="text-[#075B3B]" /> One-Tap Live Tracking
                 </h3>
-                <span className="text-[10px] font-bold text-[#075B3B]">
-                  {step3Done ? '3/3 Done' : step2Done ? 'Step 3 Active' : step1Done ? 'Step 2 Ready' : 'Step 1 Pending'}
+                <span className={`text-[10px] font-black px-2 py-0.5 rounded-full ${
+                  isCompleted
+                    ? 'bg-emerald-100 text-[#075B3B]'
+                    : isStarted
+                    ? 'bg-emerald-100 text-[#0C831F]'
+                    : 'bg-orange-100 text-[#EA580C]'
+                }`}>
+                  {isCompleted ? 'Completed' : isStarted ? 'Live Tracking Active' : 'Tap Start to Begin'}
                 </span>
-              </div>
-
-              <div className="grid grid-cols-3 gap-1.5 text-center text-[10px] font-bold">
-                <div className={`p-2 rounded-lg border ${step1Done ? 'bg-emerald-50 border-emerald-300 text-[#075B3B]' : 'bg-orange-50 border-orange-300 text-[#EA580C]'}`}>
-                  <div>{step1Done ? '✓ Step 1' : 'Step 1'}</div>
-                  <div className="font-semibold mt-0.5 truncate">Allow Location</div>
-                </div>
-                <div className={`p-2 rounded-lg border ${step2Done ? 'bg-emerald-50 border-emerald-300 text-[#075B3B]' : step1Done ? 'bg-orange-50 border-orange-300 text-[#EA580C]' : 'bg-gray-50 border-gray-200 text-gray-400'}`}>
-                  <div>{step2Done ? '✓ Step 2' : 'Step 2'}</div>
-                  <div className="font-semibold mt-0.5 truncate">Start Trip</div>
-                </div>
-                <div className={`p-2 rounded-lg border ${step3Done ? 'bg-emerald-50 border-emerald-300 text-[#075B3B]' : step2Done ? 'bg-blue-50 border-blue-300 text-[#142B3D]' : 'bg-gray-50 border-gray-200 text-gray-400'}`}>
-                  <div>{step3Done ? '✓ Step 3' : 'Step 3'}</div>
-                  <div className="font-semibold mt-0.5 truncate">Complete Trip</div>
-                </div>
               </div>
 
               {permissionErrorMsg && (
@@ -757,61 +855,62 @@ export const DriverMobileTrackingPage: React.FC<DriverMobileTrackingPageProps> =
                 </div>
               )}
 
-              {!step1Done && !step3Done && (
+              {!isStarted && !isCompleted && (
                 <button
                   type="button"
-                  onClick={handleEnableLocationAndAcceptTrip}
-                  disabled={permissionState === 'REQUESTING'}
-                  className="w-full py-3.5 px-4 rounded-xl bg-[#075B3B] hover:bg-[#064e32] text-white font-black text-sm shadow-md flex items-center justify-center gap-2 cursor-pointer transition active:scale-98 disabled:opacity-50"
+                  onClick={handleOneTapStartTrip}
+                  disabled={permissionState === 'REQUESTING' || submittingAction}
+                  className="w-full py-4 px-4 rounded-xl bg-[#075B3B] hover:bg-[#064e32] text-white font-black text-base shadow-md flex items-center justify-center gap-2.5 cursor-pointer transition active:scale-98 disabled:opacity-50"
                 >
-                  <Navigation size={17} className={permissionState === 'REQUESTING' ? 'animate-spin' : ''} />
+                  <Play size={20} fill="currentColor" className={permissionState === 'REQUESTING' ? 'animate-pulse' : ''} />
                   {permissionState === 'REQUESTING'
-                    ? 'Activating Live Location...'
-                    : '1. ALLOW LOCATION (ALL THE TIME)'}
+                    ? 'ACTIVATING GPS & STARTING...'
+                    : 'START LIVE TRACKING'}
                 </button>
               )}
 
-              {isNativeDriverApp && step1Done && !hasAllTimeLocation && !step3Done && (
-                <button
-                  type="button"
-                  onClick={() => window.SafalNativeAndroid?.requestAllTimeLocation?.()}
-                  className="w-full py-2.5 px-3 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-900 font-bold text-xs flex items-center justify-center gap-2 cursor-pointer"
-                >
-                  <Navigation size={14} className="text-amber-700" />
-                  Tap to Allow Background Location (&quot;Allow all the time&quot;)
-                </button>
+              {isStarted && !isCompleted && (
+                <div className="space-y-2.5">
+                  <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-between gap-2 text-xs">
+                    <div className="flex items-center gap-2 text-[#075B3B] font-bold">
+                      <span className="w-2.5 h-2.5 rounded-full bg-[#0C831F] animate-pulse shrink-0" />
+                      <span>
+                        {isNativeDriverApp
+                          ? 'Screen-Off Background GPS Active — Keep Location ON'
+                          : 'Live GPS Active — Keep Location ON'}
+                      </span>
+                    </div>
+                  </div>
+
+                  {isNativeDriverApp && !hasAllTimeLocation && (
+                    <button
+                      type="button"
+                      onClick={() => window.SafalNativeAndroid?.requestAllTimeLocation?.()}
+                      className="w-full py-2.5 px-3 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-900 font-bold text-xs flex items-center justify-center gap-2 cursor-pointer"
+                    >
+                      <Navigation size={14} className="text-amber-700" />
+                      Allow Background GPS (&quot;Allow all the time&quot;)
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setShowConfirmAction({
+                        action: 'COMPLETE_TRIP',
+                        label: `Complete Trip & Close Tracking at ${trip.destName}`,
+                      })
+                    }
+                    disabled={submittingAction}
+                    className="w-full py-3.5 px-4 rounded-xl bg-[#142B3D] hover:bg-[#0e1e2b] disabled:opacity-40 text-white font-black text-sm shadow-md flex items-center justify-center gap-2 cursor-pointer transition active:scale-98"
+                  >
+                    <CheckCircle2 size={17} />
+                    COMPLETE TRIP (REACHED HUB)
+                  </button>
+                </div>
               )}
 
-              {step1Done && !step2Done && !step3Done && (
-                <button
-                  type="button"
-                  onClick={() => handleDriverAction('START_TRIP')}
-                  disabled={submittingAction}
-                  className="w-full py-3.5 px-4 rounded-xl bg-[#075B3B] hover:bg-[#064e32] disabled:opacity-40 text-white font-black text-sm shadow-md flex items-center justify-center gap-2 cursor-pointer transition active:scale-98"
-                >
-                  <Play size={17} fill="currentColor" />
-                  {submittingAction ? 'Starting Trip...' : '2. START TRIP'}
-                </button>
-              )}
-
-              {step2Done && !step3Done && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    setShowConfirmAction({
-                      action: 'COMPLETE_TRIP',
-                      label: `Complete Trip & Close Tracking at ${trip.destName}`,
-                    })
-                  }
-                  disabled={submittingAction}
-                  className="w-full py-3.5 px-4 rounded-xl bg-[#142B3D] hover:bg-[#0e1e2b] disabled:opacity-40 text-white font-black text-sm shadow-md flex items-center justify-center gap-2 cursor-pointer transition active:scale-98"
-                >
-                  <CheckCircle2 size={17} />
-                  3. COMPLETE TRIP (REACHED HUB)
-                </button>
-              )}
-
-              {step3Done && (
+              {isCompleted && (
                 <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-center flex flex-col items-center gap-1">
                   <div className="w-9 h-9 rounded-full bg-emerald-100 text-[#075B3B] flex items-center justify-center">
                     <CheckCircle2 size={20} />

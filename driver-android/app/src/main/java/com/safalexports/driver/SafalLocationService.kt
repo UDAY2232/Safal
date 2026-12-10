@@ -21,9 +21,11 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
+import android.provider.Settings
 import androidx.core.app.ActivityCompat
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
+import androidx.core.location.LocationManagerCompat
 import org.json.JSONObject
 import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
@@ -37,8 +39,10 @@ class SafalLocationService : Service() {
 
     companion object {
         const val CHANNEL_ID = "safal_driver_tracking"
+        const val ALERT_CHANNEL_ID = "safal_driver_location_alert"
         const val NOTIFICATION_ID = 7001
         const val ALARM_REQUEST_CODE = 7002
+        const val ALERT_NOTIFICATION_ID = 7003
         const val ACTION_START = "com.safalexports.driver.ACTION_START"
         const val ACTION_STOP = "com.safalexports.driver.ACTION_STOP"
         const val ACTION_HEARTBEAT = "com.safalexports.driver.ACTION_HEARTBEAT"
@@ -72,8 +76,17 @@ class SafalLocationService : Service() {
         }
 
         override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) {}
-        override fun onProviderEnabled(provider: String) {}
-        override fun onProviderDisabled(provider: String) {}
+        override fun onProviderEnabled(provider: String) {
+            if (isDeviceLocationEnabled()) {
+                clearLocationOffAlert()
+                startLocationUpdates()
+            }
+        }
+        override fun onProviderDisabled(provider: String) {
+            if (!isDeviceLocationEnabled()) {
+                showLocationOffAlert()
+            }
+        }
     }
 
     private val heartbeatRunnable = object : Runnable {
@@ -160,8 +173,54 @@ class SafalLocationService : Service() {
         return true
     }
 
+    private fun isDeviceLocationEnabled(): Boolean {
+        val lm = locationManager ?: (getSystemService(Context.LOCATION_SERVICE) as? LocationManager) ?: return false
+        return try {
+            LocationManagerCompat.isLocationEnabled(lm)
+        } catch (_: Exception) {
+            lm.isProviderEnabled(LocationManager.GPS_PROVIDER) || lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)
+        }
+    }
+
+    private fun showLocationOffAlert() {
+        updateNotificationText("Location is OFF! Tap to turn ON phone Location")
+        try {
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            val settingsIntent = Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK
+            }
+            val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            } else {
+                PendingIntent.FLAG_UPDATE_CURRENT
+            }
+            val pi = PendingIntent.getActivity(this, 7004, settingsIntent, flags)
+            val alert = NotificationCompat.Builder(this, ALERT_CHANNEL_ID)
+                .setSmallIcon(android.R.drawable.ic_dialog_alert)
+                .setContentTitle("Phone Location is OFF!")
+                .setContentText("Tap here to turn ON Location so SAFAL live tracking stays active.")
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setOngoing(true)
+                .setContentIntent(pi)
+                .build()
+            nm.notify(ALERT_NOTIFICATION_ID, alert)
+        } catch (_: Exception) {}
+    }
+
+    private fun clearLocationOffAlert() {
+        try {
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            nm.cancel(ALERT_NOTIFICATION_ID)
+        } catch (_: Exception) {}
+    }
+
     private fun performHeartbeatTick() {
         acquireWakeLock()
+        if (!isDeviceLocationEnabled()) {
+            showLocationOffAlert()
+            return
+        }
+        clearLocationOffAlert()
         val now = System.currentTimeMillis()
         // If passive listeners haven't given a fresh fix in > 18s (screen off / Doze), actively trigger a single GPS fix
         if (now - lastFixReceivedAtMs > 18_000L) {
@@ -442,6 +501,7 @@ class SafalLocationService : Service() {
 
     private fun createNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             val channel = NotificationChannel(
                 CHANNEL_ID,
                 "SAFAL Driver Live GPS",
@@ -449,8 +509,16 @@ class SafalLocationService : Service() {
             ).apply {
                 description = "Keeps SAFAL truck location active in background even when screen is locked."
             }
-            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             nm.createNotificationChannel(channel)
+
+            val alertChannel = NotificationChannel(
+                ALERT_CHANNEL_ID,
+                "SAFAL Location OFF Alert",
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = "Alerts the driver immediately if phone Location is turned off during an active trip."
+            }
+            nm.createNotificationChannel(alertChannel)
         }
     }
 

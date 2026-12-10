@@ -930,6 +930,12 @@ export async function driverPostAction(req: Request, res: Response) {
         nextCondition = 'NORMAL';
         milestoneTitle = 'Highway Transit Started';
         milestoneDesc = `Vehicle departed from driver GPS (${startLat.toFixed(4)}, ${startLng.toFixed(4)}) towards ${trip.destName}.`;
+        if (!trackingToken.consentGiven) {
+          await prisma.driverTrackingToken.update({
+            where: { id: trackingToken.id },
+            data: { consentGiven: true, consentGivenAt: new Date() },
+          });
+        }
         break;
       }
 
