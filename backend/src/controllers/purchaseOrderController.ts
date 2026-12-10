@@ -932,16 +932,15 @@ export async function createPurchaseOrder(req: AuthRequest, res: Response) {
     }
 
     const isVendorProcurement = Boolean(linkedVendorProfileId) || req.body.isVendor === true || isVendorUser;
-    let autoAdvanceCalculated: number | null = null;
-    let finalAdvance = advance;
-    let finalPending = pending;
-
-    // 70% automatic advance calculation for vendor procurement POs
-    if (isVendorProcurement && grandTotal > 0) {
-      autoAdvanceCalculated = Math.round(grandTotal * 0.70);
-      finalAdvance = autoAdvanceCalculated;
-      finalPending = Math.max(0, grandTotal - finalAdvance);
-    }
+    const autoAdvanceCalculated: number | null =
+      isVendorProcurement && grandTotal > 0 ? Math.round(grandTotal * 0.70) : null;
+    const hasExplicitAdvance =
+      advanceAmount !== undefined && advanceAmount !== null && String(advanceAmount).trim() !== '';
+    const finalAdvance = hasExplicitAdvance ? Math.max(0, Number(advanceAmount) || 0) : 0;
+    const finalPending =
+      pendingAmount !== undefined && pendingAmount !== null && pendingAmount !== ''
+        ? Math.max(0, Number(pendingAmount) || 0)
+        : Math.max(0, grandTotal - finalAdvance);
 
     if (processedItems.length === 1 && processedItems[0].lineTotal === 0 && grandTotal > 0) {
       processedItems[0].lineTotal = grandTotal;
@@ -2592,14 +2591,9 @@ export async function updatePurchaseOrder(req: AuthRequest, res: Response) {
         updateData.netPayableAmount = commDetails.netPayableAmount;
         updateData.commissionSettlementRule = commDetails.commissionSettlementRule;
 
-        const isVendorManaged = po.creatorRole === 'VENDOR' || Boolean(po.vendorProfileId);
-        const autoAdv = isVendorManaged ? Math.round(targetGrand * 0.70) : Number(po.advanceAmount || 0);
-        const targetAdv = advanceAmount !== undefined ? Number(advanceAmount) : autoAdv;
-        if (isVendorManaged) {
-          updateData.autoAdvanceCalculated = Math.round(targetGrand * 0.70);
-        }
+        const targetAdv = advanceAmount !== undefined ? Math.max(0, Number(advanceAmount) || 0) : Number(po.advanceAmount || 0);
         updateData.advanceAmount = targetAdv;
-        updateData.pendingAmount = pendingAmount !== undefined ? Number(pendingAmount) : Math.max(0, targetGrand - targetAdv);
+        updateData.pendingAmount = pendingAmount !== undefined ? Math.max(0, Number(pendingAmount) || 0) : Math.max(0, targetGrand - targetAdv);
 
         // Sync linked TruckTrip box totals & cargo summary if a vehicle trip is already attached
         const linkedTripsForItems = await prisma.truckTrip.findMany({
@@ -2624,33 +2618,47 @@ export async function updatePurchaseOrder(req: AuthRequest, res: Response) {
           const targetGrand = Number(grandTotal);
           updateData.grandTotal = targetGrand;
           updateData.subtotal = targetGrand;
-          const autoAdv = Math.round(targetGrand * 0.70);
-          const targetAdv = advanceAmount !== undefined ? Number(advanceAmount) : autoAdv;
+          const targetAdv = advanceAmount !== undefined ? Math.max(0, Number(advanceAmount) || 0) : Number(po.advanceAmount || 0);
           updateData.advanceAmount = targetAdv;
-          updateData.pendingAmount = pendingAmount !== undefined ? Number(pendingAmount) : Math.max(0, targetGrand - targetAdv);
+          updateData.pendingAmount = pendingAmount !== undefined ? Math.max(0, Number(pendingAmount) || 0) : Math.max(0, targetGrand - targetAdv);
         } else if (advanceAmount !== undefined) {
-          updateData.advanceAmount = Number(advanceAmount);
-          updateData.pendingAmount = pendingAmount !== undefined ? Number(pendingAmount) : Math.max(0, Number(po.grandTotal) - Number(advanceAmount));
+          const targetAdv = Math.max(0, Number(advanceAmount) || 0);
+          updateData.advanceAmount = targetAdv;
+          updateData.pendingAmount = pendingAmount !== undefined ? Math.max(0, Number(pendingAmount) || 0) : Math.max(0, Number(po.grandTotal) - targetAdv);
         } else if (pendingAmount !== undefined) {
-          updateData.pendingAmount = Number(pendingAmount);
+          updateData.pendingAmount = Math.max(0, Number(pendingAmount) || 0);
         }
       }
 
-      // Sync financialRecord (costNotes & verifiedCost) so enrichment does not use stale advance/total
+      // Sync financialRecord (costNotes & revenueNotes) so enrichment reflects the manual advance immediately
       if (po.financialRecord) {
         let existingCostNotes: any = {};
+        let existingRevNotes: any = {};
         try {
           if (typeof po.financialRecord.costNotes === 'string' && po.financialRecord.costNotes.startsWith('{')) {
             existingCostNotes = JSON.parse(po.financialRecord.costNotes);
           }
         } catch {}
+        try {
+          if (typeof po.financialRecord.revenueNotes === 'string' && po.financialRecord.revenueNotes.startsWith('{')) {
+            existingRevNotes = JSON.parse(po.financialRecord.revenueNotes);
+          }
+        } catch {}
         if (updateData.advanceAmount !== undefined) {
           existingCostNotes.advanceAmount = updateData.advanceAmount;
+          existingCostNotes.advanceDisbursed = updateData.advanceAmount > 0;
+          if (existingRevNotes && typeof existingRevNotes === 'object' && Object.keys(existingRevNotes).length > 0) {
+            existingRevNotes.advanceAlreadyPaid = updateData.advanceAmount;
+            if (existingRevNotes.netVendorPayable !== undefined) {
+              existingRevNotes.finalBalanceDue = Math.max(0, Number(existingRevNotes.netVendorPayable) - updateData.advanceAmount);
+            }
+          }
         }
         await prisma.purchaseOrderFinancialRecord.update({
           where: { id: po.financialRecord.id },
           data: {
             costNotes: JSON.stringify(existingCostNotes),
+            ...(Object.keys(existingRevNotes).length > 0 ? { revenueNotes: JSON.stringify(existingRevNotes) } : {}),
             verifiedCost: updateData.grandTotal !== undefined ? updateData.grandTotal : po.financialRecord.verifiedCost,
           },
         });

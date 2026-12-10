@@ -925,8 +925,7 @@ export const VendorsAdminPage: React.FC<VendorsAdminPageProps> = ({
 
   const openAdvanceModal = (op: any) => {
     setSelectedPOForAdvance(op);
-    const grand = Number(op.grandTotal || 0);
-    const defaultAdv = Number(op.advanceAmount) > 0 ? Number(op.advanceAmount) : Math.round(grand * 0.70);
+    const defaultAdv = Number(op.advanceAmount) > 0 ? Number(op.advanceAmount) : '';
     setAdvanceAmountInput(defaultAdv);
     setAdvancePaymentMode('Bank Transfer (RTGS / NEFT)');
     setAdvancePaymentUtr(op.settlementDetails?.advancePaymentUtr && op.settlementDetails.advancePaymentUtr !== 'RTGS-MANDI-ADV' ? op.settlementDetails.advancePaymentUtr : '');
@@ -2056,11 +2055,11 @@ export const VendorsAdminPage: React.FC<VendorsAdminPageProps> = ({
                       const fin = getConsignmentFinancials(op);
                       const settle = op.settlementDetails || {
                         advanceDisbursed: Boolean(op.advanceAmount > 0 || op.paymentProofUrl),
-                        advanceAmount: Math.round(fin.baseCost * 0.70),
+                        advanceAmount: Number(op.advanceAmount || 0),
                         advancePayingHub: op.orderPersonPlace || 'Warangal Hub',
                         advanceProofUrl: op.paymentProofUrl || null,
-                        finalBalanceDue: Math.max(0, Math.round(fin.baseCost * 0.94) - Math.round(fin.baseCost * 0.70)),
-                        finalBalancePaid: Math.max(0, Math.round(fin.baseCost * 0.94) - Math.round(fin.baseCost * 0.70)),
+                        finalBalanceDue: Math.max(0, Math.round(fin.baseCost * 0.94) - Number(op.advanceAmount || 0)),
+                        finalBalancePaid: Math.max(0, Math.round(fin.baseCost * 0.94) - Number(op.advanceAmount || 0)),
                         finalSettlementProofUrl: op.paymentProofUrl || null,
                       };
                       const poCode = op.poNumber || 'PO/SF/2026/001';
@@ -2640,11 +2639,11 @@ export const VendorsAdminPage: React.FC<VendorsAdminPageProps> = ({
                       const fin = getConsignmentFinancials(op);
                       const settle = op.settlementDetails || {
                         advanceDisbursed: Boolean(op.advanceAmount > 0 || op.paymentProofUrl),
-                        advanceAmount: Math.round(fin.baseCost * 0.70),
+                        advanceAmount: Number(op.advanceAmount || 0),
                         adminShareAmount: Math.round(fin.baseCost * 0.05),
                         apmcShareAmount: Math.round(fin.baseCost * 0.01),
-                        finalBalanceDue: Math.max(0, Math.round(fin.baseCost * 0.94) - Math.round(fin.baseCost * 0.70)),
-                        finalBalancePaid: Math.max(0, Math.round(fin.baseCost * 0.94) - Math.round(fin.baseCost * 0.70)),
+                        finalBalanceDue: Math.max(0, Math.round(fin.baseCost * 0.94) - Number(op.advanceAmount || 0)),
+                        finalBalancePaid: Math.max(0, Math.round(fin.baseCost * 0.94) - Number(op.advanceAmount || 0)),
                         settlementCompleted: op.status === 'CLOSED',
                       };
                       const poCode = op.poNumber || `PO/SF/2026/02${index}`;

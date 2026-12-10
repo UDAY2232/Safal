@@ -165,12 +165,6 @@ export const CreatePOModal: React.FC<CreatePOModalProps> = ({ onClose, onSuccess
         setDeliveryAddress(`${v.primaryLocation} Regional Hub Receiving Desk`);
         setOrderPersonPlace(`${v.primaryLocation} Hub`);
       }
-      const curTot = Number(totalAmount) || 0;
-      if (curTot > 0) {
-        const adv = Math.round(curTot * 0.70);
-        setAdvanceAmount(String(adv));
-        setPendingAmount(String(curTot - adv));
-      }
     }
   };
 
@@ -216,14 +210,13 @@ export const CreatePOModal: React.FC<CreatePOModalProps> = ({ onClose, onSuccess
       item.lineTotal = qty * rate;
       updated[index] = item;
 
-      // Auto-compute totalAmount from items sum unless manually overridden
+      // Auto-compute totalAmount & pending from items sum unless manually overridden; advance stays manual
       const itemsSum = updated.reduce((sum, it) => sum + (it.lineTotal > 0 ? it.lineTotal : 0), 0);
       if (!manualTotalOverride && itemsSum > 0) {
         setTotalAmount(String(itemsSum));
         if (!isCD) {
-          const adv = Math.round(itemsSum * 0.70);
-          setAdvanceAmount(String(adv));
-          setPendingAmount(String(itemsSum - adv));
+          const curAdv = Number(advanceAmount) || 0;
+          setPendingAmount(String(Math.max(0, itemsSum - curAdv)));
         }
       }
 
@@ -1057,14 +1050,8 @@ export const CreatePOModal: React.FC<CreatePOModalProps> = ({ onClose, onSuccess
                     setManualTotalOverride(true);
                     if (!isCD) {
                       const curTot = Number(val) || 0;
-                      if (curTot > 0) {
-                        const adv = Math.round(curTot * 0.70);
-                        setAdvanceAmount(String(adv));
-                        setPendingAmount(String(curTot - adv));
-                      } else {
-                        setAdvanceAmount('0');
-                        setPendingAmount('0');
-                      }
+                      const curAdv = Number(advanceAmount) || 0;
+                      setPendingAmount(String(Math.max(0, curTot - curAdv)));
                     } else {
                       setPendingAmount('');
                     }
@@ -1078,11 +1065,11 @@ export const CreatePOModal: React.FC<CreatePOModalProps> = ({ onClose, onSuccess
                 </span>
               </div>
 
-              {/* Payed Amount Upfront / 70% Auto Advance */}
+              {/* Manual Upfront Advance Entry */}
               <div>
                 <label className="block text-gray-700 font-bold mb-1 flex items-center justify-between">
-                  <span>{isCD ? 'Payed Amount (₹)' : 'Advance Amount (₹) (70% Auto)'}</span>
-                  <span className="text-[10px] text-emerald-700 font-bold">{isCD ? 'Paid upfront' : '70% Auto-Advance'}</span>
+                  <span>{isCD ? 'Payed Amount (₹)' : 'Advance Amount (₹) (Manual Entry)'}</span>
+                  <span className="text-[10px] text-emerald-700 font-bold">{isCD ? 'Paid upfront' : 'Enter manually'}</span>
                 </label>
                 <input
                   type="number"
@@ -1096,27 +1083,14 @@ export const CreatePOModal: React.FC<CreatePOModalProps> = ({ onClose, onSuccess
                     const advNum = Number(val) || 0;
                     setPendingAmount(String(Math.max(0, curTot - advNum)));
                   }}
-                  placeholder="0.00"
+                  placeholder="Enter manual advance ₹"
                   className="w-full h-11 px-3 border border-emerald-400 rounded-xl text-sm font-bold text-emerald-900 bg-white focus:border-emerald-600 focus:outline-none shadow-xs"
                 />
                 <span className="text-[10px] text-gray-500 mt-1 block">
                   {currentAdvance > 0
-                    ? `₹${currentAdvance.toLocaleString('en-IN')} ${!isCD ? '(70% Auto-calculated)' : 'collected today'}`
-                    : '₹0 (No upfront payment)'}
+                    ? `₹${currentAdvance.toLocaleString('en-IN')} ${!isCD ? 'manual advance entered' : 'collected today'}`
+                    : '₹0 (Enter advance manually if paid)'}
                 </span>
-                {!isCD && currentTotal > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const adv = Math.round(currentTotal * 0.70);
-                      setAdvanceAmount(String(adv));
-                      setPendingAmount(String(currentTotal - adv));
-                    }}
-                    className="mt-1.5 px-2.5 py-1 bg-emerald-100 hover:bg-emerald-200 text-[#064D2B] rounded-lg text-[10px] font-black transition cursor-pointer flex items-center gap-1"
-                  >
-                    <Sparkles size={11} /> Apply 70% Vendor Advance (₹{Math.round(currentTotal * 0.70).toLocaleString('en-IN')})
-                  </button>
-                )}
               </div>
 
               {/* Pending Due Balance */}

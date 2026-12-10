@@ -107,7 +107,6 @@ const navItems: NavEntry[] = [
   { label: 'Purchase Order (PO)', icon: ShoppingCart, roles: ['ADMIN', 'ACCOUNTANT', 'VENDOR'] },
   { label: 'Supply Consignments', icon: Package, roles: ['VENDOR'] },
   { label: 'Ready for Dispatch', icon: Truck, roles: ['VENDOR'] },
-  { label: 'Live Truck Tracking', icon: Route, roles: ['VENDOR'] },
   { label: 'Weighbridge & QC Slips', icon: Scale, roles: ['VENDOR'] },
   { label: 'Profile', icon: User, roles: ['VENDOR'] },
   { label: 'Customer Due (CD)', icon: CreditCard, roles: ['ADMIN', 'ACCOUNTANT', 'EMPLOYEE'] },

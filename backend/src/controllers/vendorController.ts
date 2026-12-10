@@ -593,7 +593,10 @@ export async function submitPODispatch(req: AuthRequest, res: Response) {
       calculatedGrandTotal = dispatchItems.reduce((sum, it) => sum + (it.lineTotal > 0 ? it.lineTotal : 0), 0);
     }
 
-    const autoAdvance = Math.round(calculatedGrandTotal * 0.70); // 70% advance policy
+    const existingAdv = Number(po.advanceAmount || 0);
+    const hasCustomDispAdv =
+      req.body.advanceAmount !== undefined && String(req.body.advanceAmount).trim() !== '';
+    const finalDispatchAdv = hasCustomDispAdv ? Math.max(0, Number(req.body.advanceAmount) || 0) : existingAdv;
 
     const updatedPO = await prisma.purchaseOrder.update({
       where: { id: po.id },
@@ -602,9 +605,8 @@ export async function submitPODispatch(req: AuthRequest, res: Response) {
           ? {
               subtotal: calculatedGrandTotal,
               grandTotal: calculatedGrandTotal,
-              advanceAmount: autoAdvance,
-              pendingAmount: Math.max(0, calculatedGrandTotal - autoAdvance),
-              autoAdvanceCalculated: autoAdvance,
+              advanceAmount: finalDispatchAdv,
+              pendingAmount: Math.max(0, calculatedGrandTotal - finalDispatchAdv),
             }
           : {}),
         dispatchVehicleNumber: dispatchVehicleNumber.trim().toUpperCase(),
@@ -1503,11 +1505,13 @@ export async function createVendorSupplyPO(req: AuthRequest, res: Response) {
     }
 
     const grandTotal = itemsToProcess.reduce((sum, it) => sum + (it.lineTotal > 0 ? it.lineTotal : 0), 0);
-    const autoAdvance = Math.round(grandTotal * 0.70); // 70% advance policy
+    const hasManualAdv =
+      req.body.advanceAmount !== undefined && String(req.body.advanceAmount).trim() !== '';
+    const initialAdvance = hasManualAdv ? Math.max(0, Number(req.body.advanceAmount) || 0) : 0;
     const adminShare = Math.round(grandTotal * 0.05);
     const apmcShare = Math.round(grandTotal * 0.01);
     const netVendorPayable = Math.max(0, grandTotal - (adminShare + apmcShare));
-    const pendingBalance = Math.max(0, netVendorPayable - autoAdvance);
+    const pendingBalance = Math.max(0, netVendorPayable - initialAdvance);
 
     // Handle files if uploaded with creation
     const files = req.files as { [fieldname: string]: Express.Multer.File[] } | undefined;
@@ -1541,7 +1545,7 @@ export async function createVendorSupplyPO(req: AuthRequest, res: Response) {
           deliveryAddress: resolvedOrigin
             ? `${resolvedOrigin} ➔ ${targetHub} Regional Hub Receiving Desk`
             : `${targetHub} Regional Hub Receiving Desk`,
-          paymentTerms: '70% Advance on Dispatch + 30% on QC Acceptance',
+          paymentTerms: 'Manual Advance + Balance on Settlement',
           dispatchVehicleNumber: null,
           transporterName: null,
           driverPhone: null,
@@ -1551,8 +1555,8 @@ export async function createVendorSupplyPO(req: AuthRequest, res: Response) {
           dispatchDate: null,
           subtotal: grandTotal,
           grandTotal,
-          advanceAmount: autoAdvance,
-          autoAdvanceCalculated: autoAdvance,
+          advanceAmount: initialAdvance,
+          autoAdvanceCalculated: null,
           pendingAmount: pendingBalance,
           creatorRole: 'VENDOR',
           safalCommissionRate: 5,
@@ -1626,7 +1630,7 @@ export async function createVendorSupplyPO(req: AuthRequest, res: Response) {
       details: JSON.stringify({
         poNumber: newPO.poNumber,
         grandTotal,
-        autoAdvance,
+        initialAdvance,
         targetHub,
         itemsCount: itemsToProcess.length,
       }),
@@ -1719,7 +1723,8 @@ export async function disburseVendorAdvance(req: AuthRequest, res: Response) {
     const advanceProofUrl = allProofUrls[0] || po.paymentProofUrl || null;
 
     const grandTotal = Number(po.grandTotal || 0);
-    const advanceAmount = Number(rawAdvanceAmount) > 0 ? Number(rawAdvanceAmount) : Math.round(grandTotal * 0.70);
+    const hasRawAdv = rawAdvanceAmount !== undefined && rawAdvanceAmount !== null && String(rawAdvanceAmount).trim() !== '';
+    const advanceAmount = hasRawAdv && Number(rawAdvanceAmount) >= 0 ? Number(rawAdvanceAmount) : Number(po.advanceAmount || 0);
 
     const adminShareAmount = Math.round(grandTotal * 0.05);
     const apmcShareAmount = Math.round(grandTotal * 0.01);

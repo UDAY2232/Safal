@@ -38,10 +38,10 @@ router.post('/driver/:token/ping', driverPingGPS);
 router.post('/driver/:token/delivery-proof', upload.any(), driverUploadDeliveryProof);
 
 // ==========================================
-// PROTECTED ERP ROUTES (ADMIN / VENDOR / STAFF)
+// PROTECTED ERP ROUTES (ADMIN / STAFF ONLY — NOT VENDOR)
 // ==========================================
-router.get('/active-trips', authenticateToken, requireRole('ADMIN', 'ACCOUNTANT', 'EMPLOYEE', 'VENDOR'), getActiveTrips);
-router.get('/trips/:id', authenticateToken, requireRole('ADMIN', 'ACCOUNTANT', 'EMPLOYEE', 'VENDOR'), getTripById);
+router.get('/active-trips', authenticateToken, requireRole('ADMIN', 'ACCOUNTANT', 'EMPLOYEE'), getActiveTrips);
+router.get('/trips/:id', authenticateToken, requireRole('ADMIN', 'ACCOUNTANT', 'EMPLOYEE'), getTripById);
 router.post('/trips', authenticateToken, requireRole('ADMIN', 'ACCOUNTANT', 'EMPLOYEE'), createTruckTrip);
 router.post('/trips/:id/revoke-token', authenticateToken, requireRole('ADMIN', 'ACCOUNTANT', 'EMPLOYEE'), revokeDriverToken);
 router.post('/trips/:id/regenerate-token', authenticateToken, requireRole('ADMIN', 'ACCOUNTANT', 'EMPLOYEE'), regenerateDriverToken);
@@ -50,7 +50,7 @@ router.post('/trips/:id/shift-po', authenticateToken, requireRole('ADMIN', 'ACCO
 router.delete('/trips/:id', authenticateToken, requireRole('ADMIN'), removeTripFromMap);
 
 // Mapbox utilities
-router.get('/search-locations', authenticateToken, requireRole('ADMIN', 'ACCOUNTANT', 'EMPLOYEE', 'VENDOR'), searchLocations);
-router.post('/calculate-route', authenticateToken, requireRole('ADMIN', 'ACCOUNTANT', 'EMPLOYEE', 'VENDOR'), calculateRoutePreview);
+router.get('/search-locations', authenticateToken, requireRole('ADMIN', 'ACCOUNTANT', 'EMPLOYEE'), searchLocations);
+router.post('/calculate-route', authenticateToken, requireRole('ADMIN', 'ACCOUNTANT', 'EMPLOYEE'), calculateRoutePreview);
 
 export default router;

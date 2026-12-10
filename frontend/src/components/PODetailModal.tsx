@@ -68,6 +68,8 @@ export const PODetailModal: React.FC<PODetailModalProps> = ({
   const [editNotes, setEditNotes] = useState(order.notes || '');
   const [editGrandTotal, setEditGrandTotal] = useState(String(order.grandTotal || ''));
   const [editAdvanceAmount, setEditAdvanceAmount] = useState(String(order.advanceAmount || '0'));
+  const [manualAdvInput, setManualAdvInput] = useState(String(order.advanceAmount || '0'));
+  const [isSavingManualAdv, setIsSavingManualAdv] = useState(false);
   const [editVehicleNumber, setEditVehicleNumber] = useState(order.dispatchVehicleNumber || '');
   const [editTransporterName, setEditTransporterName] = useState(order.transporterName || '');
   const [editDriverPhone, setEditDriverPhone] = useState(order.driverPhone || '');
@@ -318,6 +320,7 @@ export const PODetailModal: React.FC<PODetailModalProps> = ({
     setEditNotes(order.notes || '');
     setEditGrandTotal(String(order.grandTotal || ''));
     setEditAdvanceAmount(String(order.advanceAmount || '0'));
+    setManualAdvInput(String(order.advanceAmount || '0'));
     setEditVehicleNumber(order.dispatchVehicleNumber || '');
     setEditTransporterName(order.transporterName || '');
     setEditDriverPhone(order.driverPhone || '');
@@ -344,7 +347,6 @@ export const PODetailModal: React.FC<PODetailModalProps> = ({
 
     const newGrand = updated.reduce((sum, it) => sum + (Number(it.lineTotal) || 0), 0);
     setEditGrandTotal(String(newGrand));
-    setEditAdvanceAmount(String(Math.round(newGrand * 0.70)));
   };
 
   // Hub Weighbridge & QC Modal State
@@ -1818,6 +1820,57 @@ export const PODetailModal: React.FC<PODetailModalProps> = ({
             );
           })()}
 
+          {/* Manual Advance Entry Bar inside PO Details (Admin / Accountant) */}
+          {!isCD && !isVendor && (isAdmin || isAccountant) && !isEditing && (
+            <div className="p-3 bg-emerald-50/70 border border-emerald-200 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <span className="text-[11px] font-black text-[#064D2B] uppercase tracking-wider block">
+                  Manual Advance Entry (PO)
+                </span>
+                <span className="text-[11px] text-gray-600">
+                  Recorded Advance: <strong>₹{adv.toLocaleString('en-IN')}</strong> · Balance Due: <strong>₹{pendingDue.toLocaleString('en-IN')}</strong>
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                <input
+                  type="number"
+                  min="0"
+                  step="any"
+                  value={manualAdvInput}
+                  onChange={(e) => setManualAdvInput(e.target.value)}
+                  placeholder="Enter advance ₹"
+                  className="w-40 h-9 px-3 border border-emerald-400 rounded-xl text-xs font-bold text-gray-900 bg-white focus:border-emerald-700 focus:outline-none"
+                />
+                <button
+                  type="button"
+                  disabled={isSavingManualAdv}
+                  onClick={async () => {
+                    const advNum = Math.max(0, Number(manualAdvInput) || 0);
+                    try {
+                      setIsSavingManualAdv(true);
+                      await api.updatePurchaseOrder(order.id, {
+                        advanceAmount: advNum,
+                        pendingAmount: Math.max(0, grandTotal - advNum),
+                      });
+                      window.dispatchEvent(
+                        new CustomEvent('safal_live_sync', { detail: { type: 'PO_UPDATED', entityId: order.id } })
+                      );
+                      onNotify(`Manual advance ₹${advNum.toLocaleString('en-IN')} saved for ${order.poNumber}!`);
+                      onRefresh();
+                    } catch (err: any) {
+                      onNotify(err.message || 'Failed to save manual advance');
+                    } finally {
+                      setIsSavingManualAdv(false);
+                    }
+                  }}
+                  className="h-9 px-3.5 rounded-xl bg-[#064D2B] hover:bg-[#087A3E] text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-xs cursor-pointer disabled:opacity-50 shrink-0"
+                >
+                  <Check size={13} /> {isSavingManualAdv ? 'Saving...' : 'Save Advance'}
+                </button>
+              </div>
+            </div>
+          )}
+
           {/* Rejection alert if applicable */}
           {(order.rejectionReason || order.status === 'REJECTED') && (
             <div className="p-3.5 bg-red-50 border-2 border-red-300 rounded-xl text-red-900 flex items-start gap-2.5 shadow-xs">
@@ -1854,7 +1907,7 @@ export const PODetailModal: React.FC<PODetailModalProps> = ({
                 Total: ₹{(isEditing ? Number(editGrandTotal || 0) : order.grandTotal).toLocaleString('en-IN')}
                 {isEditing && (
                   <span className="ml-2 text-emerald-200 text-[11px] font-normal">
-                    (70% Advance: ₹{Number(editAdvanceAmount || 0).toLocaleString('en-IN')})
+                    (Advance: ₹{Number(editAdvanceAmount || 0).toLocaleString('en-IN')})
                   </span>
                 )}
               </span>
@@ -2362,9 +2415,8 @@ export const PODetailModal: React.FC<PODetailModalProps> = ({
                         ₹{Number(
                           settle?.advanceAlreadyPaid ??
                             settle?.advanceAmount ??
-                            (order.advanceAmount !== undefined && order.advanceAmount !== null
-                              ? order.advanceAmount
-                              : Math.round(grandTotal * 0.70))
+                            order.advanceAmount ??
+                            0
                         ).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
                       </strong>
                     </div>

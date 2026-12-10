@@ -110,7 +110,6 @@ function MainApp() {
       const vendorAllowed = [
         'Dashboard',
         'Purchase Order (PO)',
-        'Live Truck Tracking',
         'Supply Consignments',
         'Ready for Dispatch',
         'Weighbridge & QC Slips',
@@ -472,7 +471,7 @@ function MainApp() {
               onClearInitialAction={() => setNavParams(null)}
             />
           )}
-          {activePage === 'Live Truck Tracking' && (
+          {activePage === 'Live Truck Tracking' && user?.role !== 'VENDOR' && (
             <LiveTrackingPage
               onNotify={notify}
               onNavigate={navigate}

@@ -96,7 +96,6 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
   const [activeTab, setActiveTab] = useState<'dashboard' | 'orders' | 'dispatch' | 'qc' | 'kyc'>('dashboard');
   const [viewSlipModalUrl, setViewSlipModalUrl] = useState<string | null>(null);
   const [selectedPODetail, setSelectedPODetail] = useState<any | null>(null);
-  const [vendorTrips, setVendorTrips] = useState<any[]>([]);
 
   // Weighbridge is strictly for bulk-weighment commodities (Watermelon & Muskmelon)
   const isBulkWeighmentFruit = (fruitName?: string) => {
@@ -125,7 +124,7 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
     for (const po of activeOrders) {
       const gross = Number(po.grandTotal || 0);
       const settle = (po as any).settlementDetails;
-      const adv = Number(settle?.advanceAmount ?? po.advanceAmount ?? Math.round(gross * 0.70));
+      const adv = Number(settle?.advanceAmount ?? po.advanceAmount ?? 0);
       const hasSettlement = Boolean(
         settle?.hasSettlementEntry ||
         settle?.settlementCompleted ||
@@ -439,8 +438,6 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
     ? plumTotalAmount
     : otherTotalAmount;
 
-  const autoAdvanceAmount = Math.round(grandSupplyTotal * 0.70);
-
   const qcNetKg = Math.max(0, (Number(qcGrossKg) || 0) - (Number(qcTareKg) || 0));
 
   // Compute Fruit Commodity Breakdown for Donut Chart (Strictly Active Consignments, excluding rejected/cancelled)
@@ -515,7 +512,7 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
         po.advancePaymentReceiptUrl ||
         po.paymentProofUrl
       );
-      const adv = isAdvancePaid ? Number(settle?.advanceAmount ?? po.advanceAmount ?? Math.round(total * 0.70)) : 0;
+      const adv = isAdvancePaid ? Number(settle?.advanceAmount ?? po.advanceAmount ?? 0) : 0;
       const hasSettlement = Boolean(
         settle?.hasSettlementEntry ||
         settle?.settlementCompleted ||
@@ -979,11 +976,10 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
   const loadData = async (silent = false) => {
     try {
       if (!silent) setLoading(true);
-      const [statsRes, profileRes, poRes, tripsRes] = await Promise.all([
+      const [statsRes, profileRes, poRes] = await Promise.all([
         api.getVendorDashboardStats().catch(() => null),
         api.getVendorProfile().catch(() => null),
         api.getVendorPOs().catch(() => []),
-        api.getActiveTruckTrips().catch(() => []),
       ]);
 
       if (statsRes && statsRes.stats) {
@@ -1006,9 +1002,6 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
       }
       if (Array.isArray(poRes)) {
         setOrders(poRes);
-      }
-      if (Array.isArray(tripsRes)) {
-        setVendorTrips(tripsRes);
       }
     } catch (err: any) {
       console.error('Vendor data load error:', err);
@@ -1333,7 +1326,7 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
       }
 
       const res = await api.submitPODispatch(formData);
-      onNotify(res.message || 'Consignment dispatch authorized and submitted! Highway in-transit live tracking is now active.');
+      onNotify(res.message || 'Consignment dispatch authorized and submitted!');
 
       // Reset modal state
       setSelectedPOForDispatch(null);
@@ -2144,77 +2137,6 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
             </div>
           </section>
 
-          {/* LIVE TRUCK TRACKING REDIRECT BANNER (Dashboard stays clean; maps live in Dedicated Live Truck Tracking tab) */}
-          {(() => {
-            const allottedPOs = activeOrders.filter(
-              (o) =>
-                Boolean(o.dispatchVehicleNumber && o.dispatchVehicleNumber !== '-') &&
-                ['PENDING_DISPATCH', 'LOADED_AND_DISPATCHED', 'IN_TRANSIT', 'DELIVERED_AT_HUB'].includes(
-                  o.dispatchStatus || ''
-                )
-            );
-
-            if (allottedPOs.length === 0 && vendorTrips.length === 0) return null;
-
-            return (
-              <section className="bg-white rounded-3xl p-4 sm:p-5 border border-gray-200 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                <div className="space-y-1.5">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-[#0C831F] text-[10px] font-black uppercase tracking-wider">
-                      <span className="w-2 h-2 rounded-full bg-[#0C831F] animate-pulse" />
-                      {allottedPOs.length} {allottedPOs.length === 1 ? 'Active Vehicle' : 'Active Vehicles'}
-                    </span>
-                    <span className="text-[11px] font-bold text-orange-700 bg-orange-50 border border-orange-200 px-2.5 py-0.5 rounded-full">
-                      Live Maps moved to Live Truck Tracking
-                    </span>
-                  </div>
-
-                  <h3 className="text-base font-black text-gray-900 font-['Manrope'] flex items-center gap-2">
-                    <Truck className="text-[#FC8019]" size={20} />
-                    Live Vehicle GPS Tracking
-                  </h3>
-                  <p className="text-xs text-gray-500">
-                    Open the <strong>Live Truck Tracking</strong> section (under Ready for Dispatch) to inspect live routes, speed, and ETA.
-                  </p>
-
-                  {allottedPOs.length > 0 && (
-                    <div className="flex items-center gap-2 flex-wrap pt-1">
-                      {allottedPOs.map((po) => (
-                        <button
-                          key={po.id}
-                          type="button"
-                          onClick={() =>
-                            onNavigate?.('Live Truck Tracking', {
-                              orderId: po.id,
-                              orderNumber: po.dispatchVehicleNumber || po.poNumber,
-                            })
-                          }
-                          className="px-2.5 py-1 rounded-xl bg-gray-50 hover:bg-orange-50 border border-gray-200 hover:border-orange-300 text-xs font-bold text-gray-800 inline-flex items-center gap-1.5 cursor-pointer transition"
-                        >
-                          <Truck size={12} className="text-[#FC8019]" />
-                          <span className="font-mono text-[#0C831F]">{po.dispatchVehicleNumber}</span>
-                          <span className="text-[10px] text-gray-500 font-mono">({po.poNumber})</span>
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
-
-                {onNavigate && (
-                  <button
-                    type="button"
-                    onClick={() => onNavigate('Live Truck Tracking')}
-                    className="px-5 py-3 rounded-2xl bg-[#FC8019] hover:bg-[#ea700c] text-white font-black text-xs inline-flex items-center justify-center gap-2 shadow-sm cursor-pointer transition active:scale-95 shrink-0"
-                  >
-                    <Compass size={16} />
-                    <span>Open Live Truck Tracking</span>
-                    <ArrowRight size={15} />
-                  </button>
-                )}
-              </section>
-            );
-          })()}
-
           {/* Visual Analytics Grid: Donut Chart & Revenue Bar Chart */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
             {/* Chart 1: Fruit Commodity Breakdown Donut Chart (5 Cols) */}
@@ -2338,7 +2260,7 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
                 <div className="py-14 text-center text-gray-400">
                   <BarChart3 size={32} className="mx-auto text-gray-300 mb-2" />
                   <p className="font-bold text-gray-700 text-sm">No consignment payouts to compare</p>
-                  <p className="text-xs text-gray-400 mt-1">PO total value, 70% advance, and balance due metrics will plot here.</p>
+                  <p className="text-xs text-gray-400 mt-1">PO total value, advance paid, and balance due metrics will plot here.</p>
                 </div>
               ) : (
                 <div className="w-full overflow-x-auto pb-2 pt-2">
@@ -2544,7 +2466,7 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
                   const settle = (po as any).settlementDetails;
                   const total = Number(po.grandTotal || po.totalAmount || 0);
                   const isAdvDisbursed = Boolean(settle?.advanceDisbursed || po.paymentProofUrl);
-                  const advAmount = Number(settle?.advanceAmount ?? po.advanceAmount ?? Math.round(total * 0.70));
+                  const advAmount = Number(settle?.advanceAmount ?? po.advanceAmount ?? 0);
                   const hasSafalSettlement = Boolean(settle?.hasSettlementEntry || settle?.settlementCompleted);
                   const finalBalanceDue = Number(settle?.finalBalanceDue ?? 0);
                   const remainingPendingRaw = Number(po.pendingAmount ?? Math.max(0, total - (isAdvDisbursed ? advAmount : 0)));
@@ -2827,7 +2749,7 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
                   filteredDispatchTabOrders.map((po, index) => {
                     const total = Number(po.grandTotal || po.totalAmount || 0);
                     const settle = (po as any).settlementDetails || {};
-                    const advance = Number(settle.advanceAmount ?? po.advanceAmount ?? Math.round(total * 0.70));
+                    const advance = Number(settle.advanceAmount ?? po.advanceAmount ?? 0);
                     const adminShare = Number(settle.adminShareAmount ?? Math.round(total * 0.05));
                     const apmcShare = Number(settle.apmcShareAmount ?? Math.round(total * 0.01));
                     const totalDeductions = adminShare + apmcShare;
@@ -3221,7 +3143,7 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
                     const total = Number(po.grandTotal || 0);
                     const settle = (po as any).settlementDetails || {};
                     const realizedTotal = Number(settle.totalSaleValue ?? total);
-                    const advance = Number(settle.advanceAmount ?? po.advanceAmount ?? Math.round(total * 0.70));
+                    const advance = Number(settle.advanceAmount ?? po.advanceAmount ?? 0);
                     const adminShare = Number(settle.adminShareAmount ?? Math.round(realizedTotal * 0.05));
                     const apmcShare = Number(settle.apmcShareAmount ?? Math.round(realizedTotal * 0.01));
                     const totalDeductions = Number(settle.totalMandiDeductions ?? (adminShare + apmcShare));
@@ -3524,23 +3446,6 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
                                 <Eye size={12} /> Dossier
                               </button>
 
-                              {onNavigate && Boolean(po.dispatchVehicleNumber || po.dispatchStatus === 'IN_TRANSIT' || po.dispatchStatus === 'LOADED_AND_DISPATCHED') && (
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    onNavigate('Live Truck Tracking', {
-                                      orderId: po.id,
-                                      orderNumber: po.dispatchVehicleNumber || po.poNumber,
-                                    });
-                                  }}
-                                  className="h-7 px-2.5 bg-emerald-800 hover:bg-emerald-700 text-white rounded-lg font-bold text-[11px] inline-flex items-center gap-1 shadow-xs cursor-pointer active:scale-95 whitespace-nowrap transition"
-                                  title="Track live Mapbox GPS telemetry of this truck"
-                                >
-                                  <Truck size={12} /> Track
-                                </button>
-                              )}
-
                               {po.status === 'REJECTED' ? (
                                 <span className="h-7 px-2 bg-rose-50 text-rose-800 border border-rose-300 rounded-lg font-bold text-[10px] inline-flex items-center gap-1 shadow-2xs whitespace-nowrap">
                                   <AlertTriangle size={11} className="text-rose-600" /> Order Rejected
@@ -3605,7 +3510,7 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
               filteredOrders.map((po) => {
                 const total = Number(po.grandTotal || po.totalAmount || 0);
                 const settle = (po as any).settlementDetails || {};
-                const advance = Number(settle.advanceAmount ?? po.advanceAmount ?? Math.round(total * 0.70));
+                const advance = Number(settle.advanceAmount ?? po.advanceAmount ?? 0);
                 const isFullyCleared = Boolean(settle.settlementCompleted && Number(settle.finalBalanceDue ?? 0) === 0);
 
                 const advProofList: string[] = extractAllProofUrls(po);
@@ -4878,18 +4783,18 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
                   </div>
                 )}
 
-                {/* Unified Payout Strip for All Fruits: 70% RTGS Advance + Balance Waiting for SAFAL Settlement */}
+                {/* Unified Payout Strip: Manual Advance by Safal + Balance Waiting for SAFAL Settlement */}
                 <div className="grid grid-cols-2 gap-2.5 pt-1">
                   <div className="p-2.5 bg-white rounded-xl border border-emerald-200 shadow-2xs">
-                    <span className="text-[10px] text-gray-500 font-bold block uppercase">Direct 70% RTGS Advance</span>
+                    <span className="text-[10px] text-gray-500 font-bold block uppercase">Total Consignment Value</span>
                     <span className="text-sm sm:text-base font-black text-emerald-800 font-mono block mt-0.5">
-                      ₹{autoAdvanceAmount.toLocaleString('en-IN')}
+                      ₹{grandSupplyTotal.toLocaleString('en-IN')}
                     </span>
                   </div>
                   <div className="p-2.5 bg-amber-50/50 rounded-xl border border-amber-200 shadow-2xs flex flex-col justify-center">
-                    <span className="text-[10px] text-amber-900 font-bold block uppercase">Balance Due</span>
+                    <span className="text-[10px] text-amber-900 font-bold block uppercase">Advance &amp; Settlement</span>
                     <span className="text-xs sm:text-sm font-black text-amber-800 block mt-0.5">
-                      Waiting for SAFAL Settlement
+                      Manual Entry by Safal
                     </span>
                   </div>
                 </div>
@@ -6363,7 +6268,7 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
                               settle?.advanceProofUrl ||
                               po.paymentProofUrl
                             );
-                            const adv = isAdvancePaid ? Number(settle?.advanceAmount ?? po.advanceAmount ?? Math.round(total * 0.70)) : 0;
+                            const adv = isAdvancePaid ? Number(settle?.advanceAmount ?? po.advanceAmount ?? 0) : 0;
                             const proofUrl = isRejected ? null : (settle?.advanceProofUrl || po.paymentProofUrl);
                             const advProofList: string[] = isRejected ? [] : extractAllProofUrls(po);
                             const allProofUrls = advProofList.length > 0 ? advProofList : (proofUrl ? [resolvePhotoUrl(proofUrl)] : []);
@@ -6519,7 +6424,7 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
                               settle?.advanceProofUrl ||
                               po.paymentProofUrl
                             );
-                            const adv = isAdvancePaid ? Number(settle?.advanceAmount ?? po.advanceAmount ?? Math.round(total * 0.70)) : 0;
+                            const adv = isAdvancePaid ? Number(settle?.advanceAmount ?? po.advanceAmount ?? 0) : 0;
                             const isWriteOffOnly = !isRejected && Number((po as any).closureLossAmount || 0) > 0 && Number(po.pendingAmount || 0) === 0;
                             const hasSettlement = !isRejected && !isWriteOffOnly && Boolean(settle?.hasSettlementEntry || settle?.settlementCompleted || (po.status === 'CLOSED' && Number(po.pendingAmount || 0) === 0 && Number((po as any).closureLossAmount || 0) === 0));
                             const due = hasSettlement ? Number(settle?.finalBalanceDue ?? 0) : 0;
