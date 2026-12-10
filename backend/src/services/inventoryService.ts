@@ -74,6 +74,38 @@ export async function generateNextInventoryTxnNumber(tx: any): Promise<string> {
   return `${prefix}${String(maxSeq + 1).padStart(4, '0')}`;
 }
 
+export async function findStockBalanceInsensitiveTx(
+  txOrDb: any,
+  warehouseId: string,
+  fruitName: string,
+  variety: string
+) {
+  const cleanFruit = normText(fruitName);
+  const cleanVariety = normText(variety, 'Standard');
+  const exact = await txOrDb.inventoryStockBalance.findFirst({
+    where: {
+      warehouseId,
+      fruitName: { equals: cleanFruit, mode: 'insensitive' },
+      variety: { equals: cleanVariety, mode: 'insensitive' },
+    },
+  });
+  if (exact) return exact;
+
+  // Fallback: if employee left default 'Standard' while Admin logged stock under a specific grade/variety
+  if (cleanVariety.toLowerCase() === 'standard') {
+    const candidates = await txOrDb.inventoryStockBalance.findMany({
+      where: {
+        warehouseId,
+        fruitName: { equals: cleanFruit, mode: 'insensitive' },
+        availableBoxes: { gt: 0 },
+      },
+      orderBy: { availableBoxes: 'desc' },
+    });
+    if (candidates.length === 1) return candidates[0];
+  }
+  return null;
+}
+
 export async function upsertStockBalanceTx(
   tx: any,
   warehouseId: string,
@@ -82,13 +114,11 @@ export async function upsertStockBalanceTx(
 ) {
   const cleanFruit = normText(fruitName);
   const cleanVariety = normText(variety, 'Standard');
-  const existing = await tx.inventoryStockBalance.findUnique({
+  const existing = await tx.inventoryStockBalance.findFirst({
     where: {
-      warehouseId_fruitName_variety: {
-        warehouseId,
-        fruitName: cleanFruit,
-        variety: cleanVariety,
-      },
+      warehouseId,
+      fruitName: { equals: cleanFruit, mode: 'insensitive' },
+      variety: { equals: cleanVariety, mode: 'insensitive' },
     },
   });
   if (existing) return existing;
@@ -328,6 +358,184 @@ export async function applyTransactionToLedgerTx(
       data: { ledgerApplied: true },
     });
   }
+}
+
+export async function computeInwardLoadTracker(db: any = prisma) {
+  const [inwards, outwards] = await Promise.all([
+    db.inventoryTransaction.findMany({
+      where: {
+        transactionType: 'INWARD',
+        status: { in: ['APPROVED', 'COMPLETED'] },
+      },
+      include: { warehouse: { select: { id: true, code: true, name: true } } },
+      orderBy: [{ transactionDate: 'asc' }, { createdAt: 'asc' }],
+    }),
+    db.inventoryTransaction.findMany({
+      where: {
+        transactionType: 'OUTWARD',
+        status: { not: 'REJECTED' },
+      },
+      orderBy: [{ transactionDate: 'asc' }, { createdAt: 'asc' }],
+    }),
+  ]);
+
+  type LoadSlot = {
+    raw: any;
+    totalBoxes: number;
+    soldBoxes: number;
+    remainingBoxes: number;
+    totalSalesAmount: number;
+    buyers: Array<{
+      txnId: string;
+      transactionNumber: string;
+      buyerName: string;
+      buyerPhone: string | null;
+      boxes: number;
+      ratePerBox: number | null;
+      saleAmount: number | null;
+      paymentMode: string | null;
+      employeeName: string;
+      date: Date;
+    }>;
+  };
+
+  const slots: LoadSlot[] = inwards.map((inw: any) => {
+    const cap = round2(Number(inw.acceptedBoxes ?? inw.boxes ?? 0));
+    return {
+      raw: inw,
+      totalBoxes: cap,
+      soldBoxes: 0,
+      remainingBoxes: cap,
+      totalSalesAmount: 0,
+      buyers: [],
+    };
+  });
+
+  const slotById = new Map<string, LoadSlot>();
+  for (const s of slots) slotById.set(s.raw.id, s);
+
+  const allocateToSlot = (slot: LoadSlot, out: any, boxesToCut: number) => {
+    const fullBoxes = Number(out.boxes || 0);
+    const ratio = fullBoxes > 0 ? boxesToCut / fullBoxes : 1;
+    const partialAmt = out.saleAmount !== null && out.saleAmount !== undefined
+      ? round2(Number(out.saleAmount) * ratio)
+      : null;
+
+    slot.soldBoxes = round2(slot.soldBoxes + boxesToCut);
+    slot.remainingBoxes = round2(Math.max(0, slot.totalBoxes - slot.soldBoxes));
+    if (partialAmt !== null) {
+      slot.totalSalesAmount = round2(slot.totalSalesAmount + partialAmt);
+    }
+    slot.buyers.push({
+      txnId: out.id,
+      transactionNumber: out.transactionNumber,
+      buyerName: out.customerName || 'Walk-in Buyer',
+      buyerPhone: out.buyerPhone || null,
+      boxes: round2(boxesToCut),
+      ratePerBox: out.ratePerBox !== null && out.ratePerBox !== undefined ? Number(out.ratePerBox) : null,
+      saleAmount: partialAmt,
+      paymentMode: out.paymentMode || null,
+      employeeName: out.createdByName || 'Staff',
+      date: out.transactionDate || out.createdAt,
+    });
+  };
+
+  for (const out of outwards) {
+    let left = round2(Number(out.boxes || 0));
+    if (left <= 0) continue;
+
+    // 1. Honor explicit linkedInwardId first while capacity remains
+    if (out.linkedInwardId) {
+      const target = slotById.get(out.linkedInwardId);
+      if (target && target.remainingBoxes > 0) {
+        const take = Math.min(left, target.remainingBoxes);
+        allocateToSlot(target, out, take);
+        left = round2(left - take);
+      }
+    }
+
+    // 2. FIFO across matching warehouse + fruit + variety
+    if (left > 0) {
+      const outFruit = String(out.fruitName || '').trim().toLowerCase();
+      const outVar = String(out.variety || 'Standard').trim().toLowerCase();
+      for (const s of slots) {
+        if (left <= 0) break;
+        if (s.remainingBoxes <= 0) continue;
+        if (s.raw.warehouseId !== out.warehouseId) continue;
+        if (String(s.raw.fruitName || '').trim().toLowerCase() !== outFruit) continue;
+        if (String(s.raw.variety || 'Standard').trim().toLowerCase() !== outVar) continue;
+        const take = Math.min(left, s.remainingBoxes);
+        allocateToSlot(s, out, take);
+        left = round2(left - take);
+      }
+    }
+
+    // 3. Fallback FIFO across matching warehouse + fruit if employee left variety as Standard
+    if (left > 0) {
+      const outFruit = String(out.fruitName || '').trim().toLowerCase();
+      for (const s of slots) {
+        if (left <= 0) break;
+        if (s.remainingBoxes <= 0) continue;
+        if (s.raw.warehouseId !== out.warehouseId) continue;
+        if (String(s.raw.fruitName || '').trim().toLowerCase() !== outFruit) continue;
+        const take = Math.min(left, s.remainingBoxes);
+        allocateToSlot(s, out, take);
+        left = round2(left - take);
+      }
+    }
+  }
+
+  const loads = slots.map((s) => {
+    const progressPct = s.totalBoxes > 0 ? Math.min(100, Math.round((s.soldBoxes / s.totalBoxes) * 100)) : 0;
+    const loadStatus: 'ACTIVE' | 'CUTTING' | 'COMPLETED' =
+      s.totalBoxes > 0 && s.remainingBoxes <= 0 ? 'COMPLETED' : s.soldBoxes > 0 ? 'CUTTING' : 'ACTIVE';
+
+    return {
+      id: s.raw.id,
+      transactionNumber: s.raw.transactionNumber,
+      warehouseId: s.raw.warehouseId,
+      warehouseName: s.raw.warehouse?.name || '—',
+      warehouseCode: s.raw.warehouse?.code || '',
+      fruitName: s.raw.fruitName,
+      variety: s.raw.variety,
+      purchaseOrderNumber: s.raw.purchaseOrderNumber || null,
+      vendorName: s.raw.vendorName || null,
+      vehicleNumber: s.raw.vehicleNumber || null,
+      receiptRef: s.raw.receiptRef || null,
+      receivedDate: s.raw.transactionDate || s.raw.createdAt,
+      createdByName: s.raw.createdByName || 'Admin',
+      totalBoxes: s.totalBoxes,
+      soldBoxes: s.soldBoxes,
+      remainingBoxes: s.remainingBoxes,
+      damagedBoxes: round2(Number(s.raw.damagedBoxes || 0)),
+      netWeightKg: s.raw.netWeightKg !== null ? Number(s.raw.netWeightKg) : null,
+      totalSalesAmount: s.totalSalesAmount,
+      progressPct,
+      loadStatus,
+      buyers: [...s.buyers].reverse(),
+      buyersCount: s.buyers.length,
+    };
+  });
+
+  // Sort: Active / Cutting loads newest-first at top, followed by Completed loads newest-first
+  loads.sort((a, b) => {
+    const aDone = a.loadStatus === 'COMPLETED' ? 1 : 0;
+    const bDone = b.loadStatus === 'COMPLETED' ? 1 : 0;
+    if (aDone !== bDone) return aDone - bDone;
+    return new Date(b.receivedDate).getTime() - new Date(a.receivedDate).getTime();
+  });
+
+  return {
+    loads,
+    summary: {
+      totalLoads: loads.length,
+      activeLoadsCount: loads.filter((l) => l.loadStatus !== 'COMPLETED').length,
+      completedLoadsCount: loads.filter((l) => l.loadStatus === 'COMPLETED').length,
+      totalInwardBoxes: round2(loads.reduce((s, l) => s + l.totalBoxes, 0)),
+      totalSoldBoxes: round2(loads.reduce((s, l) => s + l.soldBoxes, 0)),
+      totalRemainingBoxes: round2(loads.reduce((s, l) => s + l.remainingBoxes, 0)),
+    },
+  };
 }
 
 export async function recordInventoryAudit(params: {

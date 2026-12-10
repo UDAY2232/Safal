@@ -35,8 +35,8 @@ router.get('/references', getInventoryReferences);
 router.get('/availability', getStockAvailability);
 router.get('/my-history', getMyStockHistory);
 
-// Employee Submissions (Existing credentials — no separate Inventory accounts)
-router.post('/inward', upload.any(), submitStockInward);
+// Admin-only Load / Stock Inward; Employees enter Sales / Outward, Verification, QC, Transfer & Damage
+router.post('/inward', requireRole('ADMIN'), upload.any(), submitStockInward);
 router.post('/outward', submitStockOutward);
 router.post('/verification', upload.any(), submitStockVerification);
 router.post('/qc', upload.any(), submitQualityControl);

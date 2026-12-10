@@ -3,7 +3,9 @@ import { prisma } from '../config/db.js';
 import { AuthRequest } from '../middleware/auth.js';
 import {
   applyTransactionToLedgerTx,
+  computeInwardLoadTracker,
   ensureDefaultWarehouses,
+  findStockBalanceInsensitiveTx,
   generateNextInventoryTxnNumber,
   normText,
   recordInventoryAudit,
@@ -84,6 +86,10 @@ function formatTxn(t: any) {
     vendorName: t.vendorName || null,
     buyerId: t.buyerId || null,
     customerName: t.customerName || t.buyer?.businessName || null,
+    buyerPhone: t.buyerPhone || null,
+    ratePerBox: t.ratePerBox !== null && t.ratePerBox !== undefined ? Number(t.ratePerBox) : null,
+    saleAmount: t.saleAmount !== null && t.saleAmount !== undefined ? Number(t.saleAmount) : null,
+    paymentMode: t.paymentMode || null,
     salesOrderRef: t.salesOrderRef || null,
     linkedInwardId: t.linkedInwardId || null,
     receiptRef: t.receiptRef || null,
@@ -128,7 +134,7 @@ export async function getInventoryOverview(req: AuthRequest, res: Response) {
 
     const isAdminOrAcc = actor.role === 'ADMIN' || actor.role === 'ACCOUNTANT';
 
-    const [balances, txns, warehouses] = await Promise.all([
+    const [balances, txns, warehouses, inwardLoads] = await Promise.all([
       prisma.inventoryStockBalance.findMany({
         include: { warehouse: { select: { id: true, code: true, name: true } } },
       }),
@@ -141,6 +147,7 @@ export async function getInventoryOverview(req: AuthRequest, res: Response) {
         take: 150,
       }),
       prisma.inventoryWarehouse.findMany({ where: { isActive: true }, orderBy: { code: 'asc' } }),
+      computeInwardLoadTracker(prisma),
     ]);
 
     const currentAvailableBoxes = round2(balances.reduce((s, b) => s + Number(b.availableBoxes || 0), 0));
@@ -185,6 +192,7 @@ export async function getInventoryOverview(req: AuthRequest, res: Response) {
       },
       recentActivities: visibleRecent.map(formatTxn),
       warehouses,
+      inwardLoads,
     });
   } catch (err: any) {
     console.error('getInventoryOverview error:', err);
@@ -270,7 +278,7 @@ export async function createWarehouseAdmin(req: AuthRequest, res: Response) {
 export async function getInventoryReferences(req: AuthRequest, res: Response) {
   try {
     await ensureDefaultWarehouses();
-    const [purchaseOrders, buyers, invoices, warehouses, inwardHistory] = await Promise.all([
+    const [purchaseOrders, buyers, invoices, warehouses, inwardHistory, inwardLoads] = await Promise.all([
       prisma.purchaseOrder.findMany({
         where: { status: { notIn: ['REJECTED', 'CANCELLED'] } },
         include: {
@@ -314,6 +322,7 @@ export async function getInventoryReferences(req: AuthRequest, res: Response) {
         orderBy: { createdAt: 'desc' },
         take: 80,
       }),
+      computeInwardLoadTracker(prisma),
     ]);
 
     return res.json({
@@ -338,6 +347,7 @@ export async function getInventoryReferences(req: AuthRequest, res: Response) {
       invoices,
       warehouses,
       inwardEntries: inwardHistory,
+      inwardLoads,
     });
   } catch (err: any) {
     return res.status(500).json({ error: err.message || 'Failed to load inventory references' });
@@ -409,6 +419,9 @@ export async function submitStockInward(req: AuthRequest, res: Response) {
   try {
     const actor = await resolveActor(req);
     if (!actor) return res.status(401).json({ error: 'Unauthorized' });
+    if (actor.role !== 'ADMIN') {
+      return res.status(403).json({ error: 'Only Admin can enter Stock Inward / Load details' });
+    }
 
     const {
       purchaseOrderId,
@@ -486,14 +499,15 @@ export async function submitStockInward(req: AuthRequest, res: Response) {
     }
 
     const photos = extractEvidenceUrls(req);
+    const now = new Date();
     const created = await prisma.$transaction(async (tx) => {
       const txnNum = await generateNextInventoryTxnNumber(tx);
-      return tx.inventoryTransaction.create({
+      const row = await tx.inventoryTransaction.create({
         data: {
           transactionNumber: txnNum,
           idempotencyKey: cleanIdemp,
           transactionType: 'INWARD',
-          status: 'PENDING_APPROVAL',
+          status: 'APPROVED',
           warehouseId: wh.id,
           fruitName: normText(fruitName),
           variety: normText(variety),
@@ -508,41 +522,40 @@ export async function submitStockInward(req: AuthRequest, res: Response) {
           vehicleNumber: vehicleNumber?.trim() || null,
           consignmentRef: consignmentRef?.trim() || null,
           receiptRef: receiptRef?.trim() || null,
-          qcStatus: numDamaged > 0 ? 'PARTIALLY_ACCEPTED' : 'PENDING',
+          qcStatus: numDamaged > 0 ? 'PARTIALLY_ACCEPTED' : 'ACCEPTED',
           notes: notes?.trim() || null,
           evidenceUrls: photos.length > 0 ? JSON.stringify(photos) : null,
-          transactionDate: receivedDate ? new Date(receivedDate) : new Date(),
+          transactionDate: receivedDate ? new Date(receivedDate) : now,
           createdByUserId: actor.userId,
           createdByEmployeeId: actor.employeeId,
           createdByName: actor.name,
           createdByEmpCode: actor.employeeCode,
+          approvedByUserId: actor.userId,
+          approvedByName: actor.name,
+          approvedAt: now,
           ledgerApplied: false,
         },
         include: { warehouse: true },
       });
-    });
-
-    await prisma.notification.create({
-      data: {
-        recipientRole: 'ADMIN',
-        title: 'Stock Inward Submitted for Approval',
-        message: `${actor.name} (${actor.employeeCode || actor.role}) submitted Stock Inward ${created.transactionNumber} (${created.fruitName} · ${numAccepted} accepted boxes) at ${wh.name}.`,
-        type: 'INFO',
-      },
+      await applyTransactionToLedgerTx(tx, row, 'APPROVE');
+      return tx.inventoryTransaction.findUniqueOrThrow({
+        where: { id: row.id },
+        include: { warehouse: true },
+      });
     });
 
     await recordInventoryAudit({
       userId: actor.userId,
       userName: actor.name,
       userRole: actor.role,
-      action: 'INVENTORY_INWARD_SUBMITTED',
+      action: 'INVENTORY_INWARD_ADDED_LIVE',
       entityId: created.id,
-      details: `Submitted INWARD ${created.transactionNumber} (${created.fruitName} · ${numBoxes} boxes, ${numAccepted} accepted) at ${wh.name}`,
+      details: `Admin added Load / INWARD ${created.transactionNumber} (${created.fruitName} · ${numBoxes} boxes, ${numAccepted} accepted) live at ${wh.name}`,
       ipAddress: req.ip,
     });
 
     return res.status(201).json({
-      message: `Stock Inward ${created.transactionNumber} submitted for Admin approval. Official stock will update once approved.`,
+      message: `Load ${created.transactionNumber} added to ${wh.name} (${numAccepted} boxes now live for Sales / Outward).`,
       transaction: formatTxn(created),
     });
   } catch (err: any) {
@@ -570,6 +583,10 @@ export async function submitStockOutward(req: AuthRequest, res: Response) {
       weightKg: number | null;
       buyerId: string | null;
       customerName: string | null;
+      buyerPhone: string | null;
+      ratePerBox: number | null;
+      saleAmount: number | null;
+      paymentMode: string | null;
       salesOrderRef: string | null;
       vehicleNumber: string | null;
       consignmentRef: string | null;
@@ -586,8 +603,8 @@ export async function submitStockOutward(req: AuthRequest, res: Response) {
       const fruitName = String(item.fruitName || req.body?.fruitName || '').trim();
       const variety = String(item.variety ?? req.body?.variety ?? 'Standard').trim() || 'Standard';
 
-      if (!warehouseId || !fruitName) {
-        return res.status(400).json({ error: `Entry #${idx + 1}: Warehouse and fruit name are required` });
+      if (!fruitName) {
+        return res.status(400).json({ error: `Entry #${idx + 1}: Fruit name is required` });
       }
       const reqBoxes = Number(item.requestedBoxes ?? item.actualBoxes ?? 0);
       const actBoxes = Number(item.actualBoxes ?? item.requestedBoxes ?? 0);
@@ -609,9 +626,9 @@ export async function submitStockOutward(req: AuthRequest, res: Response) {
         seenRefs.add(dupKey);
       }
 
-      const balKey = `${warehouseId}::${cleanFruit.toLowerCase()}::${cleanVariety.toLowerCase()}`;
+      const balKey = `${warehouseId || 'AUTO'}::${cleanFruit.toLowerCase()}::${cleanVariety.toLowerCase()}`;
       const existingAgg = requestedTotalsByKey.get(balKey) || {
-        warehouseId,
+        warehouseId: warehouseId || 'AUTO',
         fruit: cleanFruit,
         variety: cleanVariety,
         totalBoxes: 0,
@@ -625,8 +642,18 @@ export async function submitStockOutward(req: AuthRequest, res: Response) {
         if (buyer) resolvedCustomer = buyer.businessName;
       }
 
+      const rawRate = item.ratePerBox !== undefined && item.ratePerBox !== '' && item.ratePerBox !== null ? Number(item.ratePerBox) : null;
+      const rawSale = item.saleAmount !== undefined && item.saleAmount !== '' && item.saleAmount !== null ? Number(item.saleAmount) : null;
+      const ratePerBox = rawRate !== null && !isNaN(rawRate) && rawRate >= 0 ? round2(rawRate) : null;
+      const saleAmount =
+        rawSale !== null && !isNaN(rawSale) && rawSale >= 0
+          ? round2(rawSale)
+          : ratePerBox !== null
+          ? round2(actBoxes * ratePerBox)
+          : null;
+
       normalizedEntries.push({
-        warehouseId,
+        warehouseId: warehouseId || 'AUTO',
         cleanFruit,
         cleanVariety,
         reqBoxes: round2(reqBoxes),
@@ -634,6 +661,10 @@ export async function submitStockOutward(req: AuthRequest, res: Response) {
         weightKg: item.weightKg !== undefined && item.weightKg !== '' && item.weightKg !== null ? round2(Number(item.weightKg)) : null,
         buyerId: item.buyerId || null,
         customerName: resolvedCustomer,
+        buyerPhone: item.buyerPhone?.trim() || null,
+        ratePerBox,
+        saleAmount,
+        paymentMode: item.paymentMode?.trim() || null,
         salesOrderRef: refStr,
         vehicleNumber: item.vehicleNumber?.trim() || null,
         consignmentRef: item.consignmentRef?.trim() || null,
@@ -642,27 +673,60 @@ export async function submitStockOutward(req: AuthRequest, res: Response) {
       });
     }
 
-    // Validate all referenced warehouses and aggregate stock availability per warehouse+fruit+variety
+    // Validate or auto-resolve active warehouse & stock balance per entry key
     const warehouseNames = new Map<string, string>();
-    for (const agg of requestedTotalsByKey.values()) {
-      const wh = await prisma.inventoryWarehouse.findUnique({ where: { id: agg.warehouseId } });
-      if (!wh || !wh.isActive) return res.status(404).json({ error: 'Selected active warehouse not found' });
-      warehouseNames.set(agg.warehouseId, wh.name);
+    const canonicalByKey = new Map<string, { warehouseId: string; fruitName: string; variety: string }>();
+    for (const [balKey, agg] of requestedTotalsByKey.entries()) {
+      let resolvedBal: any = null;
+      let resolvedWh: any = null;
 
-      const bal = await prisma.inventoryStockBalance.findUnique({
-        where: {
-          warehouseId_fruitName_variety: {
-            warehouseId: agg.warehouseId,
-            fruitName: agg.fruit,
-            variety: agg.variety,
+      if (agg.warehouseId && agg.warehouseId !== 'AUTO') {
+        resolvedWh = await prisma.inventoryWarehouse.findUnique({ where: { id: agg.warehouseId } });
+        if (!resolvedWh || !resolvedWh.isActive) return res.status(404).json({ error: 'Selected active warehouse not found' });
+        resolvedBal = await findStockBalanceInsensitiveTx(prisma, agg.warehouseId, agg.fruit, agg.variety);
+      }
+
+      // Auto-resolve across active hubs when Warehouse is omitted in UI or has insufficient boxes
+      if (!resolvedBal || Number(resolvedBal.availableBoxes || 0) < agg.totalBoxes) {
+        const candidates = await prisma.inventoryStockBalance.findMany({
+          where: {
+            fruitName: { equals: agg.fruit, mode: 'insensitive' },
+            ...(agg.variety.toLowerCase() !== 'standard' ? { variety: { equals: agg.variety, mode: 'insensitive' } } : {}),
+            warehouse: { isActive: true },
           },
-        },
-      });
-      const avail = Number(bal?.availableBoxes || 0);
-      if (avail < agg.totalBoxes) {
-        return res.status(400).json({
-          error: `Insufficient stock for ${agg.fruit} (${agg.variety}) at ${wh.name}: Available ${avail} boxes, total requested dispatch ${agg.totalBoxes} boxes.`,
+          include: { warehouse: true },
+          orderBy: { availableBoxes: 'desc' },
         });
+        const best = candidates.find((c) => Number(c.availableBoxes || 0) >= agg.totalBoxes) || candidates[0];
+        if (best) {
+          resolvedBal = best;
+          resolvedWh = best.warehouse;
+        }
+      }
+
+      const avail = Number(resolvedBal?.availableBoxes || 0);
+      if (!resolvedBal || !resolvedWh || avail < agg.totalBoxes) {
+        return res.status(400).json({
+          error: resolvedWh
+            ? `Insufficient stock for ${agg.fruit} (${agg.variety}) at ${resolvedWh.name}: Available ${avail} boxes, requested ${agg.totalBoxes} boxes.`
+            : `Insufficient live Inward stock for ${agg.fruit}: Available ${avail} boxes, requested ${agg.totalBoxes} boxes.`,
+        });
+      }
+      warehouseNames.set(resolvedWh.id, resolvedWh.name);
+      canonicalByKey.set(balKey, {
+        warehouseId: resolvedWh.id,
+        fruitName: resolvedBal.fruitName,
+        variety: resolvedBal.variety,
+      });
+    }
+
+    for (const ent of normalizedEntries) {
+      const balKey = `${ent.warehouseId || 'AUTO'}::${ent.cleanFruit.toLowerCase()}::${ent.cleanVariety.toLowerCase()}`;
+      const canon = canonicalByKey.get(balKey);
+      if (canon) {
+        ent.warehouseId = canon.warehouseId;
+        ent.cleanFruit = canon.fruitName;
+        ent.cleanVariety = canon.variety;
       }
     }
 
@@ -686,15 +750,29 @@ export async function submitStockOutward(req: AuthRequest, res: Response) {
       }
     }
 
+    const now = new Date();
     const createdList = await prisma.$transaction(async (tx) => {
       const rows = [];
       for (const ent of normalizedEntries) {
+        // Match oldest open Inward load for this warehouse+fruit+variety as linkedInwardId
+        const matchingInward = await tx.inventoryTransaction.findFirst({
+          where: {
+            transactionType: 'INWARD',
+            status: { in: ['APPROVED', 'COMPLETED'] },
+            warehouseId: ent.warehouseId,
+            fruitName: { equals: ent.cleanFruit, mode: 'insensitive' },
+            variety: { equals: ent.cleanVariety, mode: 'insensitive' },
+          },
+          orderBy: [{ transactionDate: 'asc' }, { createdAt: 'asc' }],
+          select: { id: true },
+        });
+
         const txnNum = await generateNextInventoryTxnNumber(tx);
         const created = await tx.inventoryTransaction.create({
           data: {
             transactionNumber: txnNum,
             transactionType: 'OUTWARD',
-            status: 'PENDING_APPROVAL',
+            status: 'APPROVED',
             warehouseId: ent.warehouseId,
             fruitName: ent.cleanFruit,
             variety: ent.cleanVariety,
@@ -703,7 +781,12 @@ export async function submitStockOutward(req: AuthRequest, res: Response) {
             netWeightKg: ent.weightKg,
             buyerId: ent.buyerId,
             customerName: ent.customerName,
+            buyerPhone: ent.buyerPhone,
+            ratePerBox: ent.ratePerBox,
+            saleAmount: ent.saleAmount,
+            paymentMode: ent.paymentMode,
             salesOrderRef: ent.salesOrderRef,
+            linkedInwardId: matchingInward?.id || null,
             vehicleNumber: ent.vehicleNumber,
             consignmentRef: ent.consignmentRef,
             notes: ent.notes,
@@ -712,11 +795,19 @@ export async function submitStockOutward(req: AuthRequest, res: Response) {
             createdByEmployeeId: actor.employeeId,
             createdByName: actor.name,
             createdByEmpCode: actor.employeeCode,
+            approvedByUserId: actor.userId,
+            approvedByName: actor.name,
+            approvedAt: now,
             ledgerApplied: false,
           },
           include: { warehouse: true },
         });
-        rows.push(created);
+        await applyTransactionToLedgerTx(tx, created, 'APPROVE');
+        const updated = await tx.inventoryTransaction.findUniqueOrThrow({
+          where: { id: created.id },
+          include: { warehouse: true },
+        });
+        rows.push(updated);
       }
       return rows;
     });
@@ -727,11 +818,11 @@ export async function submitStockOutward(req: AuthRequest, res: Response) {
     await prisma.notification.create({
       data: {
         recipientRole: 'ADMIN',
-        title: 'Stock Outward Submitted for Approval',
+        title: 'Sale Recorded & Stock Cut Live',
         message:
           createdList.length === 1
-            ? `${actor.name} submitted Stock Outward ${createdList[0].transactionNumber} (${createdList[0].fruitName} · ${totalBatchBoxes} boxes) from ${firstWhName}.`
-            : `${actor.name} submitted ${createdList.length} Stock Outward entries (${totalBatchBoxes} total boxes) from ${firstWhName}.`,
+            ? `${actor.name} recorded Sale ${createdList[0].transactionNumber} to ${createdList[0].customerName || 'Buyer'} (${createdList[0].fruitName} · ${totalBatchBoxes} boxes cut) at ${firstWhName}.`
+            : `${actor.name} recorded ${createdList.length} buyer sales (${totalBatchBoxes} total boxes cut) at ${firstWhName}.`,
         type: 'INFO',
       },
     });
@@ -740,20 +831,23 @@ export async function submitStockOutward(req: AuthRequest, res: Response) {
       userId: actor.userId,
       userName: actor.name,
       userRole: actor.role,
-      action: 'INVENTORY_OUTWARD_SUBMITTED',
+      action: 'INVENTORY_OUTWARD_CUT_LIVE',
       entityId: createdList[0].id,
-      details: `Submitted ${createdList.length} OUTWARD entry(s) [${createdList.map((c) => `${c.transactionNumber}: ${c.customerName || 'Walk-in'} (${c.boxes} ${c.fruitName})`).join(', ')}]`,
+      details: `Cut ${createdList.length} OUTWARD sale(s) from Inward stock [${createdList.map((c) => `${c.transactionNumber}: ${c.customerName || 'Walk-in'} (${c.boxes} ${c.fruitName})`).join(', ')}]`,
       ipAddress: req.ip,
     });
+
+    const inwardLoads = await computeInwardLoadTracker(prisma);
 
     return res.status(201).json({
       message:
         createdList.length === 1
-          ? `Stock Outward ${createdList[0].transactionNumber} submitted for Admin approval.`
-          : `${createdList.length} Stock Outward buyer entries (${totalBatchBoxes} total boxes) submitted for Admin approval.`,
+          ? `Sale ${createdList[0].transactionNumber} recorded — ${totalBatchBoxes} boxes cut from live Inward stock.`
+          : `${createdList.length} Buyer Sales recorded (${totalBatchBoxes} total boxes cut from live Inward stock).`,
       transaction: formatTxn(createdList[0]),
       transactions: createdList.map(formatTxn),
       count: createdList.length,
+      inwardLoads,
     });
   } catch (err: any) {
     console.error('submitStockOutward error:', err);
@@ -1339,7 +1433,7 @@ export async function getAdminInventoryTransactions(req: AuthRequest, res: Respo
       if (toDate) where.transactionDate.lte = new Date(`${toDate}T23:59:59.999Z`);
     }
 
-    const [rows, employees, warehouses, balances] = await Promise.all([
+    const [rows, employees, warehouses, balances, inwardLoads] = await Promise.all([
       prisma.inventoryTransaction.findMany({
         where,
         include: {
@@ -1362,6 +1456,7 @@ export async function getAdminInventoryTransactions(req: AuthRequest, res: Respo
       prisma.inventoryStockBalance.findMany({
         include: { warehouse: { select: { id: true, code: true, name: true } } },
       }),
+      computeInwardLoadTracker(prisma),
     ]);
 
     let formatted = rows.map(formatTxn);
@@ -1378,8 +1473,27 @@ export async function getAdminInventoryTransactions(req: AuthRequest, res: Respo
       );
     }
 
-    // Employee-wise activity summary
-    const empActivityMap = new Map<string, { employeeId: string; employeeCode: string; fullName: string; totalSubmissions: number; pendingCount: number; approvedCount: number; inwardBoxes: number; outwardBoxes: number }>();
+    // Employee-wise all operations summary (including sales value & buyers served)
+    const empActivityMap = new Map<
+      string,
+      {
+        employeeId: string;
+        employeeCode: string;
+        fullName: string;
+        totalSubmissions: number;
+        pendingCount: number;
+        approvedCount: number;
+        inwardBoxes: number;
+        outwardBoxes: number;
+        totalSalesAmount: number;
+        qcCount: number;
+        verificationCount: number;
+        transferCount: number;
+        damageCount: number;
+        buyersList: string[];
+      }
+    >();
+
     for (const r of rows) {
       const k = r.createdByEmployeeId || r.createdByUserId;
       const cur = empActivityMap.get(k) || {
@@ -1391,14 +1505,43 @@ export async function getAdminInventoryTransactions(req: AuthRequest, res: Respo
         approvedCount: 0,
         inwardBoxes: 0,
         outwardBoxes: 0,
+        totalSalesAmount: 0,
+        qcCount: 0,
+        verificationCount: 0,
+        transferCount: 0,
+        damageCount: 0,
+        buyersList: [],
       };
       cur.totalSubmissions += 1;
       if (r.status === 'PENDING_APPROVAL') cur.pendingCount += 1;
       if (['APPROVED', 'DISPATCHED', 'COMPLETED'].includes(r.status)) cur.approvedCount += 1;
       if (r.transactionType === 'INWARD') cur.inwardBoxes = round2(cur.inwardBoxes + Number(r.acceptedBoxes ?? r.boxes ?? 0));
-      if (r.transactionType === 'OUTWARD') cur.outwardBoxes = round2(cur.outwardBoxes + Number(r.boxes || 0));
+      if (r.transactionType === 'OUTWARD') {
+        cur.outwardBoxes = round2(cur.outwardBoxes + Number(r.boxes || 0));
+        cur.totalSalesAmount = round2(cur.totalSalesAmount + Number(r.saleAmount || 0));
+        const buyerLabel = r.customerName?.trim();
+        if (buyerLabel && !cur.buyersList.includes(buyerLabel)) {
+          cur.buyersList.push(buyerLabel);
+        }
+      }
+      if (r.transactionType === 'QC') cur.qcCount += 1;
+      if (r.transactionType === 'VERIFICATION') cur.verificationCount += 1;
+      if (r.transactionType === 'TRANSFER') cur.transferCount += 1;
+      if (r.transactionType === 'DAMAGE') cur.damageCount += 1;
       empActivityMap.set(k, cur);
     }
+
+    const totalInwardBoxes = round2(
+      formatted.filter((t) => t.transactionType === 'INWARD' && t.status !== 'REJECTED').reduce((s, t) => s + Number(t.acceptedBoxes ?? t.boxes ?? 0), 0)
+    );
+    const totalOutwardBoxes = round2(
+      formatted.filter((t) => t.transactionType === 'OUTWARD' && t.status !== 'REJECTED').reduce((s, t) => s + Number(t.boxes || 0), 0)
+    );
+    const totalSalesAmount = round2(
+      formatted.filter((t) => t.transactionType === 'OUTWARD' && t.status !== 'REJECTED').reduce((s, t) => s + Number(t.saleAmount || 0), 0)
+    );
+    const pendingApprovals = formatted.filter((t) => t.status === 'PENDING_APPROVAL').length;
+    const totalAvailableBoxes = round2(balances.reduce((s, b) => s + Number(b.availableBoxes || 0), 0));
 
     return res.json({
       transactions: formatted,
@@ -1412,6 +1555,15 @@ export async function getAdminInventoryTransactions(req: AuthRequest, res: Respo
         totalDamagedBoxes: round2(w.stockBalances.reduce((s, b) => s + Number(b.damagedBoxes || 0), 0)),
       })),
       employeeActivitySummary: Array.from(empActivityMap.values()),
+      operationsTotals: {
+        totalOps: formatted.length,
+        totalInwardBoxes,
+        totalOutwardBoxes,
+        totalSalesAmount,
+        pendingApprovals,
+        totalAvailableBoxes,
+      },
+      inwardLoads,
       fruitsList: Array.from(new Set(balances.map((b) => b.fruitName))).sort(),
     });
   } catch (err: any) {

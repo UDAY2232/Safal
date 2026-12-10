@@ -78,10 +78,10 @@ const SALES_ADMIN_SUBSECTIONS: Array<{ label: string; page: string }> = [
   { label: 'Team Leaderboard', page: 'Sales Mgmt: Team Leaderboard' },
 ];
 
-const INVENTORY_SUBSECTIONS: Array<{ label: string; page: string; adminOnly?: boolean }> = [
+const INVENTORY_SUBSECTIONS: Array<{ label: string; page: string; adminOnly?: boolean; strictAdminOnly?: boolean }> = [
   { label: 'Inventory Overview', page: 'Inventory: Inventory Overview' },
-  { label: 'Stock Inward', page: 'Inventory: Stock Inward' },
-  { label: 'Stock Outward', page: 'Inventory: Stock Outward' },
+  { label: 'Stock Inward', page: 'Inventory: Stock Inward', strictAdminOnly: true },
+  { label: 'Sales / Stock Outward', page: 'Inventory: Stock Outward' },
   { label: 'Stock Availability', page: 'Inventory: Stock Availability' },
   { label: 'Stock Verification', page: 'Inventory: Stock Verification' },
   { label: 'Quality Control', page: 'Inventory: Quality Control' },
@@ -394,7 +394,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
             {!isEffectivelyCollapsed && inventoryMenuOpen && (
               <div className="ml-4 pl-2.5 border-l border-white/15 space-y-0.5 my-1">
                 {INVENTORY_SUBSECTIONS.filter(
-                  (sub) => !sub.adminOnly || currentRole === 'ADMIN' || currentRole === 'ACCOUNTANT'
+                  (sub) =>
+                    (!sub.strictAdminOnly || currentRole === 'ADMIN') &&
+                    (!sub.adminOnly || currentRole === 'ADMIN' || currentRole === 'ACCOUNTANT')
                 ).map((sub) => {
                   const subActive = activePage === sub.page;
                   return (

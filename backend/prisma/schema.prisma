@@ -1674,6 +1674,10 @@ model InventoryTransaction {
   buyerId                  String?
   buyer                    BuyerProfile?       @relation(fields: [buyerId], references: [id], onDelete: SetNull)
   customerName             String?
+  buyerPhone               String?
+  ratePerBox               Decimal?            @db.Decimal(12, 2)
+  saleAmount               Decimal?            @db.Decimal(14, 2)
+  paymentMode              String?             // CASH, UPI, BANK_TRANSFER, CREDIT_DUE
   salesOrderRef            String?
   linkedInwardId           String?
   receiptRef               String?

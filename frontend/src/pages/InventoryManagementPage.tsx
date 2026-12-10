@@ -39,10 +39,10 @@ interface InventoryManagementPageProps {
   initialSection?: InventorySection;
 }
 
-const SECTIONS: Array<{ key: InventorySection; label: string; icon: any; adminOnly?: boolean }> = [
+const SECTIONS: Array<{ key: InventorySection; label: string; icon: any; adminOnly?: boolean; strictAdminOnly?: boolean }> = [
   { key: 'Inventory Overview', label: 'Inventory Overview', icon: LayoutDashboard },
-  { key: 'Stock Inward', label: 'Stock Inward', icon: PackagePlus },
-  { key: 'Stock Outward', label: 'Stock Outward', icon: PackageMinus },
+  { key: 'Stock Inward', label: 'Stock Inward', icon: PackagePlus, strictAdminOnly: true },
+  { key: 'Stock Outward', label: 'Sales / Stock Outward', icon: PackageMinus },
   { key: 'Stock Availability', label: 'Stock Availability', icon: Boxes },
   { key: 'Stock Verification', label: 'Stock Verification', icon: ClipboardCheck },
   { key: 'Quality Control', label: 'Quality Control', icon: ShieldCheck },
@@ -70,6 +70,15 @@ export const InventoryManagementPage: React.FC<InventoryManagementPageProps> = (
   useEffect(() => {
     setSection(initialSection);
   }, [initialSection]);
+
+  useEffect(() => {
+    if (!isAdmin && section === 'Stock Inward') {
+      setSection('Inventory Overview');
+    }
+  }, [isAdmin, section]);
+
+  const [loadTrackerFilter, setLoadTrackerFilter] = useState<'ALL' | 'ACTIVE' | 'COMPLETED'>('ALL');
+  const [expandedLoadId, setExpandedLoadId] = useState<string | null>(null);
 
   const notifyRef = React.useRef(onNotify);
   notifyRef.current = onNotify;
@@ -113,17 +122,22 @@ export const InventoryManagementPage: React.FC<InventoryManagementPageProps> = (
     id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
     salesOrderRef: '',
     customerName: '',
+    buyerPhone: '',
     fruitName,
     variety,
     warehouseId: whId,
     requestedBoxes: '',
     actualBoxes: '',
+    ratePerBox: '',
+    saleAmount: '',
+    paymentMode: 'CASH',
     weightKg: '',
     vehicleNumber: '',
     dispatchDate: new Date().toISOString().split('T')[0],
     notes: '',
   });
   const [outwardRows, setOutwardRows] = useState<Array<any>>([createEmptyOutwardRow()]);
+  const [myOutwardRecent, setMyOutwardRecent] = useState<any[]>([]);
 
   const [verifyForm, setVerifyForm] = useState({
     warehouseId: '',
@@ -210,7 +224,15 @@ export const InventoryManagementPage: React.FC<InventoryManagementPageProps> = (
   const loadSectionData = useCallback(async () => {
     setLoading(true);
     try {
-      if (section === 'Stock Availability') {
+      if (section === 'Stock Outward') {
+        const [, histRes] = await Promise.allSettled([
+          loadBaseData(),
+          api.getMyInventoryHistory({ type: 'OUTWARD', limit: '15' }),
+        ]);
+        if (histRes.status === 'fulfilled') {
+          setMyOutwardRecent(histRes.value?.history || []);
+        }
+      } else if (section === 'Stock Availability') {
         const p: Record<string, string> = {};
         if (availFilter.warehouseId !== 'ALL') p.warehouseId = availFilter.warehouseId;
         if (availFilter.search.trim()) p.search = availFilter.search.trim();
@@ -274,13 +296,30 @@ export const InventoryManagementPage: React.FC<InventoryManagementPageProps> = (
 
   const lookupAvailableBoxes = (whId: string, fruit: string, variety = 'Standard') => {
     const list = availabilityResp?.availability || [];
+    const cleanFruit = String(fruit || '').trim().toLowerCase();
+    const cleanVar = String(variety || 'Standard').trim().toLowerCase();
     const hit = list.find(
       (b: any) =>
         b.warehouseId === whId &&
-        b.fruitName.toLowerCase() === String(fruit || '').trim().toLowerCase() &&
-        b.variety.toLowerCase() === String(variety || 'Standard').trim().toLowerCase()
+        b.fruitName.toLowerCase() === cleanFruit &&
+        b.variety.toLowerCase() === cleanVar
     );
-    return hit ? Number(hit.availableBoxes || 0) : 0;
+    if (hit) return Number(hit.availableBoxes || 0);
+    if (cleanVar === 'standard' && cleanFruit) {
+      const candidates = list.filter(
+        (b: any) => b.warehouseId === whId && b.fruitName.toLowerCase() === cleanFruit && Number(b.availableBoxes || 0) > 0
+      );
+      if (candidates.length === 1) return Number(candidates[0].availableBoxes || 0);
+    }
+    return 0;
+  };
+
+  const lookupTotalFruitAvailableBoxes = (fruit: string) => {
+    const cleanFruit = String(fruit || '').trim().toLowerCase();
+    if (!cleanFruit) return 0;
+    return (availabilityResp?.availability || [])
+      .filter((b: any) => b.fruitName.toLowerCase() === cleanFruit)
+      .reduce((s: number, b: any) => s + Number(b.availableBoxes || 0), 0);
   };
 
   const handleSubmitInward = async (e: React.FormEvent) => {
@@ -311,7 +350,22 @@ export const InventoryManagementPage: React.FC<InventoryManagementPageProps> = (
   };
 
   const updateOutwardRow = (rowId: string, field: string, value: string) => {
-    setOutwardRows((prev) => prev.map((r) => (r.id === rowId ? { ...r, [field]: value } : r)));
+    setOutwardRows((prev) =>
+      prev.map((r) => {
+        if (r.id !== rowId) return r;
+        const next = { ...r, [field]: value };
+        if (field === 'actualBoxes' || field === 'ratePerBox') {
+          const boxes = Number(field === 'actualBoxes' ? value : next.actualBoxes);
+          const rate = Number(field === 'ratePerBox' ? value : next.ratePerBox);
+          if (!isNaN(boxes) && !isNaN(rate) && boxes > 0 && rate > 0) {
+            next.saleAmount = String(Math.round(boxes * rate * 100) / 100);
+          } else if (value === '' && (next.actualBoxes === '' || next.ratePerBox === '')) {
+            next.saleAmount = '';
+          }
+        }
+        return next;
+      })
+    );
   };
 
   const addAnotherOutwardRow = () => {
@@ -331,15 +385,18 @@ export const InventoryManagementPage: React.FC<InventoryManagementPageProps> = (
     e.preventDefault();
     setSubmitting(true);
     try {
+      const cleanRows = outwardRows.map((r) => ({ ...r, warehouseId: '' }));
       const payload =
-        outwardRows.length === 1
-          ? outwardRows[0]
-          : { entries: outwardRows };
+        cleanRows.length === 1
+          ? cleanRows[0]
+          : { entries: cleanRows };
       const res = await api.submitStockOutward(payload);
       onNotify(res?.message || 'Stock outward submitted!');
       const firstWh = outwardRows[0]?.warehouseId || refs?.warehouses?.[0]?.id || '';
       setOutwardRows([createEmptyOutwardRow(firstWh)]);
       await loadBaseData();
+      const histRes = await api.getMyInventoryHistory({ type: 'OUTWARD', limit: '15' }).catch(() => null);
+      if (histRes?.history) setMyOutwardRecent(histRes.history);
     } catch (err: any) {
       onNotify(err.message || 'Failed to submit stock outward');
     } finally {
@@ -485,7 +542,9 @@ export const InventoryManagementPage: React.FC<InventoryManagementPageProps> = (
   const selectedTransferAvail = lookupAvailableBoxes(transferForm.sourceWarehouseId, transferForm.fruitName, transferForm.variety);
   const selectedDamageAvail = lookupAvailableBoxes(damageForm.warehouseId, damageForm.fruitName, damageForm.variety);
 
-  const visibleSections = SECTIONS.filter((s) => !s.adminOnly || isAdminOrAcc);
+  const visibleSections = SECTIONS.filter(
+    (s) => (!s.strictAdminOnly || isAdmin) && (!s.adminOnly || isAdminOrAcc)
+  );
 
   return (
     <div className="space-y-5 pb-12">
@@ -614,363 +673,627 @@ export const InventoryManagementPage: React.FC<InventoryManagementPageProps> = (
         </div>
       )}
 
-      {/* 2. STOCK INWARD */}
-      {section === 'Stock Inward' && (
-        <form onSubmit={handleSubmitInward} className="bg-white border border-gray-200 rounded-xl p-5 space-y-4 text-xs">
-          <h2 className="text-base font-bold text-gray-900 border-b border-gray-200 pb-2">
-            Submit Stock Inward (Requires Admin Approval Before Adding to Available Stock)
-          </h2>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <div>
-              <label className="block font-semibold text-gray-700 mb-1">Purchase Order Reference</label>
-              <select
-                value={inwardForm.purchaseOrderId}
-                onChange={(e) => {
-                  const po = (refs?.purchaseOrders || []).find((p: any) => p.id === e.target.value);
-                  setInwardForm({
-                    ...inwardForm,
-                    purchaseOrderId: e.target.value,
-                    vendorName: po ? po.vendorName : inwardForm.vendorName,
-                    fruitName: po?.items?.[0]?.fruitName || inwardForm.fruitName,
-                    variety: po?.items?.[0]?.variety || inwardForm.variety,
-                    vehicleNumber: po?.vehicleNumber || inwardForm.vehicleNumber,
-                  });
-                }}
-                className="w-full border border-gray-300 rounded-lg px-2.5 py-2 bg-white"
-              >
-                <option value="">-- Optional PO Reference --</option>
-                {(refs?.purchaseOrders || []).map((po: any) => (
-                  <option key={po.id} value={po.id}>
-                    {po.poNumber} · {po.vendorName} (Rec&apos;d: {po.alreadySubmittedInwardBoxes} boxes)
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className="block font-semibold text-gray-700 mb-1">Vendor Name</label>
-              <input
-                value={inwardForm.vendorName}
-                onChange={(e) => setInwardForm({ ...inwardForm, vendorName: e.target.value })}
-                placeholder="Supplier / Vendor Name"
-                className="w-full border border-gray-300 rounded-lg px-2.5 py-2"
-              />
-            </div>
-            <div>
-              <label className="block font-semibold text-gray-700 mb-1">Warehouse / Hub *</label>
-              <select
-                required
-                value={inwardForm.warehouseId}
-                onChange={(e) => setInwardForm({ ...inwardForm, warehouseId: e.target.value })}
-                className="w-full border border-gray-300 rounded-lg px-2.5 py-2 bg-white"
-              >
-                {(refs?.warehouses || []).map((w: any) => (
-                  <option key={w.id} value={w.id}>{w.name} ({w.code})</option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className="block font-semibold text-gray-700 mb-1">Fruit Name *</label>
-              <input
-                required
-                value={inwardForm.fruitName}
-                onChange={(e) => setInwardForm({ ...inwardForm, fruitName: e.target.value })}
-                placeholder="e.g. Kashmir Apples, Pomegranate"
-                className="w-full border border-gray-300 rounded-lg px-2.5 py-2"
-              />
-            </div>
-            <div>
-              <label className="block font-semibold text-gray-700 mb-1">Variety / Grade</label>
-              <input
-                value={inwardForm.variety}
-                onChange={(e) => setInwardForm({ ...inwardForm, variety: e.target.value })}
-                placeholder="Grade A / 4L / Bhagwa"
-                className="w-full border border-gray-300 rounded-lg px-2.5 py-2"
-              />
-            </div>
-            <div>
-              <label className="block font-semibold text-gray-700 mb-1">Received Date</label>
-              <input
-                type="date"
-                value={inwardForm.receivedDate}
-                onChange={(e) => setInwardForm({ ...inwardForm, receivedDate: e.target.value })}
-                className="w-full border border-gray-300 rounded-lg px-2.5 py-2"
-              />
-            </div>
-            <div>
-              <label className="block font-semibold text-gray-700 mb-1">Total Received Boxes *</label>
-              <input
-                type="number"
-                step="0.01"
-                min="0.01"
-                required
-                value={inwardForm.boxes}
-                onChange={(e) => setInwardForm({ ...inwardForm, boxes: e.target.value, acceptedBoxes: inwardForm.acceptedBoxes || e.target.value })}
-                className="w-full border border-gray-300 rounded-lg px-2.5 py-2"
-              />
-            </div>
-            <div>
-              <label className="block font-semibold text-gray-700 mb-1">Accepted Quantity (Boxes) *</label>
-              <input
-                type="number"
-                step="0.01"
-                min="0"
-                required
-                value={inwardForm.acceptedBoxes}
-                onChange={(e) => setInwardForm({ ...inwardForm, acceptedBoxes: e.target.value })}
-                className="w-full border border-gray-300 rounded-lg px-2.5 py-2"
-              />
-            </div>
-            <div>
-              <label className="block font-semibold text-gray-700 mb-1">Damaged Quantity (Boxes)</label>
-              <input
-                type="number"
-                step="0.01"
-                min="0"
-                value={inwardForm.damagedBoxes}
-                onChange={(e) => setInwardForm({ ...inwardForm, damagedBoxes: e.target.value })}
-                className="w-full border border-gray-300 rounded-lg px-2.5 py-2"
-              />
-            </div>
-            <div>
-              <label className="block font-semibold text-gray-700 mb-1">Gross Weight (Kg)</label>
-              <input
-                type="number"
-                step="0.01"
-                value={inwardForm.grossWeightKg}
-                onChange={(e) => setInwardForm({ ...inwardForm, grossWeightKg: e.target.value })}
-                className="w-full border border-gray-300 rounded-lg px-2.5 py-2"
-              />
-            </div>
-            <div>
-              <label className="block font-semibold text-gray-700 mb-1">Net Weight (Kg)</label>
-              <input
-                type="number"
-                step="0.01"
-                value={inwardForm.netWeightKg}
-                onChange={(e) => setInwardForm({ ...inwardForm, netWeightKg: e.target.value })}
-                className="w-full border border-gray-300 rounded-lg px-2.5 py-2"
-              />
-            </div>
-            <div>
-              <label className="block font-semibold text-gray-700 mb-1">Unique Receipt / GRN Ref</label>
-              <input
-                value={inwardForm.receiptRef}
-                onChange={(e) => setInwardForm({ ...inwardForm, receiptRef: e.target.value })}
-                placeholder="Prevents duplicate PO receipt"
-                className="w-full border border-gray-300 rounded-lg px-2.5 py-2"
-              />
-            </div>
-            <div>
-              <label className="block font-semibold text-gray-700 mb-1">Vehicle / Consignment Ref</label>
-              <input
-                value={inwardForm.vehicleNumber}
-                onChange={(e) => setInwardForm({ ...inwardForm, vehicleNumber: e.target.value })}
-                placeholder="e.g. JK 02CU 2177"
-                className="w-full border border-gray-300 rounded-lg px-2.5 py-2"
-              />
-            </div>
-            <div>
-              <label className="block font-semibold text-gray-700 mb-1">Photo / Weighing Slip</label>
-              <input
-                type="file"
-                accept="image/*,.pdf"
-                onChange={(e) => setInwardPhoto(e.target.files?.[0] || null)}
-                className="w-full border border-gray-300 rounded-lg px-2 py-1.5 bg-white"
-              />
-            </div>
-            <div>
-              <label className="block font-semibold text-gray-700 mb-1">Notes</label>
-              <input
-                value={inwardForm.notes}
-                onChange={(e) => setInwardForm({ ...inwardForm, notes: e.target.value })}
-                className="w-full border border-gray-300 rounded-lg px-2.5 py-2"
-              />
-            </div>
-          </div>
-          <div className="flex justify-end pt-2">
-            <button type="submit" disabled={submitting} className="px-5 py-2 rounded-lg bg-[#064D2B] hover:bg-[#087A3E] text-white font-bold cursor-pointer disabled:opacity-50">
-              {submitting ? 'Submitting...' : 'Submit Stock Inward for Approval'}
-            </button>
-          </div>
-        </form>
-      )}
+      {/* 2. STOCK INWARD (ADMIN ONLY — LOAD DETAILS ENTRY & CUT TRACKER) */}
+      {section === 'Stock Inward' && isAdmin && (() => {
+        const inwardTracker = refs?.inwardLoads || overview?.inwardLoads || { loads: [], summary: {} };
+        const allLoads: any[] = inwardTracker.loads || [];
+        const filteredLoads = allLoads.filter((l) =>
+          loadTrackerFilter === 'ALL'
+            ? true
+            : loadTrackerFilter === 'COMPLETED'
+            ? l.loadStatus === 'COMPLETED'
+            : l.loadStatus !== 'COMPLETED'
+        );
 
-      {/* 3. STOCK OUTWARD (MULTI-BUYER MANUAL ENTRY) */}
-      {section === 'Stock Outward' && (
-        <form onSubmit={handleSubmitOutward} className="bg-white border border-gray-200 rounded-xl p-5 space-y-4 text-xs">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-gray-200 pb-2">
-            <div>
-              <h2 className="text-base font-bold text-gray-900">Record Stock Outward / Dispatch</h2>
-              <p className="text-[11px] text-gray-500 mt-0.5">
-                Enter Buyer / Receiver manually and tap <strong>+ Add Another Buyer</strong> to add multiple takers in the same dispatch.
-              </p>
-            </div>
-            <div className="flex items-center gap-2">
-              <span className="px-3 py-1 rounded-full bg-slate-100 border border-slate-200 text-slate-800 font-bold">
-                {outwardRows.length} Buyer {outwardRows.length === 1 ? 'Entry' : 'Entries'} · Total: {fmtNum(outwardRows.reduce((s, r) => s + Number(r.actualBoxes || 0), 0))} Boxes
-              </span>
-            </div>
-          </div>
-
-          <div className="space-y-4">
-            {outwardRows.map((row, idx) => {
-              const availForRow = lookupAvailableBoxes(row.warehouseId, row.fruitName, row.variety);
-              return (
-                <div key={row.id} className="border border-gray-200 rounded-xl p-4 bg-gray-50/50 space-y-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-gray-200 pb-2">
-                    <span className="font-extrabold text-[#064D2B] text-xs uppercase tracking-wide">
-                      Buyer / Dispatch Entry #{idx + 1}
-                    </span>
-                    <div className="flex items-center gap-2">
-                      {row.warehouseId && row.fruitName && (
-                        <span className="px-2.5 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-[#064D2B] font-bold text-[11px]">
-                          Available Balance: {fmtNum(availForRow)} Boxes
-                        </span>
-                      )}
-                      {outwardRows.length > 1 && (
-                        <button
-                          type="button"
-                          onClick={() => removeOutwardRow(row.id)}
-                          className="px-2 py-0.5 rounded border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 font-bold text-[11px] cursor-pointer"
-                        >
-                          Remove
-                        </button>
-                      )}
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                    <div>
-                      <label className="block font-semibold text-gray-700 mb-1">Sales Order / Dispatch Ref</label>
-                      <input
-                        value={row.salesOrderRef}
-                        onChange={(e) => updateOutwardRow(row.id, 'salesOrderRef', e.target.value)}
-                        placeholder="e.g. INV-2026-014 (optional)"
-                        className="w-full border border-gray-300 rounded-lg px-2.5 py-2 bg-white"
-                      />
-                    </div>
-                    <div>
-                      <label className="block font-semibold text-gray-700 mb-1">Buyer / Receiver Name *</label>
-                      <input
-                        required
-                        value={row.customerName}
-                        onChange={(e) => updateOutwardRow(row.id, 'customerName', e.target.value)}
-                        placeholder="Type buyer / taker name manually"
-                        className="w-full border border-gray-300 rounded-lg px-2.5 py-2 bg-white font-semibold"
-                      />
-                    </div>
-                    <div>
-                      <label className="block font-semibold text-gray-700 mb-1">Warehouse *</label>
-                      <select
-                        required
-                        value={row.warehouseId}
-                        onChange={(e) => updateOutwardRow(row.id, 'warehouseId', e.target.value)}
-                        className="w-full border border-gray-300 rounded-lg px-2.5 py-2 bg-white"
-                      >
-                        {(refs?.warehouses || []).map((w: any) => (
-                          <option key={w.id} value={w.id}>{w.name}</option>
-                        ))}
-                      </select>
-                    </div>
-                    <div>
-                      <label className="block font-semibold text-gray-700 mb-1">Fruit Name *</label>
-                      <input
-                        required
-                        value={row.fruitName}
-                        onChange={(e) => updateOutwardRow(row.id, 'fruitName', e.target.value)}
-                        placeholder="e.g. Kashmir Apples"
-                        className="w-full border border-gray-300 rounded-lg px-2.5 py-2 bg-white"
-                      />
-                    </div>
-                    <div>
-                      <label className="block font-semibold text-gray-700 mb-1">Variety</label>
-                      <input
-                        value={row.variety}
-                        onChange={(e) => updateOutwardRow(row.id, 'variety', e.target.value)}
-                        className="w-full border border-gray-300 rounded-lg px-2.5 py-2 bg-white"
-                      />
-                    </div>
-                    <div>
-                      <label className="block font-semibold text-gray-700 mb-1">Requested Boxes</label>
-                      <input
-                        type="number"
-                        step="0.01"
-                        value={row.requestedBoxes}
-                        onChange={(e) => updateOutwardRow(row.id, 'requestedBoxes', e.target.value)}
-                        className="w-full border border-gray-300 rounded-lg px-2.5 py-2 bg-white"
-                      />
-                    </div>
-                    <div>
-                      <label className="block font-semibold text-gray-700 mb-1">Actual Boxes Dispatched *</label>
-                      <input
-                        type="number"
-                        step="0.01"
-                        min="0.01"
-                        required
-                        value={row.actualBoxes}
-                        onChange={(e) => updateOutwardRow(row.id, 'actualBoxes', e.target.value)}
-                        className="w-full border border-gray-300 rounded-lg px-2.5 py-2 bg-white"
-                      />
-                    </div>
-                    <div>
-                      <label className="block font-semibold text-gray-700 mb-1">Weight (Kg)</label>
-                      <input
-                        type="number"
-                        step="0.01"
-                        value={row.weightKg}
-                        onChange={(e) => updateOutwardRow(row.id, 'weightKg', e.target.value)}
-                        className="w-full border border-gray-300 rounded-lg px-2.5 py-2 bg-white"
-                      />
-                    </div>
-                    <div>
-                      <label className="block font-semibold text-gray-700 mb-1">Dispatch Date</label>
-                      <input
-                        type="date"
-                        value={row.dispatchDate}
-                        onChange={(e) => updateOutwardRow(row.id, 'dispatchDate', e.target.value)}
-                        className="w-full border border-gray-300 rounded-lg px-2.5 py-2 bg-white"
-                      />
-                    </div>
-                    <div>
-                      <label className="block font-semibold text-gray-700 mb-1">Vehicle Ref</label>
-                      <input
-                        value={row.vehicleNumber}
-                        onChange={(e) => updateOutwardRow(row.id, 'vehicleNumber', e.target.value)}
-                        className="w-full border border-gray-300 rounded-lg px-2.5 py-2 bg-white"
-                      />
-                    </div>
-                    <div className="sm:col-span-2">
-                      <label className="block font-semibold text-gray-700 mb-1">Notes</label>
-                      <input
-                        value={row.notes}
-                        onChange={(e) => updateOutwardRow(row.id, 'notes', e.target.value)}
-                        className="w-full border border-gray-300 rounded-lg px-2.5 py-2 bg-white"
-                      />
-                    </div>
-                  </div>
+        return (
+          <div className="space-y-5">
+            <form onSubmit={handleSubmitInward} className="bg-white border border-gray-200 rounded-xl p-5 space-y-4 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-gray-200 pb-2">
+                <div>
+                  <h2 className="text-base font-bold text-gray-900">Add Load / Stock Inward (Admin Entry)</h2>
+                  <p className="text-[11px] text-gray-500 mt-0.5">
+                    Loads entered by Admin go live immediately so Employees can cut boxes through Sales / Stock Outward.
+                  </p>
                 </div>
-              );
-            })}
-          </div>
+                <span className="px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-[#064D2B] font-bold text-[11px]">
+                  Admin Only · Goes Live Immediately
+                </span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block font-semibold text-gray-700 mb-1">Purchase Order Reference</label>
+                  <select
+                    value={inwardForm.purchaseOrderId}
+                    onChange={(e) => {
+                      const po = (refs?.purchaseOrders || []).find((p: any) => p.id === e.target.value);
+                      setInwardForm({
+                        ...inwardForm,
+                        purchaseOrderId: e.target.value,
+                        vendorName: po ? po.vendorName : inwardForm.vendorName,
+                        fruitName: po?.items?.[0]?.fruitName || inwardForm.fruitName,
+                        variety: po?.items?.[0]?.variety || inwardForm.variety,
+                        vehicleNumber: po?.vehicleNumber || inwardForm.vehicleNumber,
+                      });
+                    }}
+                    className="w-full border border-gray-300 rounded-lg px-2.5 py-2 bg-white"
+                  >
+                    <option value="">-- Optional PO Reference --</option>
+                    {(refs?.purchaseOrders || []).map((po: any) => (
+                      <option key={po.id} value={po.id}>
+                        {po.poNumber} · {po.vendorName} (Rec&apos;d: {po.alreadySubmittedInwardBoxes} boxes)
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-semibold text-gray-700 mb-1">Vendor Name</label>
+                  <input
+                    value={inwardForm.vendorName}
+                    onChange={(e) => setInwardForm({ ...inwardForm, vendorName: e.target.value })}
+                    placeholder="Supplier / Vendor Name"
+                    className="w-full border border-gray-300 rounded-lg px-2.5 py-2"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-gray-700 mb-1">Warehouse / Hub *</label>
+                  <select
+                    required
+                    value={inwardForm.warehouseId}
+                    onChange={(e) => setInwardForm({ ...inwardForm, warehouseId: e.target.value })}
+                    className="w-full border border-gray-300 rounded-lg px-2.5 py-2 bg-white"
+                  >
+                    {(refs?.warehouses || []).map((w: any) => (
+                      <option key={w.id} value={w.id}>{w.name} ({w.code})</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-semibold text-gray-700 mb-1">Fruit Name *</label>
+                  <input
+                    required
+                    value={inwardForm.fruitName}
+                    onChange={(e) => setInwardForm({ ...inwardForm, fruitName: e.target.value })}
+                    placeholder="e.g. Kashmir Apples, Pomegranate"
+                    className="w-full border border-gray-300 rounded-lg px-2.5 py-2"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-gray-700 mb-1">Variety / Grade</label>
+                  <input
+                    value={inwardForm.variety}
+                    onChange={(e) => setInwardForm({ ...inwardForm, variety: e.target.value })}
+                    placeholder="Grade A / 4L / Bhagwa"
+                    className="w-full border border-gray-300 rounded-lg px-2.5 py-2"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-gray-700 mb-1">Received Date</label>
+                  <input
+                    type="date"
+                    value={inwardForm.receivedDate}
+                    onChange={(e) => setInwardForm({ ...inwardForm, receivedDate: e.target.value })}
+                    className="w-full border border-gray-300 rounded-lg px-2.5 py-2"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-gray-700 mb-1">Total Received Boxes *</label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0.01"
+                    required
+                    value={inwardForm.boxes}
+                    onChange={(e) => setInwardForm({ ...inwardForm, boxes: e.target.value, acceptedBoxes: inwardForm.acceptedBoxes || e.target.value })}
+                    className="w-full border border-gray-300 rounded-lg px-2.5 py-2"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-gray-700 mb-1">Accepted Quantity (Boxes) *</label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    required
+                    value={inwardForm.acceptedBoxes}
+                    onChange={(e) => setInwardForm({ ...inwardForm, acceptedBoxes: e.target.value })}
+                    className="w-full border border-gray-300 rounded-lg px-2.5 py-2"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-gray-700 mb-1">Damaged Quantity (Boxes)</label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    value={inwardForm.damagedBoxes}
+                    onChange={(e) => setInwardForm({ ...inwardForm, damagedBoxes: e.target.value })}
+                    className="w-full border border-gray-300 rounded-lg px-2.5 py-2"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-gray-700 mb-1">Gross Weight (Kg)</label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    value={inwardForm.grossWeightKg}
+                    onChange={(e) => setInwardForm({ ...inwardForm, grossWeightKg: e.target.value })}
+                    className="w-full border border-gray-300 rounded-lg px-2.5 py-2"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-gray-700 mb-1">Net Weight (Kg)</label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    value={inwardForm.netWeightKg}
+                    onChange={(e) => setInwardForm({ ...inwardForm, netWeightKg: e.target.value })}
+                    className="w-full border border-gray-300 rounded-lg px-2.5 py-2"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-gray-700 mb-1">Unique Receipt / GRN Ref</label>
+                  <input
+                    value={inwardForm.receiptRef}
+                    onChange={(e) => setInwardForm({ ...inwardForm, receiptRef: e.target.value })}
+                    placeholder="Prevents duplicate PO receipt"
+                    className="w-full border border-gray-300 rounded-lg px-2.5 py-2"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-gray-700 mb-1">Vehicle / Consignment Ref</label>
+                  <input
+                    value={inwardForm.vehicleNumber}
+                    onChange={(e) => setInwardForm({ ...inwardForm, vehicleNumber: e.target.value })}
+                    placeholder="e.g. JK 02CU 2177"
+                    className="w-full border border-gray-300 rounded-lg px-2.5 py-2"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-gray-700 mb-1">Photo / Weighing Slip</label>
+                  <input
+                    type="file"
+                    accept="image/*,.pdf"
+                    onChange={(e) => setInwardPhoto(e.target.files?.[0] || null)}
+                    className="w-full border border-gray-300 rounded-lg px-2 py-1.5 bg-white"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-gray-700 mb-1">Notes</label>
+                  <input
+                    value={inwardForm.notes}
+                    onChange={(e) => setInwardForm({ ...inwardForm, notes: e.target.value })}
+                    className="w-full border border-gray-300 rounded-lg px-2.5 py-2"
+                  />
+                </div>
+              </div>
+              <div className="flex justify-end pt-2">
+                <button type="submit" disabled={submitting} className="px-5 py-2.5 rounded-lg bg-[#064D2B] hover:bg-[#087A3E] text-white font-bold cursor-pointer disabled:opacity-50">
+                  {submitting ? 'Saving Load...' : 'Add Load & Make Stock Live'}
+                </button>
+              </div>
+            </form>
 
-          <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-gray-100">
-            <button
-              type="button"
-              onClick={addAnotherOutwardRow}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg border-2 border-dashed border-[#064D2B] bg-emerald-50/70 hover:bg-emerald-100 text-[#064D2B] font-extrabold cursor-pointer"
-            >
-              <Plus size={15} /> Add Another Buyer / Entry
-            </button>
-            <button type="submit" disabled={submitting} className="px-5 py-2 rounded-lg bg-[#064D2B] hover:bg-[#087A3E] text-white font-bold cursor-pointer disabled:opacity-50">
-              {submitting
-                ? 'Submitting...'
-                : outwardRows.length === 1
-                ? 'Submit Stock Outward'
-                : `Submit All ${outwardRows.length} Stock Outwards`}
-            </button>
+            {/* Admin View: Live Inward Loads Cutting Status -> Completed */}
+            <div className="bg-white border border-gray-200 rounded-xl overflow-hidden text-xs">
+              <div className="px-4 py-3 border-b border-gray-100 flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-bold text-gray-900">Inward Loads &amp; Employee Sales Cut Status</h3>
+                  <p className="text-[11px] text-gray-500">
+                    Active: <strong>{inwardTracker.summary?.activeLoadsCount || 0}</strong> · Completed (0 Left): <strong>{inwardTracker.summary?.completedLoadsCount || 0}</strong> · Remaining: <strong>{fmtNum(inwardTracker.summary?.totalRemainingBoxes)} Boxes</strong>
+                  </p>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  {(['ALL', 'ACTIVE', 'COMPLETED'] as const).map((tab) => (
+                    <button
+                      key={tab}
+                      type="button"
+                      onClick={() => setLoadTrackerFilter(tab)}
+                      className={`px-2.5 py-1 rounded-full font-bold text-[11px] cursor-pointer ${
+                        loadTrackerFilter === tab
+                          ? 'bg-[#064D2B] text-white'
+                          : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
+                      }`}
+                    >
+                      {tab === 'ALL' ? `All (${allLoads.length})` : tab === 'ACTIVE' ? 'Active / Cutting' : 'Completed'}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-xs text-left">
+                  <thead className="bg-gray-50 text-gray-600 font-semibold border-b border-gray-200">
+                    <tr>
+                      <th className="px-3 py-2.5">Load # &amp; Date</th>
+                      <th className="px-3 py-2.5">Hub · Fruit &amp; Vendor</th>
+                      <th className="px-3 py-2.5 text-right">Inward Boxes</th>
+                      <th className="px-3 py-2.5 text-right">Cut / Sold</th>
+                      <th className="px-3 py-2.5 text-right">Remaining</th>
+                      <th className="px-3 py-2.5">Progress &amp; Status</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-gray-100">
+                    {filteredLoads.length === 0 ? (
+                      <tr><td colSpan={6} className="px-4 py-6 text-center text-gray-400">No inward loads recorded yet.</td></tr>
+                    ) : (
+                      filteredLoads.map((l: any) => {
+                        const isExpanded = expandedLoadId === l.id;
+                        return (
+                          <React.Fragment key={l.id}>
+                            <tr
+                              onClick={() => setExpandedLoadId(isExpanded ? null : l.id)}
+                              className="hover:bg-gray-50 cursor-pointer"
+                            >
+                              <td className="px-3 py-2.5">
+                                <div className="font-mono font-bold text-[#064D2B]">{l.transactionNumber}</div>
+                                <div className="text-[10px] text-gray-500">{new Date(l.receivedDate).toLocaleDateString('en-IN')}</div>
+                              </td>
+                              <td className="px-3 py-2.5">
+                                <div className="font-bold text-gray-900">{l.fruitName} ({l.variety})</div>
+                                <div className="text-[10px] text-gray-500">
+                                  {l.warehouseName}{l.vendorName ? ` · ${l.vendorName}` : ''}{l.vehicleNumber ? ` · Truck: ${l.vehicleNumber}` : ''}
+                                </div>
+                              </td>
+                              <td className="px-3 py-2.5 text-right font-bold">{fmtNum(l.totalBoxes)}</td>
+                              <td className="px-3 py-2.5 text-right font-bold text-blue-800">
+                                -{fmtNum(l.soldBoxes)}
+                                {l.totalSalesAmount > 0 && <div className="text-[10px] text-[#064D2B]">₹{fmtNum(l.totalSalesAmount)}</div>}
+                              </td>
+                              <td className="px-3 py-2.5 text-right font-extrabold text-[#064D2B]">{fmtNum(l.remainingBoxes)}</td>
+                              <td className="px-3 py-2.5 min-w-[150px]">
+                                <div className="flex items-center justify-between gap-2 mb-1">
+                                  <span className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold ${
+                                    l.loadStatus === 'COMPLETED'
+                                      ? 'bg-emerald-100 text-emerald-900 border border-emerald-300'
+                                      : l.loadStatus === 'CUTTING'
+                                      ? 'bg-amber-100 text-amber-900 border border-amber-300'
+                                      : 'bg-blue-50 text-blue-800 border border-blue-200'
+                                  }`}>
+                                    {l.loadStatus === 'COMPLETED' ? 'COMPLETED (0 LEFT)' : l.loadStatus === 'CUTTING' ? 'CUTTING LIVE' : 'LIVE / OPEN'}
+                                  </span>
+                                  <span className="text-[10px] font-bold text-gray-600">{l.progressPct}%</span>
+                                </div>
+                                <div className="w-full h-1.5 bg-gray-100 rounded-full overflow-hidden">
+                                  <div
+                                    className={`h-full rounded-full ${l.loadStatus === 'COMPLETED' ? 'bg-emerald-600' : 'bg-[#064D2B]'}`}
+                                    style={{ width: `${l.progressPct}%` }}
+                                  />
+                                </div>
+                              </td>
+                            </tr>
+                            {isExpanded && (
+                              <tr className="bg-emerald-50/30">
+                                <td colSpan={6} className="px-4 py-2.5">
+                                  <div className="text-[11px] font-bold text-gray-700 mb-1">
+                                    Buyers Cut From Load {l.transactionNumber} ({l.buyersCount || 0}):
+                                  </div>
+                                  {(l.buyers || []).length === 0 ? (
+                                    <span className="text-[11px] text-gray-400">No sales cut from this load yet.</span>
+                                  ) : (
+                                    <div className="flex flex-wrap gap-2">
+                                      {(l.buyers || []).map((b: any, bi: number) => (
+                                        <span key={`${l.id}-b-${bi}`} className="px-2.5 py-1 rounded-lg bg-white border border-gray-200 text-[11px]">
+                                          <strong>{b.buyerName}</strong> ({fmtNum(b.boxes)} boxes{b.saleAmount ? ` · ₹${fmtNum(b.saleAmount)}` : ''}) — <span className="text-gray-500">by {b.employeeName}</span>
+                                        </span>
+                                      ))}
+                                    </div>
+                                  )}
+                                </td>
+                              </tr>
+                            )}
+                          </React.Fragment>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
           </div>
-        </form>
-      )}
+        );
+      })()}
+
+      {/* 3. SALES / STOCK OUTWARD (PURE MANUAL BUYER ENTRY + LIVE INWARD CUT PROGRESS) */}
+      {section === 'Stock Outward' && (() => {
+        const inwardTracker = refs?.inwardLoads || overview?.inwardLoads || { loads: [], summary: {} };
+        const allLoads: any[] = inwardTracker.loads || [];
+        const filteredLoads = allLoads.filter((l) =>
+          loadTrackerFilter === 'ALL'
+            ? true
+            : loadTrackerFilter === 'COMPLETED'
+            ? l.loadStatus === 'COMPLETED'
+            : l.loadStatus !== 'COMPLETED'
+        );
+        const totalOutBoxes = outwardRows.reduce((s, r) => s + Number(r.actualBoxes || 0), 0);
+        const totalOutAmt = outwardRows.reduce((s, r) => s + Number(r.saleAmount || 0), 0);
+
+        return (
+          <div className="space-y-5">
+            {/* Live Inward Loads Tracker showing remaining vs cut vs Completed (Read-only status, zero input suggestions) */}
+            <div className="bg-white border border-gray-200 rounded-xl p-4 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                <div>
+                  <h3 className="text-sm font-bold text-gray-900">Inward Load Stock Status (Cut Live as You Enter Sales)</h3>
+                  <p className="text-[11px] text-gray-500">
+                    Active Loads: <strong>{inwardTracker.summary?.activeLoadsCount || 0}</strong> · Completed: <strong>{inwardTracker.summary?.completedLoadsCount || 0}</strong> · Total Remaining: <strong>{fmtNum(inwardTracker.summary?.totalRemainingBoxes)} Boxes</strong>
+                  </p>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  {(['ALL', 'ACTIVE', 'COMPLETED'] as const).map((tab) => (
+                    <button
+                      key={tab}
+                      type="button"
+                      onClick={() => setLoadTrackerFilter(tab)}
+                      className={`px-2.5 py-1 rounded-full font-bold text-[11px] cursor-pointer ${
+                        loadTrackerFilter === tab
+                          ? 'bg-[#064D2B] text-white'
+                          : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
+                      }`}
+                    >
+                      {tab === 'ALL' ? `All (${allLoads.length})` : tab === 'ACTIVE' ? 'Open / Cutting' : 'Completed'}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              {filteredLoads.length === 0 ? (
+                <p className="text-center text-gray-400 py-3">No inward loads available in this filter.</p>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5 max-h-60 overflow-y-auto pr-1">
+                  {filteredLoads.map((l: any) => (
+                    <div
+                      key={l.id}
+                      className={`border rounded-lg p-3 ${
+                        l.loadStatus === 'COMPLETED'
+                          ? 'bg-emerald-50/40 border-emerald-200'
+                          : 'bg-gray-50/60 border-gray-200'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-mono font-bold text-[#064D2B] text-[11px]">{l.transactionNumber}</span>
+                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold ${
+                          l.loadStatus === 'COMPLETED'
+                            ? 'bg-emerald-600 text-white'
+                            : l.loadStatus === 'CUTTING'
+                            ? 'bg-amber-100 text-amber-900 border border-amber-300'
+                            : 'bg-blue-50 text-blue-800 border border-blue-200'
+                        }`}>
+                          {l.loadStatus === 'COMPLETED' ? 'COMPLETED' : `${fmtNum(l.remainingBoxes)} LEFT`}
+                        </span>
+                      </div>
+                      <div className="font-bold text-gray-900 mt-1">
+                        {l.fruitName} ({l.variety})
+                      </div>
+                      <div className="text-[10px] text-gray-500 truncate">
+                        {l.warehouseName}{l.vehicleNumber ? ` · ${l.vehicleNumber}` : ''}
+                      </div>
+                      <div className="mt-2 flex items-center justify-between text-[11px] font-semibold">
+                        <span className="text-gray-600">In: {fmtNum(l.totalBoxes)}</span>
+                        <span className="text-blue-800">Cut: {fmtNum(l.soldBoxes)}</span>
+                        <span className="text-[#064D2B] font-extrabold">Left: {fmtNum(l.remainingBoxes)}</span>
+                      </div>
+                      <div className="w-full h-1.5 bg-gray-200 rounded-full overflow-hidden mt-1">
+                        <div
+                          className={`h-full rounded-full ${l.loadStatus === 'COMPLETED' ? 'bg-emerald-600' : 'bg-[#064D2B]'}`}
+                          style={{ width: `${l.progressPct}%` }}
+                        />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <form onSubmit={handleSubmitOutward} autoComplete="off" className="bg-white border border-gray-200 rounded-xl p-5 space-y-4 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-gray-200 pb-2.5">
+                <div>
+                  <h2 className="text-base font-bold text-gray-900">Record Daily Sales &amp; Stock Outward</h2>
+                  <p className="text-[11px] text-gray-500 mt-0.5">
+                    Pure manual entry — type Buyer name, Fruit &amp; Boxes sold. Stock automatically cuts from live Inward load.
+                  </p>
+                </div>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="px-3 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-[#064D2B] font-bold">
+                    {outwardRows.length} {outwardRows.length === 1 ? 'Sale' : 'Sales'} · {fmtNum(totalOutBoxes)} Boxes{totalOutAmt > 0 ? ` · ₹${fmtNum(totalOutAmt)}` : ''}
+                  </span>
+                </div>
+              </div>
+
+              <div className="space-y-4">
+                {outwardRows.map((row, idx) => {
+                  const availForRow = lookupTotalFruitAvailableBoxes(row.fruitName);
+                  return (
+                    <div key={row.id} className="border border-gray-200 rounded-xl p-4 bg-gray-50/50 space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-gray-200 pb-2">
+                        <span className="font-extrabold text-[#064D2B] text-xs uppercase tracking-wide">
+                          Sale / Buyer Entry #{idx + 1}
+                        </span>
+                        <div className="flex items-center gap-2">
+                          {row.fruitName.trim() && (
+                            <span className="px-2.5 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-[#064D2B] font-bold text-[11px]">
+                              Remaining Stock: {fmtNum(availForRow)} Boxes
+                            </span>
+                          )}
+                          {outwardRows.length > 1 && (
+                            <button
+                              type="button"
+                              onClick={() => removeOutwardRow(row.id)}
+                              className="px-2 py-0.5 rounded border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 font-bold text-[11px] cursor-pointer"
+                            >
+                              Remove
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                        <div>
+                          <label className="block font-semibold text-gray-700 mb-1">Buyer / Taker Name *</label>
+                          <input
+                            required
+                            autoComplete="off"
+                            value={row.customerName}
+                            onChange={(e) => updateOutwardRow(row.id, 'customerName', e.target.value)}
+                            placeholder="Type buyer name manually"
+                            className="w-full border border-gray-300 rounded-lg px-2.5 py-2 bg-white font-semibold"
+                          />
+                        </div>
+                        <div>
+                          <label className="block font-semibold text-gray-700 mb-1">Buyer Phone (Optional)</label>
+                          <input
+                            autoComplete="off"
+                            value={row.buyerPhone || ''}
+                            onChange={(e) => updateOutwardRow(row.id, 'buyerPhone', e.target.value)}
+                            placeholder="e.g. 9876543210"
+                            className="w-full border border-gray-300 rounded-lg px-2.5 py-2 bg-white"
+                          />
+                        </div>
+                        <div>
+                          <label className="block font-semibold text-gray-700 mb-1">Fruit Name *</label>
+                          <input
+                            required
+                            autoComplete="off"
+                            value={row.fruitName}
+                            onChange={(e) => updateOutwardRow(row.id, 'fruitName', e.target.value)}
+                            placeholder="Type fruit name manually"
+                            className="w-full border border-gray-300 rounded-lg px-2.5 py-2 bg-white"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                        <div>
+                          <label className="block font-semibold text-gray-700 mb-1">Boxes Sold / Dispatched *</label>
+                          <input
+                            type="number"
+                            step="0.01"
+                            min="0.01"
+                            required
+                            value={row.actualBoxes}
+                            onChange={(e) => updateOutwardRow(row.id, 'actualBoxes', e.target.value)}
+                            placeholder="No. of boxes"
+                            className="w-full border border-gray-300 rounded-lg px-2.5 py-2 bg-white font-bold"
+                          />
+                        </div>
+                        <div>
+                          <label className="block font-semibold text-gray-700 mb-1">Sale Rate (₹ / Box)</label>
+                          <input
+                            type="number"
+                            step="0.01"
+                            min="0"
+                            value={row.ratePerBox || ''}
+                            onChange={(e) => updateOutwardRow(row.id, 'ratePerBox', e.target.value)}
+                            placeholder="e.g. 1200"
+                            className="w-full border border-gray-300 rounded-lg px-2.5 py-2 bg-white"
+                          />
+                        </div>
+                        <div>
+                          <label className="block font-semibold text-gray-700 mb-1">Total Sale Amount (₹)</label>
+                          <input
+                            type="number"
+                            step="0.01"
+                            min="0"
+                            value={row.saleAmount || ''}
+                            onChange={(e) => updateOutwardRow(row.id, 'saleAmount', e.target.value)}
+                            placeholder="Auto or manual ₹"
+                            className="w-full border border-emerald-300 rounded-lg px-2.5 py-2 bg-emerald-50/40 font-bold text-[#064D2B]"
+                          />
+                        </div>
+                        <div>
+                          <label className="block font-semibold text-gray-700 mb-1">Payment Mode</label>
+                          <select
+                            value={row.paymentMode || 'CASH'}
+                            onChange={(e) => updateOutwardRow(row.id, 'paymentMode', e.target.value)}
+                            className="w-full border border-gray-300 rounded-lg px-2.5 py-2 bg-white"
+                          >
+                            <option value="CASH">Cash</option>
+                            <option value="UPI">UPI / PhonePe</option>
+                            <option value="BANK_TRANSFER">Bank Transfer</option>
+                            <option value="CREDIT_DUE">Credit / Buyer Due</option>
+                          </select>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-gray-100">
+                <button
+                  type="button"
+                  onClick={addAnotherOutwardRow}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg border-2 border-dashed border-[#064D2B] bg-emerald-50/70 hover:bg-emerald-100 text-[#064D2B] font-extrabold cursor-pointer"
+                >
+                  <Plus size={15} /> Add Another Buyer / Sale
+                </button>
+                <button type="submit" disabled={submitting} className="px-5 py-2.5 rounded-lg bg-[#064D2B] hover:bg-[#087A3E] text-white font-bold cursor-pointer disabled:opacity-50">
+                  {submitting
+                    ? 'Cutting Stock...'
+                    : outwardRows.length === 1
+                    ? 'Submit Sale & Cut Stock'
+                    : `Submit All ${outwardRows.length} Sales & Cut Stock`}
+                </button>
+              </div>
+            </form>
+
+            {/* Employee's Recent Sales Entries right below for instant visibility */}
+            <div className="bg-white border border-gray-200 rounded-xl overflow-hidden text-xs">
+              <div className="px-4 py-3 border-b border-gray-100 flex items-center justify-between">
+                <h3 className="text-sm font-bold text-gray-900">My Recent Sales &amp; Stock Outward Entries</h3>
+                <span className="text-[11px] text-gray-500">Entered by {user?.name}</span>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-xs text-left">
+                  <thead className="bg-gray-50 text-gray-600 font-semibold border-b border-gray-200">
+                    <tr>
+                      <th className="px-3 py-2.5">Txn # &amp; Date</th>
+                      <th className="px-3 py-2.5">Buyer / Taker</th>
+                      <th className="px-3 py-2.5">Fruit &amp; Warehouse</th>
+                      <th className="px-3 py-2.5 text-right">Boxes Sold</th>
+                      <th className="px-3 py-2.5 text-right">Sale Amount</th>
+                      <th className="px-3 py-2.5">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-gray-100">
+                    {myOutwardRecent.length === 0 ? (
+                      <tr><td colSpan={6} className="px-4 py-6 text-center text-gray-400">No sales / outward entries submitted by you yet.</td></tr>
+                    ) : (
+                      myOutwardRecent.map((t: any) => (
+                        <tr key={t.id} className="hover:bg-gray-50">
+                          <td className="px-3 py-2">
+                            <div className="font-mono font-bold text-[#064D2B]">{t.transactionNumber}</div>
+                            <div className="text-[10px] text-gray-500">{new Date(t.transactionDate || t.createdAt).toLocaleDateString('en-IN')}</div>
+                          </td>
+                          <td className="px-3 py-2">
+                            <div className="font-bold text-gray-900">{t.customerName || 'Walk-in Buyer'}</div>
+                            {t.buyerPhone && <div className="text-[10px] text-gray-500">{t.buyerPhone}</div>}
+                          </td>
+                          <td className="px-3 py-2">
+                            <div className="font-semibold">{t.fruitName} ({t.variety})</div>
+                            <div className="text-[10px] text-gray-500">{t.warehouseName}</div>
+                          </td>
+                          <td className="px-3 py-2 text-right font-bold">{fmtNum(t.boxes)}</td>
+                          <td className="px-3 py-2 text-right">
+                            {t.saleAmount ? (
+                              <>
+                                <div className="font-bold text-[#064D2B]">₹{fmtNum(t.saleAmount)}</div>
+                                <div className="text-[10px] text-gray-500">
+                                  {t.ratePerBox ? `₹${fmtNum(t.ratePerBox)}/box` : ''}{t.paymentMode ? ` · ${t.paymentMode}` : ''}
+                                </div>
+                              </>
+                            ) : (
+                              <span className="text-gray-400">-</span>
+                            )}
+                          </td>
+                          <td className="px-3 py-2"><StatusBadge status={t.status} /></td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* 4. STOCK AVAILABILITY */}
       {section === 'Stock Availability' && (
@@ -1528,147 +1851,322 @@ export const InventoryManagementPage: React.FC<InventoryManagementPageProps> = (
         </div>
       )}
 
-      {/* 10. ADMIN SUPERVISION */}
-      {section === 'Admin Supervision' && isAdminOrAcc && (
-        <div className="space-y-5">
-          <div className="bg-white border border-gray-200 rounded-xl p-4 grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 text-xs items-end">
-            <input placeholder="Search Txn#, employee, fruit..." value={adminFilter.search} onChange={(e) => setAdminFilter({ ...adminFilter, search: e.target.value })} className="border border-gray-300 rounded-lg px-2.5 py-1.5" />
-            <select value={adminFilter.employeeId} onChange={(e) => setAdminFilter({ ...adminFilter, employeeId: e.target.value })} className="border border-gray-300 rounded-lg px-2.5 py-1.5 bg-white">
-              <option value="ALL">All Employees</option>
-              {(adminData?.employees || []).map((emp: any) => (
-                <option key={emp.id} value={emp.id}>{emp.fullName} ({emp.employeeId})</option>
-              ))}
-            </select>
-            <select value={adminFilter.warehouseId} onChange={(e) => setAdminFilter({ ...adminFilter, warehouseId: e.target.value })} className="border border-gray-300 rounded-lg px-2.5 py-1.5 bg-white">
-              <option value="ALL">All Warehouses</option>
-              {(adminData?.warehouses || []).map((w: any) => (
-                <option key={w.id} value={w.id}>{w.name}</option>
-              ))}
-            </select>
-            <select value={adminFilter.type} onChange={(e) => setAdminFilter({ ...adminFilter, type: e.target.value })} className="border border-gray-300 rounded-lg px-2.5 py-1.5 bg-white">
-              <option value="ALL">All Types</option>
-              <option value="INWARD">Inward</option>
-              <option value="OUTWARD">Outward</option>
-              <option value="VERIFICATION">Verification</option>
-              <option value="QC">QC</option>
-              <option value="TRANSFER">Transfer</option>
-              <option value="DAMAGE">Damage</option>
-            </select>
-            <select value={adminFilter.status} onChange={(e) => setAdminFilter({ ...adminFilter, status: e.target.value })} className="border border-gray-300 rounded-lg px-2.5 py-1.5 bg-white">
-              <option value="ALL">All Statuses</option>
-              <option value="PENDING_APPROVAL">Pending Approval</option>
-              <option value="APPROVED">Approved</option>
-              <option value="DISPATCHED">Dispatched</option>
-              <option value="COMPLETED">Completed</option>
-              <option value="REJECTED">Rejected</option>
-            </select>
-            <input type="date" value={adminFilter.fromDate} onChange={(e) => setAdminFilter({ ...adminFilter, fromDate: e.target.value })} className="border border-gray-300 rounded-lg px-2.5 py-1.5" />
-          </div>
+      {/* 10. ADMIN SUPERVISION (ALL EMPLOYEES' SALES & INVENTORY OPERATIONS) */}
+      {section === 'Admin Supervision' && isAdminOrAcc && (() => {
+        const totals = adminData?.operationsTotals || {
+          totalOps: (adminData?.transactions || []).length,
+          totalInwardBoxes: 0,
+          totalOutwardBoxes: 0,
+          totalSalesAmount: 0,
+          pendingApprovals: 0,
+          totalAvailableBoxes: 0,
+        };
+        const selectedEmpLabel = adminFilter.employeeId !== 'ALL'
+          ? (adminData?.employees || []).find((e: any) => e.id === adminFilter.employeeId)?.fullName || 'Filtered Employee'
+          : null;
 
-          <div className="bg-white border border-gray-200 rounded-xl overflow-hidden">
-            <div className="overflow-x-auto">
-              <table className="w-full text-xs text-left">
-                <thead className="bg-[#064D2B] text-white font-semibold">
-                  <tr>
-                    <th className="px-3 py-3">Txn # &amp; Type</th>
-                    <th className="px-3 py-3">Employee Name &amp; ID</th>
-                    <th className="px-3 py-3">Warehouse</th>
-                    <th className="px-3 py-3">Fruit &amp; Details</th>
-                    <th className="px-3 py-3 text-right">Qty / Diff</th>
-                    <th className="px-3 py-3">Status</th>
-                    {isAdmin && <th className="px-3 py-3 text-center">Approve / Reject</th>}
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-gray-100">
-                  {(adminData?.transactions || []).length === 0 ? (
-                    <tr><td colSpan={isAdmin ? 7 : 6} className="px-4 py-8 text-center text-gray-400">No inventory submissions match current filters.</td></tr>
-                  ) : (
-                    (adminData?.transactions || []).map((t: any) => (
-                      <tr key={t.id} className="hover:bg-gray-50">
-                        <td className="px-3 py-2.5">
-                          <div className="font-mono font-bold text-[#064D2B]">{t.transactionNumber}</div>
-                          <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-800 text-[10px] font-bold">{t.transactionType}</span>
-                        </td>
-                        <td className="px-3 py-2.5">
-                          <div className="font-bold text-gray-900">{t.createdByName}</div>
-                          <div className="text-[10px] font-mono text-gray-500">{t.createdByEmpCode || 'STAFF'}</div>
-                        </td>
-                        <td className="px-3 py-2.5">{t.warehouseName}{t.destinationWarehouseName ? ` → ${t.destinationWarehouseName}` : ''}</td>
-                        <td className="px-3 py-2.5">
-                          <div className="font-semibold">{t.fruitName} ({t.variety})</div>
-                          <div className="text-[10px] text-gray-500">
-                            {t.purchaseOrderNumber ? `PO: ${t.purchaseOrderNumber} ` : ''}
-                            {t.qcStatus ? `QC: ${t.qcStatus} ` : ''}
-                            {t.reason || t.notes || ''}
-                          </div>
-                        </td>
-                        <td className="px-3 py-2.5 text-right font-bold">
-                          {t.transactionType === 'VERIFICATION'
-                            ? `Sys ${t.systemBoxes} / Phys ${t.physicalBoxes} (${t.discrepancyBoxes >= 0 ? '+' : ''}${t.discrepancyBoxes})`
-                            : `${fmtNum(t.boxes)} boxes`}
-                        </td>
-                        <td className="px-3 py-2.5"><StatusBadge status={t.status} /></td>
-                        {isAdmin && (
-                          <td className="px-3 py-2.5 text-center whitespace-nowrap space-x-1">
-                            {t.status === 'PENDING_APPROVAL' ? (
-                              <>
-                                <button
-                                  type="button"
-                                  onClick={() => handleApproveTxn(t.id)}
-                                  className="px-2.5 py-1 rounded bg-[#064D2B] hover:bg-[#087A3E] text-white font-bold text-[11px] inline-flex items-center gap-1 cursor-pointer"
-                                >
-                                  <CheckCircle2 size={11} /> Approve
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => { setRejectModalTxn(t); setRejectReason(''); }}
-                                  className="px-2.5 py-1 rounded bg-rose-50 hover:bg-rose-100 text-rose-800 border border-rose-300 font-bold text-[11px] inline-flex items-center gap-1 cursor-pointer"
-                                >
-                                  <XCircle size={11} /> Reject
-                                </button>
-                              </>
-                            ) : (
-                              <span className="text-[10px] text-gray-500">{t.approvedByName || 'Processed'}</span>
-                            )}
-                          </td>
-                        )}
-                      </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
+        return (
+          <div className="space-y-5">
+            {/* Top Operations Summary KPI Strip */}
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 text-xs">
+              <div className="bg-white border border-gray-200 rounded-xl p-3.5">
+                <div className="text-[10px] font-bold uppercase text-gray-500">All Operations</div>
+                <div className="text-xl font-black text-gray-900 mt-0.5">{totals.totalOps}</div>
+                <div className="text-[10px] text-gray-500">Total employee entries</div>
+              </div>
+              <div className="bg-white border border-emerald-200 rounded-xl p-3.5">
+                <div className="text-[10px] font-bold uppercase text-emerald-700">Stock Inward</div>
+                <div className="text-xl font-black text-[#064D2B] mt-0.5">+{fmtNum(totals.totalInwardBoxes)}</div>
+                <div className="text-[10px] text-emerald-700">Boxes received</div>
+              </div>
+              <div className="bg-white border border-blue-200 rounded-xl p-3.5">
+                <div className="text-[10px] font-bold uppercase text-blue-700">Employee Sales (Outward)</div>
+                <div className="text-xl font-black text-blue-900 mt-0.5">-{fmtNum(totals.totalOutwardBoxes)} Boxes</div>
+                <div className="text-[10px] text-blue-700 font-bold">
+                  {totals.totalSalesAmount > 0 ? `₹${fmtNum(totals.totalSalesAmount)} Sold` : 'Dispatched by staff'}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() =>
+                  setAdminFilter((f) => ({
+                    ...f,
+                    status: f.status === 'PENDING_APPROVAL' ? 'ALL' : 'PENDING_APPROVAL',
+                  }))
+                }
+                className={`text-left border rounded-xl p-3.5 transition cursor-pointer ${
+                  adminFilter.status === 'PENDING_APPROVAL'
+                    ? 'bg-amber-100 border-amber-400'
+                    : 'bg-amber-50/70 border-amber-200 hover:border-amber-400'
+                }`}
+              >
+                <div className="text-[10px] font-bold uppercase text-amber-800">Pending Approvals</div>
+                <div className="text-xl font-black text-amber-950 mt-0.5">{totals.pendingApprovals}</div>
+                <div className="text-[10px] text-amber-800 font-semibold">Tap to filter pending</div>
+              </button>
+              <div className="bg-white border border-gray-200 rounded-xl p-3.5">
+                <div className="text-[10px] font-bold uppercase text-gray-500">Available Stock</div>
+                <div className="text-xl font-black text-gray-900 mt-0.5">{fmtNum(totals.totalAvailableBoxes)}</div>
+                <div className="text-[10px] text-gray-500">Current boxes in hubs</div>
+              </div>
             </div>
-          </div>
 
-          {/* Employee-Wise Inventory Activity & Warehouse-Wise Stock Summary */}
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+            {/* Admin Supervision: Inward Loads Cut & Completion Summary */}
+            {(adminData?.inwardLoads?.loads || []).length > 0 && (
+              <div className="bg-white border border-gray-200 rounded-xl p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                  <div>
+                    <h3 className="text-sm font-bold text-gray-900">Inward Loads Progress (Cut Live by Sales &amp; Completed)</h3>
+                    <p className="text-[11px] text-gray-500">
+                      Active / Cutting: <strong>{adminData?.inwardLoads?.summary?.activeLoadsCount || 0}</strong> · Completed: <strong>{adminData?.inwardLoads?.summary?.completedLoadsCount || 0}</strong> · Remaining: <strong>{fmtNum(adminData?.inwardLoads?.summary?.totalRemainingBoxes)} Boxes</strong>
+                    </p>
+                  </div>
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5 max-h-56 overflow-y-auto pr-1 text-xs">
+                  {(adminData?.inwardLoads?.loads || []).map((l: any) => (
+                    <div key={l.id} className={`border rounded-lg p-3 ${l.loadStatus === 'COMPLETED' ? 'bg-emerald-50/40 border-emerald-200' : 'bg-gray-50/70 border-gray-200'}`}>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-mono font-bold text-[#064D2B] text-[11px]">{l.transactionNumber}</span>
+                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold ${
+                          l.loadStatus === 'COMPLETED'
+                            ? 'bg-emerald-600 text-white'
+                            : l.loadStatus === 'CUTTING'
+                            ? 'bg-amber-100 text-amber-900 border border-amber-300'
+                            : 'bg-blue-50 text-blue-800 border border-blue-200'
+                        }`}>
+                          {l.loadStatus === 'COMPLETED' ? 'COMPLETED' : `${fmtNum(l.remainingBoxes)} LEFT`}
+                        </span>
+                      </div>
+                      <div className="font-bold text-gray-900 mt-1">{l.fruitName} ({l.variety})</div>
+                      <div className="text-[10px] text-gray-500 truncate">{l.warehouseName}{l.vendorName ? ` · ${l.vendorName}` : ''}</div>
+                      <div className="mt-1.5 flex items-center justify-between text-[11px] font-semibold">
+                        <span>In: {fmtNum(l.totalBoxes)}</span>
+                        <span className="text-blue-800">Sold: {fmtNum(l.soldBoxes)}</span>
+                        <span className="text-[#064D2B] font-extrabold">Left: {fmtNum(l.remainingBoxes)}</span>
+                      </div>
+                      <div className="w-full h-1.5 bg-gray-200 rounded-full overflow-hidden mt-1">
+                        <div className={`h-full rounded-full ${l.loadStatus === 'COMPLETED' ? 'bg-emerald-600' : 'bg-[#064D2B]'}`} style={{ width: `${l.progressPct}%` }} />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Employee-Wise All Operations Summary (Click any employee to view all their operations) */}
             <div className="bg-white border border-gray-200 rounded-xl p-4">
-              <h3 className="text-sm font-bold text-gray-900 mb-3">Employee-Wise Inventory Activity</h3>
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                <div>
+                  <h3 className="text-sm font-bold text-gray-900">Employee-Wise All Operations &amp; Sales</h3>
+                  <p className="text-[11px] text-gray-500">Click any employee row to filter all sales &amp; inventory operations entered by them.</p>
+                </div>
+                {selectedEmpLabel && (
+                  <button
+                    type="button"
+                    onClick={() => setAdminFilter({ ...adminFilter, employeeId: 'ALL' })}
+                    className="px-2.5 py-1 rounded-full bg-emerald-100 text-[#064D2B] font-bold text-[11px] cursor-pointer"
+                  >
+                    Showing: {selectedEmpLabel} × Clear
+                  </button>
+                )}
+              </div>
               <div className="overflow-x-auto max-h-72 overflow-y-auto">
                 <table className="w-full text-xs text-left">
                   <thead className="bg-gray-50 text-gray-600 font-semibold border-b border-gray-200">
                     <tr>
                       <th className="px-2.5 py-2">Employee</th>
-                      <th className="px-2.5 py-2 text-right">Total</th>
-                      <th className="px-2.5 py-2 text-right">Pending</th>
+                      <th className="px-2.5 py-2 text-right">All Ops</th>
                       <th className="px-2.5 py-2 text-right">Inward</th>
-                      <th className="px-2.5 py-2 text-right">Outward</th>
+                      <th className="px-2.5 py-2 text-right">Sold / Outward</th>
+                      <th className="px-2.5 py-2 text-right">Sales Value (₹)</th>
+                      <th className="px-2.5 py-2">Buyers Sold To</th>
+                      <th className="px-2.5 py-2 text-center">QC / Verify / Trans / Dmg</th>
+                      <th className="px-2.5 py-2 text-right">Pending</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-gray-100">
                     {(adminData?.employeeActivitySummary || []).length === 0 ? (
-                      <tr><td colSpan={5} className="px-3 py-4 text-center text-gray-400">No employee activity yet.</td></tr>
+                      <tr><td colSpan={8} className="px-3 py-4 text-center text-gray-400">No employee operations recorded yet.</td></tr>
                     ) : (
-                      (adminData?.employeeActivitySummary || []).map((ea: any) => (
-                        <tr key={ea.employeeId}>
-                          <td className="px-2.5 py-2 font-bold text-gray-900">
-                            {ea.fullName}
-                            <div className="text-[10px] font-mono text-gray-500">{ea.employeeCode}</div>
+                      (adminData?.employeeActivitySummary || []).map((ea: any) => {
+                        const isSelected = adminFilter.employeeId === ea.employeeId;
+                        return (
+                          <tr
+                            key={ea.employeeId}
+                            onClick={() => setAdminFilter({ ...adminFilter, employeeId: isSelected ? 'ALL' : ea.employeeId })}
+                            className={`cursor-pointer transition ${isSelected ? 'bg-emerald-50/80' : 'hover:bg-gray-50'}`}
+                          >
+                            <td className="px-2.5 py-2 font-bold text-gray-900">
+                              {ea.fullName}
+                              <div className="text-[10px] font-mono text-gray-500">{ea.employeeCode}</div>
+                            </td>
+                            <td className="px-2.5 py-2 text-right font-extrabold">{ea.totalSubmissions}</td>
+                            <td className="px-2.5 py-2 text-right text-[#064D2B] font-semibold">+{fmtNum(ea.inwardBoxes)}</td>
+                            <td className="px-2.5 py-2 text-right text-blue-800 font-bold">-{fmtNum(ea.outwardBoxes)}</td>
+                            <td className="px-2.5 py-2 text-right font-extrabold text-[#064D2B]">
+                              {ea.totalSalesAmount > 0 ? `₹${fmtNum(ea.totalSalesAmount)}` : '-'}
+                            </td>
+                            <td className="px-2.5 py-2 max-w-[200px]">
+                              {Array.isArray(ea.buyersList) && ea.buyersList.length > 0 ? (
+                                <span className="text-[11px] text-gray-700 truncate block" title={ea.buyersList.join(', ')}>
+                                  {ea.buyersList.slice(0, 3).join(', ')}{ea.buyersList.length > 3 ? ` +${ea.buyersList.length - 3}` : ''}
+                                </span>
+                              ) : (
+                                <span className="text-gray-400">-</span>
+                              )}
+                            </td>
+                            <td className="px-2.5 py-2 text-center font-mono text-[11px] text-gray-600">
+                              {ea.qcCount || 0} / {ea.verificationCount || 0} / {ea.transferCount || 0} / {ea.damageCount || 0}
+                            </td>
+                            <td className="px-2.5 py-2 text-right text-amber-700 font-bold">{ea.pendingCount}</td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            {/* Filters for All Operations Log */}
+            <div className="bg-white border border-gray-200 rounded-xl p-4 grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 text-xs items-end">
+              <input placeholder="Search Txn#, employee, buyer, fruit..." value={adminFilter.search} onChange={(e) => setAdminFilter({ ...adminFilter, search: e.target.value })} className="border border-gray-300 rounded-lg px-2.5 py-1.5" />
+              <select value={adminFilter.employeeId} onChange={(e) => setAdminFilter({ ...adminFilter, employeeId: e.target.value })} className="border border-gray-300 rounded-lg px-2.5 py-1.5 bg-white">
+                <option value="ALL">All Employees</option>
+                {(adminData?.employees || []).map((emp: any) => (
+                  <option key={emp.id} value={emp.id}>{emp.fullName} ({emp.employeeId})</option>
+                ))}
+              </select>
+              <select value={adminFilter.warehouseId} onChange={(e) => setAdminFilter({ ...adminFilter, warehouseId: e.target.value })} className="border border-gray-300 rounded-lg px-2.5 py-1.5 bg-white">
+                <option value="ALL">All Warehouses</option>
+                {(adminData?.warehouses || []).map((w: any) => (
+                  <option key={w.id} value={w.id}>{w.name}</option>
+                ))}
+              </select>
+              <select value={adminFilter.type} onChange={(e) => setAdminFilter({ ...adminFilter, type: e.target.value })} className="border border-gray-300 rounded-lg px-2.5 py-1.5 bg-white">
+                <option value="ALL">All Operations</option>
+                <option value="OUTWARD">Sales / Outward</option>
+                <option value="INWARD">Inward</option>
+                <option value="VERIFICATION">Verification</option>
+                <option value="QC">QC</option>
+                <option value="TRANSFER">Transfer</option>
+                <option value="DAMAGE">Damage</option>
+              </select>
+              <select value={adminFilter.status} onChange={(e) => setAdminFilter({ ...adminFilter, status: e.target.value })} className="border border-gray-300 rounded-lg px-2.5 py-1.5 bg-white">
+                <option value="ALL">All Statuses</option>
+                <option value="PENDING_APPROVAL">Pending Approval</option>
+                <option value="APPROVED">Approved</option>
+                <option value="DISPATCHED">Dispatched</option>
+                <option value="COMPLETED">Completed</option>
+                <option value="REJECTED">Rejected</option>
+              </select>
+              <input type="date" value={adminFilter.fromDate} onChange={(e) => setAdminFilter({ ...adminFilter, fromDate: e.target.value })} className="border border-gray-300 rounded-lg px-2.5 py-1.5" />
+            </div>
+
+            {/* All Operations Table */}
+            <div className="bg-white border border-gray-200 rounded-xl overflow-hidden">
+              <div className="overflow-x-auto">
+                <table className="w-full text-xs text-left">
+                  <thead className="bg-[#064D2B] text-white font-semibold">
+                    <tr>
+                      <th className="px-3 py-3">Txn # &amp; Operation</th>
+                      <th className="px-3 py-3">Employee (Entered By)</th>
+                      <th className="px-3 py-3">Buyer / Vendor / Hub</th>
+                      <th className="px-3 py-3">Fruit &amp; Details</th>
+                      <th className="px-3 py-3 text-right">Qty / Sale Value</th>
+                      <th className="px-3 py-3">Status</th>
+                      {isAdmin && <th className="px-3 py-3 text-center">Approve / Reject</th>}
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-gray-100">
+                    {(adminData?.transactions || []).length === 0 ? (
+                      <tr><td colSpan={isAdmin ? 7 : 6} className="px-4 py-8 text-center text-gray-400">No inventory operations match current filters.</td></tr>
+                    ) : (
+                      (adminData?.transactions || []).map((t: any) => (
+                        <tr key={t.id} className="hover:bg-gray-50">
+                          <td className="px-3 py-2.5">
+                            <div className="font-mono font-bold text-[#064D2B]">{t.transactionNumber}</div>
+                            <div className="flex items-center gap-1.5 mt-0.5">
+                              <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                                t.transactionType === 'OUTWARD'
+                                  ? 'bg-blue-50 text-blue-800 border border-blue-200'
+                                  : 'bg-slate-100 text-slate-800'
+                              }`}>
+                                {t.transactionType === 'OUTWARD' ? 'SALE / OUTWARD' : t.transactionType}
+                              </span>
+                              <span className="text-[10px] text-gray-500">
+                                {new Date(t.transactionDate || t.createdAt).toLocaleDateString('en-IN')}
+                              </span>
+                            </div>
                           </td>
-                          <td className="px-2.5 py-2 text-right font-bold">{ea.totalSubmissions}</td>
-                          <td className="px-2.5 py-2 text-right text-amber-700 font-bold">{ea.pendingCount}</td>
-                          <td className="px-2.5 py-2 text-right text-[#064D2B] font-semibold">+{fmtNum(ea.inwardBoxes)}</td>
-                          <td className="px-2.5 py-2 text-right text-rose-700 font-semibold">-{fmtNum(ea.outwardBoxes)}</td>
+                          <td className="px-3 py-2.5">
+                            <div className="font-bold text-gray-900">{t.createdByName}</div>
+                            <div className="text-[10px] font-mono text-gray-500">{t.createdByEmpCode || 'STAFF'}</div>
+                          </td>
+                          <td className="px-3 py-2.5">
+                            {t.transactionType === 'OUTWARD' ? (
+                              <div>
+                                <div className="font-bold text-gray-900">Buyer: {t.customerName || 'Walk-in'}</div>
+                                <div className="text-[10px] text-gray-500">
+                                  {t.buyerPhone ? `${t.buyerPhone} · ` : ''}{t.warehouseName}
+                                </div>
+                              </div>
+                            ) : t.transactionType === 'INWARD' ? (
+                              <div>
+                                <div className="font-bold text-gray-900">{t.vendorName ? `Vendor: ${t.vendorName}` : t.warehouseName}</div>
+                                <div className="text-[10px] text-gray-500">{t.warehouseName}{t.purchaseOrderNumber ? ` · PO: ${t.purchaseOrderNumber}` : ''}</div>
+                              </div>
+                            ) : (
+                              <div>
+                                <div>{t.warehouseName}{t.destinationWarehouseName ? ` → ${t.destinationWarehouseName}` : ''}</div>
+                              </div>
+                            )}
+                          </td>
+                          <td className="px-3 py-2.5">
+                            <div className="font-semibold">{t.fruitName} ({t.variety})</div>
+                            <div className="text-[10px] text-gray-500">
+                              {t.salesOrderRef ? `Ref: ${t.salesOrderRef} · ` : ''}
+                              {t.qcStatus ? `QC: ${t.qcStatus} · ` : ''}
+                              {t.reason || t.notes || ''}
+                            </div>
+                          </td>
+                          <td className="px-3 py-2.5 text-right">
+                            <div className="font-bold">
+                              {t.transactionType === 'VERIFICATION'
+                                ? `Sys ${t.systemBoxes} / Phys ${t.physicalBoxes} (${t.discrepancyBoxes >= 0 ? '+' : ''}${t.discrepancyBoxes})`
+                                : `${fmtNum(t.boxes)} boxes`}
+                            </div>
+                            {t.saleAmount ? (
+                              <div className="text-[10px] font-bold text-[#064D2B]">
+                                ₹{fmtNum(t.saleAmount)} {t.ratePerBox ? `(₹${fmtNum(t.ratePerBox)}/box)` : ''} {t.paymentMode ? `· ${t.paymentMode}` : ''}
+                              </div>
+                            ) : null}
+                          </td>
+                          <td className="px-3 py-2.5"><StatusBadge status={t.status} /></td>
+                          {isAdmin && (
+                            <td className="px-3 py-2.5 text-center whitespace-nowrap space-x-1">
+                              {t.status === 'PENDING_APPROVAL' ? (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleApproveTxn(t.id)}
+                                    className="px-2.5 py-1 rounded bg-[#064D2B] hover:bg-[#087A3E] text-white font-bold text-[11px] inline-flex items-center gap-1 cursor-pointer"
+                                  >
+                                    <CheckCircle2 size={11} /> Approve
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => { setRejectModalTxn(t); setRejectReason(''); }}
+                                    className="px-2.5 py-1 rounded bg-rose-50 hover:bg-rose-100 text-rose-800 border border-rose-300 font-bold text-[11px] inline-flex items-center gap-1 cursor-pointer"
+                                  >
+                                    <XCircle size={11} /> Reject
+                                  </button>
+                                </>
+                              ) : (
+                                <span className="text-[10px] text-gray-500">{t.approvedByName || 'Processed'}</span>
+                              )}
+                            </td>
+                          )}
                         </tr>
                       ))
                     )}
@@ -1677,6 +2175,7 @@ export const InventoryManagementPage: React.FC<InventoryManagementPageProps> = (
               </div>
             </div>
 
+            {/* Warehouse-Wise Inventory Summary */}
             <div className="bg-white border border-gray-200 rounded-xl p-4">
               <h3 className="text-sm font-bold text-gray-900 mb-3">Warehouse-Wise Inventory Summary</h3>
               <div className="overflow-x-auto max-h-72 overflow-y-auto">
@@ -1705,8 +2204,8 @@ export const InventoryManagementPage: React.FC<InventoryManagementPageProps> = (
               </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* REJECT SUBMISSION MODAL */}
       {rejectModalTxn && (
