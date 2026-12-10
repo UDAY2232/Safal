@@ -4,6 +4,7 @@ import { prisma } from '../config/db.js';
 import { AuthRequest } from '../middleware/auth.js';
 import { createAuditLog } from '../services/auditService.js';
 import { notifyLiveSync } from '../services/liveSyncService.js';
+import { revokeUserSessions } from './authController.js';
 import { generateInvoicePDF } from '../services/pdfService.js';
 import { syncSalesAttributionOnVerifiedTransaction } from './salesTeamController.js';
 import {
@@ -1549,6 +1550,7 @@ export async function updateBuyerAdmin(req: AuthRequest, res: Response) {
     notifyLiveSync({ type: 'BUYER_UPDATED', entityId: updated.id });
 
     if (nextPasswordHash) {
+      await revokeUserSessions(existing.userId, 'PASSWORD_RESET');
       notifyLiveSync({
         type: 'AUTH_FORCE_LOGOUT',
         entityId: existing.userId,
@@ -1629,6 +1631,7 @@ export async function resetBuyerPasswordAdmin(req: AuthRequest, res: Response) {
       data: { passwordHash },
     });
 
+    await revokeUserSessions(existing.userId, 'PASSWORD_RESET');
     notifyLiveSync({
       type: 'AUTH_FORCE_LOGOUT',
       entityId: existing.userId,

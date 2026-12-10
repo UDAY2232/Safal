@@ -101,6 +101,7 @@ model User {
   attendanceRecords AttendanceRecord[]
   inventoryCreatedTransactions  InventoryTransaction[] @relation("InventoryCreator")
   inventoryApprovedTransactions InventoryTransaction[] @relation("InventoryApprover")
+  sessions         UserSession[]
 
   @@map("users")
 }
@@ -485,6 +486,28 @@ model AuditLog {
   @@index([userId])
   @@index([createdAt])
   @@map("audit_logs")
+}
+
+model UserSession {
+  id            String    @id @default(cuid())
+  userId        String
+  user          User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  deviceName    String
+  browser       String?
+  os            String?
+  deviceType    String    @default("DESKTOP")
+  userAgent     String?
+  ipAddress     String?
+  isActive      Boolean   @default(true)
+  revokedAt     DateTime?
+  revokedReason String?
+  lastActiveAt  DateTime  @default(now())
+  expiresAt     DateTime
+  createdAt     DateTime  @default(now())
+
+  @@index([userId, isActive])
+  @@index([lastActiveAt])
+  @@map("user_sessions")
 }
 
 model Notification {

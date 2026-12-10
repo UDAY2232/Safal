@@ -190,16 +190,37 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
           try {
             const u = JSON.parse(storedUser);
             if (!data.entityId || data.entityId === u.id) {
-              // If this client already received the new token with the new password signature, keep it active
-              if (currentToken && data.metadata?.newPwdSig) {
+              let payload: any = null;
+              if (currentToken) {
                 try {
                   const b64 = currentToken.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
-                  const payload = JSON.parse(atob(b64));
-                  if (payload?.pwdSig === data.metadata.newPwdSig) {
-                    return; // Session updated with new credentials
-                  }
+                  payload = JSON.parse(atob(b64));
                 } catch {}
               }
+
+              // If a specific remote sessionId was revoked, ONLY log out that exact device
+              if (data.metadata?.revokedSessionId) {
+                if (payload?.sessionId && payload.sessionId === data.metadata.revokedSessionId) {
+                  console.log('[Auth] Force logout: this device session was revoked for:', u.email);
+                  handleAuthExpired();
+                }
+                return;
+              }
+
+              // If revoke-others specified keepSessionId, preserve ONLY that active session
+              if (data.metadata?.keepSessionId) {
+                if (payload?.sessionId !== data.metadata.keepSessionId) {
+                  console.log('[Auth] Force logout: logging out non-primary session for:', u.email);
+                  handleAuthExpired();
+                }
+                return;
+              }
+
+              // Password change: preserve ONLY sessions matching newPwdSig
+              if (data.metadata?.newPwdSig && payload?.pwdSig === data.metadata.newPwdSig) {
+                return;
+              }
+
               console.log('[Auth] Force logout: terminating session with old password for:', u.email);
               handleAuthExpired();
             }

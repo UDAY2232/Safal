@@ -7,6 +7,67 @@ import { createAuditLog } from '../services/auditService.js';
 import { AuthRequest } from '../middleware/auth.js';
 import { notifyLiveSync } from '../services/liveSyncService.js';
 
+function parseClientIp(req: Request): string {
+  const xff = req.headers['x-forwarded-for'];
+  if (typeof xff === 'string' && xff.trim()) {
+    return xff.split(',')[0].trim();
+  }
+  if (Array.isArray(xff) && xff.length > 0) {
+    return String(xff[0]).trim();
+  }
+  return String(req.ip || '').replace(/^::ffff:/, '') || 'Unknown';
+}
+
+function parseDeviceInfo(req: Request) {
+  const ua = String(req.headers['user-agent'] || '');
+  const uaLower = ua.toLowerCase();
+
+  let os = 'Unknown OS';
+  if (uaLower.includes('windows nt')) os = 'Windows';
+  else if (uaLower.includes('android')) os = 'Android';
+  else if (uaLower.includes('iphone')) os = 'iPhone (iOS)';
+  else if (uaLower.includes('ipad')) os = 'iPadOS';
+  else if (uaLower.includes('mac os x')) os = 'macOS';
+  else if (uaLower.includes('linux')) os = 'Linux';
+
+  let browser = 'Web Browser';
+  if (uaLower.includes('edg/')) browser = 'Microsoft Edge';
+  else if (uaLower.includes('opr/') || uaLower.includes('opera')) browser = 'Opera';
+  else if (uaLower.includes('chrome/') || uaLower.includes('crios/')) browser = 'Chrome';
+  else if (uaLower.includes('firefox/') || uaLower.includes('fxios/')) browser = 'Firefox';
+  else if (uaLower.includes('safari/') && !uaLower.includes('chrome')) browser = 'Safari';
+  else if (uaLower.includes('okhttp') || uaLower.includes('dalvik') || uaLower.includes('wv')) browser = 'SAFAL Android App';
+
+  let deviceType = 'DESKTOP';
+  if (uaLower.includes('ipad') || uaLower.includes('tablet')) deviceType = 'TABLET';
+  else if (uaLower.includes('mobile') || uaLower.includes('android') || uaLower.includes('iphone')) deviceType = 'MOBILE';
+
+  const deviceName = `${browser} on ${os}`;
+  return {
+    deviceName,
+    browser,
+    os,
+    deviceType,
+    userAgent: ua.slice(0, 400) || null,
+    ipAddress: parseClientIp(req),
+  };
+}
+
+export async function revokeUserSessions(userId: string, reason = 'PASSWORD_RESET') {
+  try {
+    await prisma.userSession.updateMany({
+      where: { userId, isActive: true },
+      data: {
+        isActive: false,
+        revokedAt: new Date(),
+        revokedReason: reason,
+      },
+    });
+  } catch (err) {
+    console.warn('[Session] Failed to revoke sessions:', err);
+  }
+}
+
 export async function login(req: Request, res: Response) {
   try {
     const { email, password } = req.body;
@@ -130,9 +191,26 @@ export async function login(req: Request, res: Response) {
       data: { lastLoginAt: new Date() },
     });
 
-    // Include password hash signature in token to invalidate all old sessions when password changes
+    // Create per-device session record so Admin can inspect & remotely log out active devices
+    const deviceInfo = parseDeviceInfo(req);
+    const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+    const session = await prisma.userSession.create({
+      data: {
+        userId: user.id,
+        deviceName: deviceInfo.deviceName,
+        browser: deviceInfo.browser,
+        os: deviceInfo.os,
+        deviceType: deviceInfo.deviceType,
+        userAgent: deviceInfo.userAgent,
+        ipAddress: deviceInfo.ipAddress,
+        isActive: true,
+        expiresAt,
+      },
+    });
+
+    // Include password hash signature and sessionId in token to invalidate revoked devices & old passwords
     const pwdSig = user.passwordHash.slice(-10);
-    const token = jwt.sign({ userId: user.id, role: user.role, pwdSig }, JWT_SECRET, {
+    const token = jwt.sign({ userId: user.id, role: user.role, pwdSig, sessionId: session.id }, JWT_SECRET, {
       expiresIn: JWT_EXPIRES_IN as any,
     });
 
@@ -142,12 +220,13 @@ export async function login(req: Request, res: Response) {
       userRole: user.role,
       action: 'LOGIN_SUCCESS',
       entityType: 'AUTH',
-      details: 'User logged in successfully',
-      ipAddress: req.ip,
+      details: `User logged in successfully (${deviceInfo.deviceName})`,
+      ipAddress: deviceInfo.ipAddress,
     });
 
     return res.json({
       token,
+      sessionId: session.id,
       user: {
         id: user.id,
         email: user.email,
@@ -313,6 +392,14 @@ export async function getCurrentUser(req: AuthRequest, res: Response) {
 }
 
 export async function logout(req: AuthRequest, res: Response) {
+  if (req.sessionId) {
+    await prisma.userSession
+      .update({
+        where: { id: req.sessionId },
+        data: { isActive: false, revokedAt: new Date(), revokedReason: 'USER_LOGOUT' },
+      })
+      .catch(() => {});
+  }
   if (req.user) {
     await createAuditLog({
       userId: req.user.id,
@@ -321,7 +408,7 @@ export async function logout(req: AuthRequest, res: Response) {
       action: 'LOGOUT',
       entityType: 'AUTH',
       details: 'User logged out',
-      ipAddress: req.ip,
+      ipAddress: parseClientIp(req),
     });
   }
   return res.json({ message: 'Logged out successfully' });
@@ -380,12 +467,29 @@ export async function resetPassword(req: AuthRequest, res: Response) {
       data: updateData,
     });
 
-    // Generate fresh token with the new password signature for the acting user if changing own password
+    // Revoke ALL active device sessions for this user whenever their password is changed
+    await revokeUserSessions(targetUserId, 'PASSWORD_RESET');
+
+    // Generate fresh session + token with the new password signature for the acting user if changing own password
     const newPwdSig = hashedPassword.slice(-10);
     let newToken: string | undefined = undefined;
     if (req.user?.id === targetUserId) {
+      const deviceInfo = parseDeviceInfo(req);
+      const freshSession = await prisma.userSession.create({
+        data: {
+          userId: targetUserId,
+          deviceName: deviceInfo.deviceName,
+          browser: deviceInfo.browser,
+          os: deviceInfo.os,
+          deviceType: deviceInfo.deviceType,
+          userAgent: deviceInfo.userAgent,
+          ipAddress: deviceInfo.ipAddress,
+          isActive: true,
+          expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+        },
+      });
       newToken = jwt.sign(
-        { userId: targetUserId, role: user.role, pwdSig: newPwdSig },
+        { userId: targetUserId, role: user.role, pwdSig: newPwdSig, sessionId: freshSession.id },
         JWT_SECRET,
         { expiresIn: JWT_EXPIRES_IN as any }
       );
@@ -423,5 +527,220 @@ export async function resetPassword(req: AuthRequest, res: Response) {
     });
   } catch (error) {
     return res.status(500).json({ error: 'Failed to reset password' });
+  }
+}
+
+export async function getActiveSessions(req: AuthRequest, res: Response) {
+  try {
+    if (!req.user) {
+      return res.status(401).json({ error: 'Unauthenticated' });
+    }
+
+    const isAdmin = req.user.role === 'ADMIN';
+    const scope = String(req.query.scope || (isAdmin ? 'all' : 'self')).toLowerCase();
+    const filterUserId = typeof req.query.userId === 'string' ? req.query.userId.trim() : '';
+
+    const where: any = {
+      isActive: true,
+      revokedAt: null,
+      expiresAt: { gt: new Date() },
+    };
+
+    if (!isAdmin || scope === 'self') {
+      where.userId = req.user.id;
+    } else if (scope === 'admin') {
+      where.user = { role: 'ADMIN' };
+    } else if (filterUserId) {
+      where.userId = filterUserId;
+    }
+
+    const sessions = await prisma.userSession.findMany({
+      where,
+      include: {
+        user: {
+          select: {
+            id: true,
+            name: true,
+            email: true,
+            role: true,
+            department: true,
+            designation: true,
+          },
+        },
+      },
+      orderBy: [{ lastActiveAt: 'desc' }, { createdAt: 'desc' }],
+      take: 200,
+    });
+
+    const recentHistory = isAdmin
+      ? await prisma.userSession.findMany({
+          where: {
+            isActive: false,
+            ...(scope === 'admin' ? { user: { role: 'ADMIN' } } : filterUserId ? { userId: filterUserId } : {}),
+          },
+          include: {
+            user: {
+              select: { id: true, name: true, email: true, role: true },
+            },
+          },
+          orderBy: { revokedAt: 'desc' },
+          take: 25,
+        })
+      : [];
+
+    const mapped = sessions.map((s) => ({
+      id: s.id,
+      userId: s.userId,
+      user: s.user,
+      deviceName: s.deviceName,
+      browser: s.browser,
+      os: s.os,
+      deviceType: s.deviceType,
+      ipAddress: s.ipAddress,
+      isCurrent: s.id === req.sessionId,
+      lastActiveAt: s.lastActiveAt,
+      createdAt: s.createdAt,
+      expiresAt: s.expiresAt,
+    }));
+
+    return res.json({
+      sessions: mapped,
+      recentRevoked: recentHistory.map((s) => ({
+        id: s.id,
+        userId: s.userId,
+        user: s.user,
+        deviceName: s.deviceName,
+        ipAddress: s.ipAddress,
+        revokedAt: s.revokedAt,
+        revokedReason: s.revokedReason,
+        createdAt: s.createdAt,
+      })),
+      currentSessionId: req.sessionId || null,
+    });
+  } catch (error) {
+    console.error('getActiveSessions error:', error);
+    return res.status(500).json({ error: 'Failed to load active sessions' });
+  }
+}
+
+export async function revokeSession(req: AuthRequest, res: Response) {
+  try {
+    if (!req.user) {
+      return res.status(401).json({ error: 'Unauthenticated' });
+    }
+
+    const { sessionId } = req.params;
+    const session = await prisma.userSession.findUnique({
+      where: { id: sessionId },
+      include: { user: { select: { id: true, name: true, email: true, role: true } } },
+    });
+
+    if (!session) {
+      return res.status(404).json({ error: 'Device session not found' });
+    }
+
+    if (req.user.role !== 'ADMIN' && session.userId !== req.user.id) {
+      return res.status(403).json({ error: 'Only Admin can log out another user device' });
+    }
+
+    const reason = req.user.role === 'ADMIN' && session.userId !== req.user.id ? 'ADMIN_FORCE_LOGOUT' : 'REMOTE_LOGOUT';
+
+    await prisma.userSession.update({
+      where: { id: sessionId },
+      data: {
+        isActive: false,
+        revokedAt: new Date(),
+        revokedReason: reason,
+      },
+    });
+
+    notifyLiveSync({
+      type: 'AUTH_FORCE_LOGOUT',
+      entityId: session.userId,
+      metadata: {
+        targetUserId: session.userId,
+        revokedSessionId: sessionId,
+        message: 'This device was remotely logged out by SAFAL Administration.',
+      },
+    });
+
+    await createAuditLog({
+      userId: req.user.id,
+      userName: req.user.name,
+      userRole: req.user.role,
+      action: 'SESSION_REVOKED',
+      entityType: 'USER',
+      entityId: session.userId,
+      details: `Logged out device "${session.deviceName}" (${session.ipAddress || 'Unknown IP'}) for ${session.user?.email || session.userId}`,
+      ipAddress: parseClientIp(req),
+    });
+
+    return res.json({
+      message: `Logged out "${session.deviceName}" successfully.`,
+      revokedSessionId: sessionId,
+    });
+  } catch (error) {
+    console.error('revokeSession error:', error);
+    return res.status(500).json({ error: 'Failed to revoke session' });
+  }
+}
+
+export async function revokeOtherSessions(req: AuthRequest, res: Response) {
+  try {
+    if (!req.user) {
+      return res.status(401).json({ error: 'Unauthenticated' });
+    }
+
+    const requestedUserId = typeof req.body?.userId === 'string' ? req.body.userId.trim() : '';
+    const targetUserId = requestedUserId && req.user.role === 'ADMIN' ? requestedUserId : req.user.id;
+    const includeCurrent = Boolean(req.body?.includeCurrent) && req.user.role === 'ADMIN';
+
+    if (requestedUserId && requestedUserId !== req.user.id && req.user.role !== 'ADMIN') {
+      return res.status(403).json({ error: 'Only Admin can log out other user accounts' });
+    }
+
+    const keepSessionId = !includeCurrent && targetUserId === req.user.id ? req.sessionId : undefined;
+
+    const result = await prisma.userSession.updateMany({
+      where: {
+        userId: targetUserId,
+        isActive: true,
+        ...(keepSessionId ? { id: { not: keepSessionId } } : {}),
+      },
+      data: {
+        isActive: false,
+        revokedAt: new Date(),
+        revokedReason: targetUserId === req.user.id ? 'REVOKE_OTHER_DEVICES' : 'ADMIN_FORCE_LOGOUT_ALL',
+      },
+    });
+
+    notifyLiveSync({
+      type: 'AUTH_FORCE_LOGOUT',
+      entityId: targetUserId,
+      metadata: {
+        targetUserId,
+        keepSessionId,
+        message: 'All other logged-in devices have been signed out by Administrator.',
+      },
+    });
+
+    await createAuditLog({
+      userId: req.user.id,
+      userName: req.user.name,
+      userRole: req.user.role,
+      action: 'SESSIONS_REVOKED_BULK',
+      entityType: 'USER',
+      entityId: targetUserId,
+      details: `Logged out ${result.count} other active device session(s) for user ${targetUserId}`,
+      ipAddress: parseClientIp(req),
+    });
+
+    return res.json({
+      message: `Logged out ${result.count} other active device(s).`,
+      revokedCount: result.count,
+    });
+  } catch (error) {
+    console.error('revokeOtherSessions error:', error);
+    return res.status(500).json({ error: 'Failed to revoke other sessions' });
   }
 }

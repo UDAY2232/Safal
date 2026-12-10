@@ -12,6 +12,7 @@ import {
   resolveOrangeRateFromSetting,
 } from '../constants/vendorConstants.js';
 import { generateNextPONumber, extractPaymentProofs } from './purchaseOrderController.js';
+import { revokeUserSessions } from './authController.js';
 import { clearDashboardCache } from './adminController.js';
 import { generateNextTripNumber } from './trackingController.js';
 import { geocodeLocation } from '../services/mapboxService.js';
@@ -1207,6 +1208,7 @@ export async function updateVendorByAdmin(req: AuthRequest, res: Response) {
           })
           .catch((err) => console.warn('User sync error on vendor admin update:', err));
         if (userUpdates.passwordHash) {
+          await revokeUserSessions(existingProfile.userId, 'PASSWORD_RESET');
           notifyLiveSync({
             type: 'AUTH_FORCE_LOGOUT',
             entityId: existingProfile.userId,

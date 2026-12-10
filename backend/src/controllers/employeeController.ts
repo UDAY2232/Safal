@@ -4,6 +4,7 @@ import { prisma } from '../config/db.js';
 import { AuthRequest } from '../middleware/auth.js';
 import { createAuditLog } from '../services/auditService.js';
 import { notifyLiveSync } from '../services/liveSyncService.js';
+import { revokeUserSessions } from './authController.js';
 import { getEmployeeShiftConfig } from '../utils/shiftConfig.js';
 
 export async function getEmployees(req: AuthRequest, res: Response) {
@@ -644,6 +645,7 @@ export async function updateEmployee(req: AuthRequest, res: Response) {
           data: userData,
         });
         if (userData.passwordHash) {
+          await revokeUserSessions(existing.userId, 'PASSWORD_RESET');
           notifyLiveSync({
             type: 'AUTH_FORCE_LOGOUT',
             entityId: existing.userId,
@@ -680,6 +682,7 @@ export async function updateEmployee(req: AuthRequest, res: Response) {
           data: userData,
         });
         if (userData.passwordHash) {
+          await revokeUserSessions(existingUser.id, 'PASSWORD_RESET');
           notifyLiveSync({
             type: 'AUTH_FORCE_LOGOUT',
             entityId: existingUser.id,

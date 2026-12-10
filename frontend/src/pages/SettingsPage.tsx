@@ -18,15 +18,24 @@ import {
   Lock,
   Building2,
   Percent,
+  Monitor,
+  Smartphone,
+  Tablet,
+  LogOut,
+  Search,
+  Clock,
+  Globe,
 } from 'lucide-react';
 import { api } from '../services/api';
 import { AdminPasswordResetModal } from '../components/AdminPasswordResetModal';
+import { useAuth } from '../context/AuthContext';
 
 interface SettingsPageProps {
   onNotify: (msg: string) => void;
 }
 
 export const SettingsPage: React.FC<SettingsPageProps> = ({ onNotify }) => {
+  const { user } = useAuth();
   const [settings, setSettings] = useState<any>({
     companyName: 'SAFAL EXPORT AND IMPORT PVT LTD',
     applicationName: 'SAFAL APP',
@@ -41,20 +50,44 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ onNotify }) => {
   const [loading, setLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   const [showPasswordModal, setShowPasswordModal] = useState(false);
+  const [sessions, setSessions] = useState<any[]>([]);
+  const [recentRevoked, setRecentRevoked] = useState<any[]>([]);
+  const [sessionsLoading, setSessionsLoading] = useState(false);
+  const [sessionTab, setSessionTab] = useState<'ADMIN' | 'ALL'>('ADMIN');
+  const [sessionSearch, setSessionSearch] = useState('');
+  const [revokingId, setRevokingId] = useState<string | null>(null);
+
+  const loadSessions = async () => {
+    try {
+      setSessionsLoading(true);
+      const res = await api.getAuthSessions({ scope: user?.role === 'ADMIN' ? 'all' : 'self' });
+      setSessions(Array.isArray(res?.sessions) ? res.sessions : []);
+      setRecentRevoked(Array.isArray(res?.recentRevoked) ? res.recentRevoked : []);
+    } catch (err) {
+      console.error('Failed to load active sessions:', err);
+    } finally {
+      setSessionsLoading(false);
+    }
+  };
 
   useEffect(() => {
     async function loadData() {
       try {
         setLoading(true);
-        const [resSettings, resDb] = await Promise.allSettled([
+        const [resSettings, resDb, resSessions] = await Promise.allSettled([
           api.getSettings(),
           api.getSystemStatus(),
+          api.getAuthSessions({ scope: user?.role === 'ADMIN' ? 'all' : 'self' }),
         ]);
         if (resSettings.status === 'fulfilled') {
           setSettings((prev: any) => ({ ...prev, ...resSettings.value }));
         }
         if (resDb.status === 'fulfilled') {
           setDbStatus(resDb.value);
+        }
+        if (resSessions.status === 'fulfilled') {
+          setSessions(Array.isArray(resSessions.value?.sessions) ? resSessions.value.sessions : []);
+          setRecentRevoked(Array.isArray(resSessions.value?.recentRevoked) ? resSessions.value.recentRevoked : []);
         }
       } catch (err) {
         console.error('Failed to load settings:', err);
@@ -63,7 +96,33 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ onNotify }) => {
       }
     }
     loadData();
-  }, []);
+  }, [user?.role]);
+
+  const handleRevokeSession = async (sessionId: string, label: string) => {
+    try {
+      setRevokingId(sessionId);
+      const res = await api.revokeAuthSession(sessionId);
+      onNotify(res?.message || `Logged out ${label}`);
+      await loadSessions();
+    } catch (err: any) {
+      onNotify(err?.message || 'Failed to log out device');
+    } finally {
+      setRevokingId(null);
+    }
+  };
+
+  const handleRevokeOtherAdminDevices = async () => {
+    try {
+      setRevokingId('BULK_OTHERS');
+      const res = await api.revokeOtherAuthSessions({ includeCurrent: false });
+      onNotify(res?.message || 'Logged out all other Admin devices');
+      await loadSessions();
+    } catch (err: any) {
+      onNotify(err?.message || 'Failed to log out other devices');
+    } finally {
+      setRevokingId(null);
+    }
+  };
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -493,6 +552,237 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ onNotify }) => {
             </div>
           </div>
         </div>
+
+        {/* Active Devices & Logged-in Sessions */}
+        {(() => {
+          const adminSessions = sessions.filter((s) => s.user?.role === 'ADMIN');
+          const otherAdminCount = adminSessions.filter((s) => !s.isCurrent).length;
+          const q = sessionSearch.toLowerCase().trim();
+          const displayedSessions = (sessionTab === 'ADMIN' ? adminSessions : sessions).filter((s) => {
+            if (!q) return true;
+            return (
+              String(s.user?.name || '').toLowerCase().includes(q) ||
+              String(s.user?.email || '').toLowerCase().includes(q) ||
+              String(s.user?.role || '').toLowerCase().includes(q) ||
+              String(s.deviceName || '').toLowerCase().includes(q) ||
+              String(s.ipAddress || '').toLowerCase().includes(q)
+            );
+          });
+
+          const formatLastActive = (iso?: string) => {
+            if (!iso) return '-';
+            const diffMin = Math.floor((Date.now() - new Date(iso).getTime()) / 60000);
+            if (diffMin < 1) return 'Just now';
+            if (diffMin < 60) return `${diffMin}m ago`;
+            const diffHr = Math.floor(diffMin / 60);
+            if (diffHr < 24) return `${diffHr}h ago`;
+            return new Date(iso).toLocaleDateString('en-IN');
+          };
+
+          return (
+            <div className="bg-white p-5 rounded-2xl border border-gray-200 shadow-sm space-y-4 md:col-span-2">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-gray-100 pb-3">
+                <div>
+                  <div className="flex items-center gap-2 text-emerald-800 font-bold text-sm">
+                    <Monitor size={20} className="text-[#087A3E]" />
+                    <span>Active Logged-in Devices &amp; Sessions</span>
+                    <span className="px-2 py-0.5 rounded-full text-[11px] font-black bg-emerald-100 text-emerald-900 border border-emerald-200">
+                      {adminSessions.length} Admin · {sessions.length} Total
+                    </span>
+                  </div>
+                  <p className="text-xs text-gray-500 mt-0.5">
+                    Inspect every phone, laptop, and browser currently signed in. Remotely log out any device instantly.
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={loadSessions}
+                    disabled={sessionsLoading}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-xl text-xs font-bold transition cursor-pointer"
+                  >
+                    <RefreshCw size={13} className={sessionsLoading ? 'animate-spin' : ''} /> Refresh
+                  </button>
+                  {otherAdminCount > 0 && (
+                    <button
+                      type="button"
+                      disabled={revokingId === 'BULK_OTHERS'}
+                      onClick={handleRevokeOtherAdminDevices}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white rounded-xl text-xs font-bold shadow-xs transition cursor-pointer"
+                    >
+                      <LogOut size={13} />
+                      {revokingId === 'BULK_OTHERS'
+                        ? 'Logging out...'
+                        : `Log Out ${otherAdminCount} Other Admin Device${otherAdminCount > 1 ? 's' : ''}`}
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="inline-flex p-1 bg-gray-100 rounded-xl">
+                  <button
+                    type="button"
+                    onClick={() => setSessionTab('ADMIN')}
+                    className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
+                      sessionTab === 'ADMIN'
+                        ? 'bg-white text-[#064D2B] shadow-2xs'
+                        : 'text-gray-600 hover:text-gray-900'
+                    }`}
+                  >
+                    Admin Account Devices ({adminSessions.length})
+                  </button>
+                  {user?.role === 'ADMIN' && (
+                    <button
+                      type="button"
+                      onClick={() => setSessionTab('ALL')}
+                      className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
+                        sessionTab === 'ALL'
+                          ? 'bg-white text-[#064D2B] shadow-2xs'
+                          : 'text-gray-600 hover:text-gray-900'
+                      }`}
+                    >
+                      All ERP Accounts ({sessions.length})
+                    </button>
+                  )}
+                </div>
+
+                <div className="relative w-full sm:w-64">
+                  <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
+                  <input
+                    type="text"
+                    value={sessionSearch}
+                    onChange={(e) => setSessionSearch(e.target.value)}
+                    placeholder="Search device, IP, user..."
+                    className="w-full pl-8 pr-3 py-1.5 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:bg-white focus:border-[#064D2B] outline-hidden"
+                  />
+                </div>
+              </div>
+
+              {sessionsLoading && displayedSessions.length === 0 ? (
+                <div className="p-6 text-center text-xs text-gray-500">Loading active device sessions...</div>
+              ) : displayedSessions.length === 0 ? (
+                <div className="p-6 text-center text-xs text-gray-500 bg-gray-50 rounded-xl border border-gray-100">
+                  No active matching device sessions found.
+                </div>
+              ) : (
+                <div className="divide-y divide-gray-100 border border-gray-200 rounded-xl overflow-hidden">
+                  {displayedSessions.map((sess) => {
+                    const DeviceIcon =
+                      sess.deviceType === 'MOBILE'
+                        ? Smartphone
+                        : sess.deviceType === 'TABLET'
+                        ? Tablet
+                        : Monitor;
+
+                    return (
+                      <div
+                        key={sess.id}
+                        className={`p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                          sess.isCurrent ? 'bg-emerald-50/60' : 'bg-white hover:bg-gray-50/80'
+                        }`}
+                      >
+                        <div className="flex items-start gap-3 min-w-0">
+                          <div
+                            className={`w-9 h-9 rounded-xl flex items-center justify-center flex-shrink-0 ${
+                              sess.isCurrent
+                                ? 'bg-[#064D2B] text-white'
+                                : sess.user?.role === 'ADMIN'
+                                ? 'bg-amber-100 text-amber-800'
+                                : 'bg-gray-100 text-gray-600'
+                            }`}
+                          >
+                            <DeviceIcon size={18} />
+                          </div>
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <strong className="text-xs font-extrabold text-gray-900">{sess.deviceName}</strong>
+                              {sess.isCurrent && (
+                                <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-emerald-600 text-white">
+                                  THIS DEVICE
+                                </span>
+                              )}
+                              <span
+                                className={`px-1.5 py-0.5 rounded text-[9px] font-black uppercase border ${
+                                  sess.user?.role === 'ADMIN'
+                                    ? 'bg-purple-50 text-purple-800 border-purple-200'
+                                    : sess.user?.role === 'ACCOUNTANT'
+                                    ? 'bg-blue-50 text-blue-800 border-blue-200'
+                                    : 'bg-gray-50 text-gray-700 border-gray-200'
+                                }`}
+                              >
+                                {sess.user?.role || 'USER'}
+                              </span>
+                            </div>
+                            <div className="text-[11px] text-gray-600 mt-0.5 truncate">
+                              <span className="font-semibold text-gray-800">{sess.user?.name}</span> ·{' '}
+                              <span className="font-mono">{sess.user?.email}</span>
+                            </div>
+                            <div className="flex items-center gap-3 flex-wrap text-[10px] text-gray-500 mt-1">
+                              <span className="inline-flex items-center gap-1 font-mono">
+                                <Globe size={11} /> IP: {sess.ipAddress || 'Unknown'}
+                              </span>
+                              <span className="inline-flex items-center gap-1">
+                                <Clock size={11} /> Last active: {formatLastActive(sess.lastActiveAt)}
+                              </span>
+                              <span>
+                                Signed in: {new Date(sess.createdAt).toLocaleString('en-IN')}
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-2 shrink-0">
+                          {sess.isCurrent ? (
+                            <span className="px-3 py-1.5 rounded-xl bg-emerald-100 text-emerald-900 font-bold text-[11px] border border-emerald-200">
+                              Active Now
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={revokingId === sess.id}
+                              onClick={() => handleRevokeSession(sess.id, `${sess.deviceName} (${sess.user?.name})`)}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-rose-50 hover:bg-rose-600 text-rose-700 hover:text-white border border-rose-200 rounded-xl text-xs font-bold transition disabled:opacity-50 cursor-pointer"
+                            >
+                              <LogOut size={13} />
+                              {revokingId === sess.id ? 'Logging out...' : 'Log Out Device'}
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {recentRevoked.length > 0 && (
+                <div className="pt-2 border-t border-gray-100">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-gray-500 block mb-2">
+                    Recent Logged-Out / Revoked Devices
+                  </span>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                    {recentRevoked.slice(0, 6).map((rev) => (
+                      <div key={rev.id} className="p-2.5 rounded-xl bg-gray-50 border border-gray-200/80 text-[11px]">
+                        <div className="flex items-center justify-between gap-1">
+                          <strong className="text-gray-800 truncate">{rev.deviceName}</strong>
+                          <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-gray-200 text-gray-700 shrink-0">
+                            {rev.revokedReason || 'LOGGED_OUT'}
+                          </span>
+                        </div>
+                        <div className="text-gray-500 truncate mt-0.5">
+                          {rev.user?.name} · {rev.ipAddress || 'Unknown IP'}
+                        </div>
+                        <div className="text-[10px] text-gray-400 mt-0.5">
+                          Ended: {rev.revokedAt ? new Date(rev.revokedAt).toLocaleString('en-IN') : '-'}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          );
+        })()}
 
         {/* Database Connection & Architecture */}
         <div className="bg-white p-5 rounded-2xl border border-gray-200 shadow-sm space-y-4 md:col-span-2">

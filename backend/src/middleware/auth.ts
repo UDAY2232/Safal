@@ -54,6 +54,7 @@ export interface AuthenticatedUser {
 
 export interface AuthRequest extends Request {
   user?: AuthenticatedUser;
+  sessionId?: string;
 }
 
 export async function authenticateToken(req: AuthRequest, res: Response, next: NextFunction) {
@@ -73,6 +74,7 @@ export async function authenticateToken(req: AuthRequest, res: Response, next: N
       userId: string;
       role?: string;
       pwdSig?: string;
+      sessionId?: string;
     };
     const user = await prisma.user.findUnique({
       where: { id: decoded.userId },
@@ -98,6 +100,40 @@ export async function authenticateToken(req: AuthRequest, res: Response, next: N
         message: 'Your session has been terminated because the password was changed. Please log in again with your new password.',
       });
     }
+
+    // Strict Per-Device Session Validation:
+    // Reject tokens without an active, unrevoked UserSession row so remotely logged-out devices are blocked immediately.
+    if (!decoded.sessionId) {
+      return res.status(401).json({
+        error: 'SESSION_REVOKED',
+        message: 'Session expired due to security update. Please sign in again.',
+      });
+    }
+    const activeSession = await prisma.userSession.findUnique({
+      where: { id: decoded.sessionId },
+    });
+    if (
+      !activeSession ||
+      !activeSession.isActive ||
+      activeSession.revokedAt ||
+      activeSession.userId !== user.id ||
+      activeSession.expiresAt <= new Date()
+    ) {
+      return res.status(401).json({
+        error: 'SESSION_REVOKED',
+        message: 'This device session has been logged out. Please sign in again.',
+      });
+    }
+
+    if (Date.now() - activeSession.lastActiveAt.getTime() > 60_000) {
+      prisma.userSession
+        .update({
+          where: { id: activeSession.id },
+          data: { lastActiveAt: new Date() },
+        })
+        .catch(() => {});
+    }
+    req.sessionId = activeSession.id;
 
     if (!user.isActive || (user.role === 'VENDOR' && user.vendorProfile?.status === 'SUSPENDED')) {
       if (user.role === 'VENDOR') {

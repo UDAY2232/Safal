@@ -102,6 +102,17 @@ export const api = {
   getMe: () => request<any>('/auth/me'),
   logout: () => request<any>('/auth/logout', { method: 'POST' }),
   resetPassword: (data: any) => request<any>('/auth/reset-password', { method: 'POST', body: JSON.stringify(data) }),
+  getAuthSessions: (params?: { scope?: 'admin' | 'all' | 'self'; userId?: string }) => {
+    const q = new URLSearchParams();
+    if (params?.scope) q.set('scope', params.scope);
+    if (params?.userId) q.set('userId', params.userId);
+    const qs = q.toString();
+    return request<any>(`/auth/sessions${qs ? `?${qs}` : ''}`);
+  },
+  revokeAuthSession: (sessionId: string) =>
+    request<any>(`/auth/sessions/${encodeURIComponent(sessionId)}`, { method: 'DELETE' }),
+  revokeOtherAuthSessions: (data?: { userId?: string; includeCurrent?: boolean }) =>
+    request<any>('/auth/sessions/revoke-others', { method: 'POST', body: JSON.stringify(data || {}) }),
 
   // Admin
   getAdminDashboard: () => request<any>('/admin/dashboard'),
