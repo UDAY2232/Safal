@@ -799,7 +799,7 @@ export const AttendancePage: React.FC<AttendancePageProps> = ({ user }) => {
                   ₹{Number(employeeSummary?.deductionSummary?.totalPenaltyAccrued || 0).toLocaleString('en-IN')}
                 </div>
                 <div className="text-[11px] text-amber-700 mt-1">
-                  Late arrivals: ₹100 / completed hour (&gt;59m grace)
+                  Late: ₹100/hr (&gt;59m) · Early Out: ₹100 per 30m early
                 </div>
               </div>
 
@@ -892,7 +892,18 @@ export const AttendancePage: React.FC<AttendancePageProps> = ({ user }) => {
                             {formatTime(rec.clockInTime)}
                           </td>
                           <td className="py-3 px-3 font-mono font-semibold text-gray-700 whitespace-nowrap">
-                            {rec.clockOutTime ? formatTime(rec.clockOutTime) : <span className="text-amber-600 font-bold">In Office</span>}
+                            {rec.clockOutTime ? (
+                              <div>
+                                <div>{formatTime(rec.clockOutTime)}</div>
+                                {Number(rec.earlyDepartureMinutes || 0) > 0 && (
+                                  <span className="inline-block mt-0.5 px-1.5 py-0.5 rounded bg-rose-600 text-white text-[9px] font-extrabold">
+                                    -{rec.earlyDeparturePercentage}% ({rec.earlyDepartureMinutes}m early)
+                                  </span>
+                                )}
+                              </div>
+                            ) : (
+                              <span className="text-amber-600 font-bold">In Office</span>
+                            )}
                           </td>
                           <td className="py-3 px-3">
                             <div className="font-semibold text-gray-800 text-[11px] truncate max-w-[160px]">
@@ -907,6 +918,11 @@ export const AttendancePage: React.FC<AttendancePageProps> = ({ user }) => {
                             {rec.lateMinutes > 0 && (
                               <div className="text-[10px] text-amber-700 font-semibold mt-0.5">
                                 {rec.lateMinutes} mins late
+                              </div>
+                            )}
+                            {Number(rec.earlyDepartureMinutes || 0) > 0 && (
+                              <div className="text-[10px] text-rose-700 font-bold mt-0.5">
+                                {rec.earlyDepartureMinutes}m early out (-₹{rec.earlyDeparturePenalty})
                               </div>
                             )}
                           </td>
@@ -1234,7 +1250,14 @@ export const AttendancePage: React.FC<AttendancePageProps> = ({ user }) => {
                               </td>
                               <td className="py-3 px-3 font-mono font-semibold text-gray-700">
                                 {att?.clockOutTime ? (
-                                  formatTime(att.clockOutTime)
+                                  <div>
+                                    <div>{formatTime(att.clockOutTime)}</div>
+                                    {Number(att?.earlyDepartureMinutes || 0) > 0 && (
+                                      <span className="inline-block mt-0.5 px-1.5 py-0.5 rounded bg-rose-600 text-white text-[9px] font-extrabold">
+                                        -{att.earlyDeparturePercentage}% ({att.earlyDepartureMinutes}m early)
+                                      </span>
+                                    )}
+                                  </div>
                                 ) : att?.clockInTime ? (
                                   <span className="text-amber-600 font-bold">In Shift Now</span>
                                 ) : (
@@ -1262,11 +1285,12 @@ export const AttendancePage: React.FC<AttendancePageProps> = ({ user }) => {
                                 )}
                               </td>
                               <td className="py-3 px-3">{getStatusBadge(staff.displayStatus)}</td>
-                              <td className="py-3 px-3 font-mono font-bold">
+                                <td className="py-3 px-3 font-mono font-bold">
                                 {penalty > 0 ? (
                                   <span className={att.penaltyWaived ? 'text-gray-400 line-through' : 'text-rose-700'}>
                                     ₹{penalty}
-                                    {att.lateMinutes > 0 ? ` (${att.lateMinutes}m)` : ''}
+                                    {att.lateMinutes > 0 ? ` (Late ${att.lateMinutes}m)` : ''}
+                                    {Number(att.earlyDepartureMinutes || 0) > 0 ? ` (Early -${att.earlyDepartureMinutes}m)` : ''}
                                   </span>
                                 ) : (
                                   <span className="text-emerald-700">₹0</span>

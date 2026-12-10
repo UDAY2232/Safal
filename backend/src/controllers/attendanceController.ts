@@ -387,7 +387,8 @@ export async function clockOut(req: AuthRequest, res: Response) {
 
     const today = getTodayDate();
     const now = new Date();
-    const { timeFormatted } = getIstTimeDetails(now);
+    const outIst = getIstTimeDetails(now);
+    const { timeFormatted } = outIst;
 
     const existing = await prisma.attendanceRecord.findUnique({
       where: {
@@ -482,6 +483,18 @@ export async function clockOut(req: AuthRequest, res: Response) {
       employeeId: (existing as any).employee?.employeeId,
     });
 
+    // Progressive Early Departure Detection & Penalty (₹100 per 30-min block early before shift end)
+    const shiftEndTotalMinutes = shift.endHour * 60 + shift.endMinute;
+    const actualOutTotalMinutes = outIst.hour * 60 + outIst.minute;
+    const earlyMinutes = Math.max(0, shiftEndTotalMinutes - actualOutTotalMinutes);
+    const earlyBlocks30 = earlyMinutes > 0 ? Math.ceil(earlyMinutes / 30) : 0;
+    const earlyPenalty = earlyBlocks30 * 100;
+    const earlyPercentage =
+      earlyMinutes > 0
+        ? Math.max(1, Math.min(100, Math.round((earlyMinutes / Math.max(1, shift.totalMinutes)) * 100)))
+        : 0;
+    const totalCombinedPenalty = Number(existing.penaltyAmount || 0) + earlyPenalty;
+
     // If worked less than half of their shift duration, mark as HALF_DAY unless already LATE
     const halfShiftMinutes = Math.floor(shift.totalMinutes / 2);
     let finalStatus = existing.status;
@@ -493,19 +506,28 @@ export async function clockOut(req: AuthRequest, res: Response) {
     const mins = totalMinutes % 60;
     const durationStr = `${hours}h ${mins}m`;
 
+    const earlyNote =
+      earlyMinutes > 0
+        ? ` | Early departure by ${earlyMinutes}m (${earlyPercentage}% before ${shift.endTimeFormatted}) — Deduction: ₹${earlyPenalty} (${earlyBlocks30} × 30m @ ₹100)`
+        : '';
+
     const updated = await prisma.attendanceRecord.update({
       where: { id: existing.id },
       data: {
         clockOutTime: now,
         totalMinutes,
         status: finalStatus,
+        earlyDepartureMinutes: earlyMinutes,
+        earlyDeparturePenalty: earlyPenalty,
+        earlyDeparturePercentage: earlyPercentage,
+        penaltyAmount: totalCombinedPenalty,
         clockOutPhotoUrl: uploadedOutPhoto,
         clockOutLatitude: rawLat,
         clockOutLongitude: rawLng,
         clockOutGpsAccuracyMeters: rawAccuracy,
         clockOutDistanceMeters: distanceMeters,
         clockOutLocationStatus: 'VERIFIED',
-        notes: `${existing.notes ? existing.notes + ' | ' : ''}Office Out at ${timeFormatted} (Worked: ${durationStr} / ${shift.displayTiming} · ${shift.shiftName} · GPS Verified ${distanceMeters}m)`,
+        notes: `${existing.notes ? existing.notes + ' | ' : ''}Office Out at ${timeFormatted} (Worked: ${durationStr} / ${shift.displayTiming} · ${shift.shiftName} · GPS Verified ${distanceMeters}m)${earlyNote}`,
       },
       include: {
         user: { select: { id: true, name: true, email: true, role: true } },
@@ -514,6 +536,38 @@ export async function clockOut(req: AuthRequest, res: Response) {
       },
     });
 
+    let deductionRecord = null;
+    if (earlyPenalty > 0 && existing.employeeId) {
+      const monthYear = `${today.getUTCFullYear()}-${String(today.getUTCMonth() + 1).padStart(2, '0')}`;
+      const existingDeduction = await prisma.attendanceSalaryDeduction.findUnique({
+        where: { attendanceRecordId: existing.id },
+      });
+      const earlyDedNote = `Early departure by ${earlyMinutes}m (${earlyPercentage}% early before ${shift.endTimeFormatted}) on ${today.toISOString().split('T')[0]}: ₹${earlyPenalty} (${earlyBlocks30} × 30m @ ₹100).`;
+      if (existingDeduction) {
+        deductionRecord = await prisma.attendanceSalaryDeduction.update({
+          where: { id: existingDeduction.id },
+          data: {
+            lateDurationMinutes: existingDeduction.lateDurationMinutes + earlyMinutes,
+            penaltyAmount: Number(existingDeduction.penaltyAmount) + earlyPenalty,
+            notes: `${existingDeduction.notes ? existingDeduction.notes + ' | ' : ''}${earlyDedNote}`,
+          },
+        });
+      } else {
+        deductionRecord = await prisma.attendanceSalaryDeduction.create({
+          data: {
+            attendanceRecordId: existing.id,
+            employeeId: existing.employeeId,
+            date: today,
+            lateDurationMinutes: earlyMinutes,
+            penaltyAmount: earlyPenalty,
+            status: 'PENDING_APPROVAL',
+            payPeriodMonthYear: monthYear,
+            notes: earlyDedNote,
+          },
+        });
+      }
+    }
+
     await createAuditLog({
       userId,
       userName: userPayload.name,
@@ -521,12 +575,22 @@ export async function clockOut(req: AuthRequest, res: Response) {
       action: 'CLOCK_OUT',
       entityType: 'ATTENDANCE',
       entityId: updated.id,
-      details: `${userPayload.name} clocked out at ${timeFormatted}. Total duration: ${durationStr} (GPS Verified ${distanceMeters}m)`,
+      details: `${userPayload.name} clocked out at ${timeFormatted}. Total duration: ${durationStr}${earlyMinutes > 0 ? `, Early: ${earlyMinutes}m (${earlyPercentage}%), Early Penalty: ₹${earlyPenalty}` : ''} (GPS Verified ${distanceMeters}m)`,
     });
 
     return res.json({
-      message: `Location verified. Office Out recorded at ${timeFormatted}. Shift completed (${durationStr}). Have a great evening!`,
+      message:
+        earlyMinutes > 0
+          ? `Location verified. Office Out recorded at ${timeFormatted} (${earlyMinutes}m early before ${shift.endTimeFormatted} · ${earlyPercentage}% early). Early departure deduction: ₹${earlyPenalty}.`
+          : `Location verified. Office Out recorded at ${timeFormatted}. Shift completed (${durationStr}). Have a great evening!`,
       attendance: updated,
+      deduction: deductionRecord,
+      earlyDeparture: {
+        minutes: earlyMinutes,
+        percentage: earlyPercentage,
+        penaltyAmount: earlyPenalty,
+        shiftEndTime: shift.endTimeFormatted,
+      },
     });
   } catch (error: any) {
     console.error('Clock-out error:', error);
@@ -1792,6 +1856,9 @@ export async function getAdminMonthlyAttendanceReport(req: AuthRequest, res: Res
           clockOutTime: r.clockOutTime,
           status: r.status,
           lateMinutes: r.lateMinutes,
+          earlyDepartureMinutes: r.earlyDepartureMinutes || 0,
+          earlyDeparturePenalty: Number(r.earlyDeparturePenalty || 0),
+          earlyDeparturePercentage: r.earlyDeparturePercentage || 0,
           totalMinutes: r.totalMinutes || 0,
           penaltyAmount: Number(r.penaltyAmount || 0),
           penaltyWaived: r.penaltyWaived,

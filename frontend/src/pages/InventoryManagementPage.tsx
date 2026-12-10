@@ -701,31 +701,6 @@ export const InventoryManagementPage: React.FC<InventoryManagementPageProps> = (
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
-                  <label className="block font-semibold text-gray-700 mb-1">Purchase Order Reference</label>
-                  <select
-                    value={inwardForm.purchaseOrderId}
-                    onChange={(e) => {
-                      const po = (refs?.purchaseOrders || []).find((p: any) => p.id === e.target.value);
-                      setInwardForm({
-                        ...inwardForm,
-                        purchaseOrderId: e.target.value,
-                        vendorName: po ? po.vendorName : inwardForm.vendorName,
-                        fruitName: po?.items?.[0]?.fruitName || inwardForm.fruitName,
-                        variety: po?.items?.[0]?.variety || inwardForm.variety,
-                        vehicleNumber: po?.vehicleNumber || inwardForm.vehicleNumber,
-                      });
-                    }}
-                    className="w-full border border-gray-300 rounded-lg px-2.5 py-2 bg-white"
-                  >
-                    <option value="">-- Optional PO Reference --</option>
-                    {(refs?.purchaseOrders || []).map((po: any) => (
-                      <option key={po.id} value={po.id}>
-                        {po.poNumber} · {po.vendorName} (Rec&apos;d: {po.alreadySubmittedInwardBoxes} boxes)
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
                   <label className="block font-semibold text-gray-700 mb-1">Vendor Name</label>
                   <input
                     value={inwardForm.vendorName}
@@ -735,34 +710,12 @@ export const InventoryManagementPage: React.FC<InventoryManagementPageProps> = (
                   />
                 </div>
                 <div>
-                  <label className="block font-semibold text-gray-700 mb-1">Warehouse / Hub *</label>
-                  <select
-                    required
-                    value={inwardForm.warehouseId}
-                    onChange={(e) => setInwardForm({ ...inwardForm, warehouseId: e.target.value })}
-                    className="w-full border border-gray-300 rounded-lg px-2.5 py-2 bg-white"
-                  >
-                    {(refs?.warehouses || []).map((w: any) => (
-                      <option key={w.id} value={w.id}>{w.name} ({w.code})</option>
-                    ))}
-                  </select>
-                </div>
-                <div>
                   <label className="block font-semibold text-gray-700 mb-1">Fruit Name *</label>
                   <input
                     required
                     value={inwardForm.fruitName}
                     onChange={(e) => setInwardForm({ ...inwardForm, fruitName: e.target.value })}
                     placeholder="e.g. Kashmir Apples, Pomegranate"
-                    className="w-full border border-gray-300 rounded-lg px-2.5 py-2"
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold text-gray-700 mb-1">Variety / Grade</label>
-                  <input
-                    value={inwardForm.variety}
-                    onChange={(e) => setInwardForm({ ...inwardForm, variety: e.target.value })}
-                    placeholder="Grade A / 4L / Bhagwa"
                     className="w-full border border-gray-300 rounded-lg px-2.5 py-2"
                   />
                 </div>
@@ -807,35 +760,6 @@ export const InventoryManagementPage: React.FC<InventoryManagementPageProps> = (
                     min="0"
                     value={inwardForm.damagedBoxes}
                     onChange={(e) => setInwardForm({ ...inwardForm, damagedBoxes: e.target.value })}
-                    className="w-full border border-gray-300 rounded-lg px-2.5 py-2"
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold text-gray-700 mb-1">Gross Weight (Kg)</label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    value={inwardForm.grossWeightKg}
-                    onChange={(e) => setInwardForm({ ...inwardForm, grossWeightKg: e.target.value })}
-                    className="w-full border border-gray-300 rounded-lg px-2.5 py-2"
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold text-gray-700 mb-1">Net Weight (Kg)</label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    value={inwardForm.netWeightKg}
-                    onChange={(e) => setInwardForm({ ...inwardForm, netWeightKg: e.target.value })}
-                    className="w-full border border-gray-300 rounded-lg px-2.5 py-2"
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold text-gray-700 mb-1">Unique Receipt / GRN Ref</label>
-                  <input
-                    value={inwardForm.receiptRef}
-                    onChange={(e) => setInwardForm({ ...inwardForm, receiptRef: e.target.value })}
-                    placeholder="Prevents duplicate PO receipt"
                     className="w-full border border-gray-300 rounded-lg px-2.5 py-2"
                   />
                 </div>

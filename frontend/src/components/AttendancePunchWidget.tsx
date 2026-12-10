@@ -157,6 +157,19 @@ export const AttendancePunchWidget: React.FC<AttendancePunchWidgetProps> = ({
   const remainingMins = Math.max(0, TARGET_WORK_MINUTES - elapsedMinutes);
   const remainingText = `${Math.floor(remainingMins / 60)}h ${remainingMins % 60}m`;
 
+  const istParts = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'Asia/Kolkata',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).formatToParts(currentTime);
+  const nowIstHour = parseInt(istParts.find((p) => p.type === 'hour')?.value || '0', 10);
+  const nowIstMin = parseInt(istParts.find((p) => p.type === 'minute')?.value || '0', 10);
+  const nowIstTotal = nowIstHour * 60 + nowIstMin;
+  const shiftEndTotal = (shiftConfig.endHour ?? 14) * 60 + (shiftConfig.endMinute ?? 0);
+  const earlyNowMinutes = Math.max(0, shiftEndTotal - nowIstTotal);
+  const earlyNowPenalty = earlyNowMinutes > 0 ? Math.ceil(earlyNowMinutes / 30) * 100 : 0;
+
   const formatRecordTime = (dateStr?: string) => {
     if (!dateStr) return '--:--';
     return new Date(dateStr).toLocaleTimeString('en-IN', {
@@ -334,6 +347,12 @@ export const AttendancePunchWidget: React.FC<AttendancePunchWidgetProps> = ({
                     <span>{remainingMins > 0 ? `${remainingText} to ${shiftConfig.endTimeFormatted} Exit` : '🎉 Shift Goal Met!'}</span>
                   </div>
                 </div>
+                {earlyNowMinutes > 0 && (
+                  <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-[11px] font-semibold text-center">
+                    Shift ends at <strong>{shiftConfig.endTimeFormatted}</strong> — leaving now ({earlyNowMinutes}m early) cuts{' '}
+                    <strong>₹{earlyNowPenalty}</strong> (₹100 per 30 mins early).
+                  </div>
+                )}
                 <button
                   onClick={handleStartOfficeOut}
                   disabled={actionLoading || loading}
@@ -353,6 +372,11 @@ export const AttendancePunchWidget: React.FC<AttendancePunchWidgetProps> = ({
                 <p className="text-xs text-emerald-800 mt-1">
                   Office In: <strong>{formatRecordTime(record?.clockInTime)}</strong> · Office Out: <strong>{formatRecordTime(record?.clockOutTime)}</strong>
                 </p>
+                {Number(record?.earlyDepartureMinutes || 0) > 0 && (
+                  <div className="mt-2 inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-extrabold bg-rose-600 text-white">
+                    Early Out: {record.earlyDepartureMinutes}m (-{record.earlyDeparturePercentage}% Red) · -₹{record.earlyDeparturePenalty} Deduction
+                  </div>
+                )}
                 <div className="mt-2 inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-bold bg-emerald-100 text-emerald-900 border border-emerald-300">
                   <span>In-Office Duration: {elapsedText}</span>
                   <span>•</span>

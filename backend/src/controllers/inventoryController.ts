@@ -443,8 +443,8 @@ export async function submitStockInward(req: AuthRequest, res: Response) {
       idempotencyKey,
     } = req.body;
 
-    if (!warehouseId || !fruitName?.trim()) {
-      return res.status(400).json({ error: 'Warehouse and fruit name are required' });
+    if (!fruitName?.trim()) {
+      return res.status(400).json({ error: 'Fruit name is required' });
     }
     const numBoxes = Number(boxes || 0);
     const numAccepted = acceptedBoxes !== undefined && acceptedBoxes !== '' ? Number(acceptedBoxes) : numBoxes;
@@ -456,7 +456,10 @@ export async function submitStockInward(req: AuthRequest, res: Response) {
       });
     }
 
-    const wh = await prisma.inventoryWarehouse.findUnique({ where: { id: warehouseId } });
+    await ensureDefaultWarehouses();
+    const wh = warehouseId
+      ? await prisma.inventoryWarehouse.findUnique({ where: { id: warehouseId } })
+      : await prisma.inventoryWarehouse.findFirst({ where: { isActive: true }, orderBy: { code: 'asc' } });
     if (!wh || !wh.isActive) return res.status(404).json({ error: 'Selected active warehouse not found' });
 
     // Validate & resolve PO if referenced, plus duplicate receipt prevention

@@ -649,14 +649,17 @@ model AttendanceRecord {
   clockOutDistanceMeters    Int?
   clockOutLocationStatus    String?                  @default("VERIFIED") // VERIFIED, OUT_OF_BOUNDS, GPS_ACCURACY_LOW
 
-  // Shift & Late Arrival Penalty Fields
-  assignedShiftName    String?
-  shiftStartTime       String?                       // e.g. "05:30 AM"
-  shiftEndTime         String?                       // e.g. "02:00 PM"
-  lateMinutes          Int                           @default(0)
-  penaltyAmount        Decimal                       @default(0) @db.Decimal(10, 2)
-  penaltyWaived        Boolean                       @default(false)
-  waiverReason         String?
+  // Shift, Late Arrival & Early Departure Penalty Fields
+  assignedShiftName        String?
+  shiftStartTime           String?                       // e.g. "05:30 AM"
+  shiftEndTime             String?                       // e.g. "02:00 PM"
+  lateMinutes              Int                           @default(0)
+  earlyDepartureMinutes    Int                           @default(0)
+  earlyDeparturePenalty    Decimal                       @default(0) @db.Decimal(10, 2)
+  earlyDeparturePercentage Int                           @default(0)
+  penaltyAmount            Decimal                       @default(0) @db.Decimal(10, 2)
+  penaltyWaived            Boolean                       @default(false)
+  waiverReason             String?
 
   // Relations to Payroll Deduction & Correction Requests
   payrollDeduction     AttendanceSalaryDeduction?
