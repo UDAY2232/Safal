@@ -35,7 +35,17 @@ import {
 interface HeaderProps {
   onNavigate: (
     page: string,
-    params?: { orderId?: string; orderNumber?: string; openProof?: boolean }
+    params?: {
+      orderId?: string;
+      orderNumber?: string;
+      openProof?: boolean;
+      section?: string;
+      allotPO?: boolean;
+      openDetail?: boolean;
+      openDispatch?: boolean;
+      expenseId?: string;
+      claimNumber?: string;
+    }
   ) => void;
   onGoBack?: () => void;
   canGoBack?: boolean;

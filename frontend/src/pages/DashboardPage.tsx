@@ -7,6 +7,7 @@ import {
   normalizeOrangeRates,
 } from '../utils/pricingHelper';
 import {
+  CalendarDays,
   CircleDollarSign,
   Clock,
   Clock3,
@@ -525,6 +526,12 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate, onCrea
 
   const formatCurrency = (val: number) => `₹${Number(val || 0).toLocaleString('en-IN')}`;
 
+  const greetingHour = new Date().getHours();
+  const greeting = greetingHour < 12 ? 'Good Morning' : greetingHour < 17 ? 'Good Afternoon' : 'Good Evening';
+  const todayLabel = new Date().toLocaleDateString('en-IN', {
+    weekday: 'long', day: 'numeric', month: 'long', year: 'numeric',
+  });
+
   // Donut chart colors
   const STATUS_COLORS: Record<string, string> = {
     Open: '#087A3E',
@@ -558,54 +565,62 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate, onCrea
   // 1. OPERATIONS CONSOLE (Accountants & Field Employees)
   // -------------------------------------------------------------
   if (isAccountant || isEmployee) {
-    const roleId = isAccountant
-      ? user?.accountantProfile?.accountantId || 'SEI-01'
-      : user?.employee?.employeeId || 'EMP';
-
     return (
       <div className="space-y-6">
-        <div className="bg-gradient-to-r from-[#064D2B] via-[#086333] to-[#0A7B3E] text-white p-6 rounded-2xl shadow-sm border border-emerald-800 flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <div>
-            <div className="flex items-center gap-2 text-emerald-200 text-xs font-bold uppercase tracking-wider mb-1">
-              <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-              <span>{isAccountant ? 'Finance & Procurement Desk' : 'Field Customer Due Desk'}</span>
+        <div className="bg-gradient-to-br from-[#064D2B] via-[#086333] to-[#0A7B3E] text-white p-5 sm:p-6 rounded-2xl shadow-sm border border-emerald-800 relative overflow-hidden">
+          {/* Soft decorative rings */}
+          <div className="absolute -top-16 -right-16 w-56 h-56 rounded-full bg-emerald-400/10 pointer-events-none" />
+          <div className="absolute -bottom-20 -right-6 w-40 h-40 rounded-full bg-amber-300/10 pointer-events-none" />
+          <div className="relative z-10 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+            <div className="flex items-start gap-4 min-w-0">
+              <div className="w-14 h-14 rounded-2xl bg-white/15 backdrop-blur-md border border-white/25 flex items-center justify-center flex-shrink-0 text-xl font-black uppercase tracking-wide">
+                {(user?.name || 'S').split(' ').map((p: string) => p[0]).slice(0, 2).join('')}
+              </div>
+              <div className="min-w-0">
+                <div className="flex items-center gap-2 text-emerald-200 text-[11px] font-bold uppercase tracking-wider mb-0.5">
+                  <CalendarDays size={12} />
+                  <span>{todayLabel}</span>
+                </div>
+                <h1 className="text-xl sm:text-2xl lg:text-[28px] font-extrabold font-['Manrope'] tracking-tight leading-tight">
+                  {greeting}, {user?.name?.split(' ')[0]} 👋
+                </h1>
+                <p className="text-xs text-emerald-100 mt-1 leading-relaxed">
+                  {isAccountant
+                    ? 'Here is your finance desk today — review dues, approve claims and track payments.'
+                    : 'Here is your work today — record dues, check trucks and mark your attendance.'}
+                </p>
+              </div>
             </div>
-            <h1 className="text-2xl font-extrabold font-['Manrope']">
-              {isAccountant ? 'Accountant Operations Console' : 'Employee Operations Console'}
-            </h1>
-            <p className="text-xs text-emerald-100 mt-1">
-              Logged in as <strong>{user?.name}</strong> ({roleId}) · {isAccountant ? 'Maintain fruit POs, review employee expense claims, and track payments.' : isEmployee ? 'Record Customer Dues (CD), submit expense claims, and track daily office attendance.' : 'Initiate fruit POs, submit expense claims, and track daily office attendance.'}
-            </p>
-          </div>
-          <div className="flex items-center gap-2.5 self-start md:self-auto flex-wrap">
-            {isAccountant && (
+            <div className="flex flex-wrap items-center gap-2 self-start lg:self-auto flex-shrink-0">
+              {isAccountant && (
+                <button
+                  onClick={() => onNavigate('Customer Due (CD)')}
+                  className="inline-flex items-center gap-2 px-4 py-2.5 bg-white/10 hover:bg-white/20 text-white rounded-xl text-xs font-bold transition border border-white/20 cursor-pointer"
+                >
+                  <CreditCard size={15} /> Customer Dues
+                </button>
+              )}
+              {isEmployee && (
+                <button
+                  onClick={() => onNavigate('Live Truck Tracking')}
+                  className="inline-flex items-center gap-2 px-4 py-2.5 bg-[#FC8019] hover:bg-[#ea700c] text-white rounded-xl text-xs font-bold transition shadow-sm cursor-pointer"
+                >
+                  <Navigation size={15} /> Live Trucks ({employeeLiveTrips.length})
+                </button>
+              )}
               <button
-                onClick={() => onNavigate('Customer Due (CD)')}
-                className="inline-flex items-center gap-2 px-4 py-2.5 bg-emerald-800/80 hover:bg-emerald-800 text-white rounded-xl text-xs font-bold transition border border-emerald-600/40 shadow-sm"
+                onClick={() => onNavigate('Attendance')}
+                className="inline-flex items-center gap-2 px-4 py-2.5 bg-white/10 hover:bg-white/20 text-white rounded-xl text-xs font-bold transition border border-white/20 cursor-pointer"
               >
-                <CreditCard size={15} /> Customer Due (CD)
+                <Clock size={15} /> Attendance
               </button>
-            )}
-            {isEmployee && (
               <button
-                onClick={() => onNavigate('Live Truck Tracking')}
-                className="inline-flex items-center gap-2 px-4 py-2.5 bg-[#FC8019] hover:bg-[#ea700c] text-white rounded-xl text-xs font-bold transition shadow-sm cursor-pointer"
+                onClick={onCreatePO}
+                className="inline-flex items-center gap-2 px-5 py-2.5 bg-white text-[#064D2B] hover:bg-emerald-50 rounded-xl text-xs font-bold transition shadow-sm cursor-pointer active:scale-95"
               >
-                <Navigation size={15} /> Live Truck Maps ({employeeLiveTrips.length})
+                <Plus size={16} /> {isEmployee ? 'New Customer Due' : 'New PO'}
               </button>
-            )}
-            <button
-              onClick={() => onNavigate('Attendance')}
-              className="inline-flex items-center gap-2 px-4 py-2.5 bg-emerald-800/80 hover:bg-emerald-800 text-white rounded-xl text-xs font-bold transition border border-emerald-600/40 shadow-sm"
-            >
-              <Clock size={15} /> My Attendance
-            </button>
-            <button
-              onClick={onCreatePO}
-              className="inline-flex items-center gap-2 px-5 py-2.5 bg-white text-[#064D2B] hover:bg-emerald-50 rounded-xl text-xs font-bold transition shadow-sm"
-            >
-              <Plus size={16} /> {isEmployee ? 'Create CD [Customer Due]' : 'Create New PO'}
-            </button>
+            </div>
           </div>
         </div>
 
@@ -1261,66 +1276,65 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate, onCrea
         </div>
       )}
 
-      {/* Executive Command Hero Banner (Clean, Creative, Real-World) */}
-      <div className="bg-gradient-to-r from-[#064D2B] via-[#086333] to-[#0A7B3E] text-white p-6 rounded-2xl shadow-sm border border-emerald-800 mb-6 relative overflow-hidden">
+      {/* Personalized Admin Home Hero */}
+      <div className="bg-gradient-to-br from-[#064D2B] via-[#086333] to-[#0A7B3E] text-white p-5 sm:p-6 rounded-2xl shadow-sm border border-emerald-800 mb-6 relative overflow-hidden">
+        <div className="absolute -top-16 -right-16 w-56 h-56 rounded-full bg-emerald-400/10 pointer-events-none" />
+        <div className="absolute -bottom-20 -right-6 w-40 h-40 rounded-full bg-amber-300/10 pointer-events-none" />
         <div className="relative z-10 flex flex-col lg:flex-row lg:items-center justify-between gap-5">
-          <div>
-            <div className="flex items-center gap-2 text-emerald-200 text-xs font-bold uppercase tracking-wider mb-1.5">
-              <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-              <span>SAFAL Executive Control · FY 2026-27</span>
+          <div className="min-w-0">
+            <div className="flex items-center gap-2 text-emerald-200 text-[11px] font-bold uppercase tracking-wider mb-0.5">
+              <CalendarDays size={12} />
+              <span>{todayLabel} · FY 2026-27</span>
             </div>
-            <h1 className="text-2xl lg:text-3xl font-extrabold font-['Manrope'] tracking-tight">
-              Executive Management &amp; Financial Overview
+            <h1 className="text-xl sm:text-2xl lg:text-[28px] font-extrabold font-['Manrope'] tracking-tight leading-tight">
+              {greeting}, {user?.name?.split(' ')[0]} 👋
             </h1>
-            <p className="text-xs text-emerald-100 mt-1.5 max-w-2xl leading-relaxed">
-              Consolidated fruit procurement pipeline, cold storage warehouse commitments, workforce wage obligations, and realized net performance for <strong>SAFAL EXPORT AND IMPORT PVT LTD</strong>.
+            <p className="text-xs text-emerald-100 mt-1 max-w-2xl leading-relaxed">
+              Welcome to your SAFAL control centre — procurement, warehouse, workforce and finances at a glance.
             </p>
 
-            <div className="flex flex-wrap items-center gap-3 mt-4 pt-3 border-t border-emerald-700/60 text-xs">
-              <span className="inline-flex items-center gap-1.5 bg-black/15 px-3 py-1 rounded-full text-emerald-100 border border-emerald-500/20">
-                <span className="font-semibold text-white">Hub 1:</span> Cold Storage Optimal (-0.5°C)
-              </span>
+            <div className="flex flex-wrap items-center gap-2.5 mt-4 text-xs">
               <span className="inline-flex items-center gap-1.5 bg-black/15 px-3 py-1 rounded-full text-emerald-100 border border-emerald-500/20">
                 <span className="font-semibold text-white">Active POs:</span>{' '}
                 {summary.totalPOs} {summary.totalPOs === 1 ? 'Order' : 'Orders'} ({formatCurrency(summary.totalPOAmount)})
               </span>
               <span className="inline-flex items-center gap-1.5 bg-black/15 px-3 py-1 rounded-full text-emerald-100 border border-emerald-500/20">
-                <span className="font-semibold text-white">Active CDs:</span>{' '}
-                {summary.totalCDs || 0} {(summary.totalCDs || 0) === 1 ? 'Customer Due' : 'Customer Dues'} ({formatCurrency(summary.totalCDAmount || 0)} · Due: {formatCurrency(summary.totalCDDue || 0)})
+                <span className="font-semibold text-white">Customer Dues:</span>{' '}
+                {summary.totalCDs || 0} ({formatCurrency(summary.totalCDDue || 0)} pending)
               </span>
             </div>
           </div>
 
-          <div className="flex flex-wrap lg:flex-col gap-2.5 self-start lg:self-auto flex-shrink-0">
-            <button
-              onClick={() => onNavigate('Customer Due (CD)')}
-              className="inline-flex items-center justify-center gap-2 px-4 py-2 bg-emerald-800/80 hover:bg-emerald-800 text-white rounded-xl text-xs font-bold transition border border-emerald-600/40"
-            >
-              <CreditCard size={14} /> Customer Due (CD)
-            </button>
+          <div className="flex flex-wrap lg:grid lg:grid-cols-2 gap-2 self-start lg:self-auto flex-shrink-0">
             <button
               onClick={onCreatePO}
-              className="inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-white text-[#064D2B] hover:bg-emerald-50 rounded-xl text-xs font-bold transition shadow-sm"
+              className="inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-white text-[#064D2B] hover:bg-emerald-50 rounded-xl text-xs font-bold transition shadow-sm active:scale-95 col-span-2 lg:col-span-1"
             >
               <Plus size={16} /> Create PO
             </button>
             <button
-              onClick={() => onNavigate('Attendance')}
-              className="inline-flex items-center justify-center gap-2 px-4 py-2 bg-emerald-800/80 hover:bg-emerald-800 text-white rounded-xl text-xs font-bold transition border border-emerald-600/40"
+              onClick={() => onNavigate('Customer Due (CD)')}
+              className="inline-flex items-center justify-center gap-2 px-4 py-2 bg-white/10 hover:bg-white/20 text-white rounded-xl text-xs font-bold transition border border-white/20 cursor-pointer"
             >
-              <Clock size={14} /> Staff Attendance
+              <CreditCard size={14} /> Customer Dues
+            </button>
+            <button
+              onClick={() => onNavigate('Attendance')}
+              className="inline-flex items-center justify-center gap-2 px-4 py-2 bg-white/10 hover:bg-white/20 text-white rounded-xl text-xs font-bold transition border border-white/20 cursor-pointer"
+            >
+              <Clock size={14} /> Attendance
             </button>
             <button
               onClick={() => onNavigate('Employee Expenses')}
-              className="inline-flex items-center justify-center gap-2 px-4 py-2 bg-emerald-800/80 hover:bg-emerald-800 text-white rounded-xl text-xs font-bold transition border border-emerald-600/40"
+              className="inline-flex items-center justify-center gap-2 px-4 py-2 bg-white/10 hover:bg-white/20 text-white rounded-xl text-xs font-bold transition border border-white/20 cursor-pointer"
             >
-              Review Expenses
+              Expenses
             </button>
             <button
               onClick={() => onNavigate('Reports')}
-              className="inline-flex items-center justify-center gap-2 px-4 py-2 bg-emerald-800/80 hover:bg-emerald-800 text-white rounded-xl text-xs font-bold transition border border-emerald-600/40"
+              className="inline-flex items-center justify-center gap-2 px-4 py-2 bg-white/10 hover:bg-white/20 text-white rounded-xl text-xs font-bold transition border border-white/20 cursor-pointer"
             >
-              Download P&amp;L CSV
+              P&amp;L Reports
             </button>
           </div>
         </div>

@@ -131,14 +131,22 @@ function MainApp() {
     toastTimerRef.current = setTimeout(() => setToast(''), 3000);
   }, []);
 
-  const [navParams, setNavParams] = useState<{
-    orderId?: string;
-    orderNumber?: string;
-    openProof?: boolean;
-  } | null>(null);
-
   // Whenever the authenticated user logs in or switches, automatically land on 'Dashboard'
   const prevUserIdRef = React.useRef<string | null>(null);
+  // Global search result navigation (emitted by the GlobalSearch bar in the Header)
+  useEffect(() => {
+    if (!user) return;
+    const handler = (e: Event) => {
+      const detail = (e as CustomEvent).detail || {};
+      if (detail.page) {
+        navigate(detail.page, detail.params || undefined);
+      }
+    };
+    window.addEventListener('safal_global_search_navigate', handler);
+    return () => window.removeEventListener('safal_global_search_navigate', handler);
+  }, [user]);
+
+
   useEffect(() => {
     if (user && user.id !== prevUserIdRef.current) {
       prevUserIdRef.current = user.id;
@@ -202,9 +210,31 @@ function MainApp() {
     }
   }, [user?.role, activePage]);
 
+  const [navParams, setNavParams] = useState<{
+    orderId?: string;
+    orderNumber?: string;
+    openProof?: boolean;
+    section?: string;
+    allotPO?: boolean;
+    openDetail?: boolean;
+    openDispatch?: boolean;
+    expenseId?: string;
+    claimNumber?: string;
+  } | null>(null);
+
   const navigate = (
     page: string,
-    params?: { orderId?: string; orderNumber?: string; openProof?: boolean }
+    params?: {
+      orderId?: string;
+      orderNumber?: string;
+      openProof?: boolean;
+      section?: string;
+      allotPO?: boolean;
+      openDetail?: boolean;
+      openDispatch?: boolean;
+      expenseId?: string;
+      claimNumber?: string;
+    }
   ) => {
     let clean = page.replace(/^\//, '');
     if (clean.startsWith('buyer/bills')) {
