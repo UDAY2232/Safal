@@ -16,6 +16,7 @@ import { useAuth } from '../context/AuthContext';
 import { api } from '../services/api';
 import type { Notification as AppNotification } from '../types';
 import { SendNoticeModal } from './SendNoticeModal';
+import { GlobalSearch } from './GlobalSearch';
 import {
   getMobilePushStatus,
   requestMobileNotificationPermission,
@@ -27,7 +28,17 @@ import {
 interface HeaderProps {
   onNavigate: (
     page: string,
-    params?: { orderId?: string; orderNumber?: string; openProof?: boolean }
+    params?: {
+      orderId?: string;
+      orderNumber?: string;
+      openProof?: boolean;
+      section?: string;
+      allotPO?: boolean;
+      openDetail?: boolean;
+      openDispatch?: boolean;
+      expenseId?: string;
+      claimNumber?: string;
+    }
   ) => void;
   onGoBack?: () => void;
   canGoBack?: boolean;
@@ -334,6 +345,13 @@ export const Header: React.FC<HeaderProps> = ({
             </div>
           </div>
         </div>
+
+        {/* Global Search (Desktop & Tablet) */}
+        {user?.role !== 'VENDOR' && user?.role !== 'BUYER' && (
+          <div className="hidden md:flex flex-1 justify-center px-2 min-w-0">
+            <GlobalSearch />
+          </div>
+        )}
 
         {/* Right: Operational Controls & User Profile */}
         <div className="flex items-center gap-1.5 sm:gap-2.5 flex-shrink-0">

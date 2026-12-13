@@ -87,6 +87,7 @@ export const InventoryManagementPage: React.FC<InventoryManagementPageProps> = (
   const [refs, setRefs] = useState<any>({ purchaseOrders: [], buyers: [], invoices: [], warehouses: [], inwardEntries: [] });
   const [availabilityResp, setAvailabilityResp] = useState<any>(null);
   const [availFilter, setAvailFilter] = useState({ warehouseId: 'ALL', search: '' });
+  const [availView, setAvailView] = useState<'cards' | 'table'>('cards');
 
   const [myHistoryResp, setMyHistoryResp] = useState<any>(null);
   const [myHistFilter, setMyHistFilter] = useState({ type: 'ALL', status: 'ALL', search: '', fromDate: '', toDate: '', page: 1 });
@@ -1250,6 +1251,80 @@ export const InventoryManagementPage: React.FC<InventoryManagementPageProps> = (
             </div>
           </div>
 
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-xs text-gray-500 font-semibold">
+              {(availabilityResp?.availability || []).length} product{(availabilityResp?.availability || []).length === 1 ? '' : 's'} in stock
+            </p>
+            <div className="flex items-center gap-1 bg-white border border-gray-200 rounded-lg p-0.5">
+              <button
+                type="button"
+                onClick={() => setAvailView('cards')}
+                className={`flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-bold transition cursor-pointer ${
+                  availView === 'cards' ? 'bg-[#064D2B] text-white' : 'text-gray-500 hover:bg-gray-50'
+                }`}
+              >
+                <Boxes size={12} /> Cards
+              </button>
+              <button
+                type="button"
+                onClick={() => setAvailView('table')}
+                className={`flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-bold transition cursor-pointer ${
+                  availView === 'table' ? 'bg-[#064D2B] text-white' : 'text-gray-500 hover:bg-gray-50'
+                }`}
+              >
+                <History size={12} /> Table
+              </button>
+            </div>
+          </div>
+
+          {availView === 'cards' && (
+            loading ? (
+              <div className="text-center text-gray-500 text-xs py-8">Loading stock availability...</div>
+            ) : (availabilityResp?.availability || []).length === 0 ? (
+              <div className="bg-white border border-gray-200 rounded-xl p-8 text-center text-gray-400 text-xs">
+                No approved stock balances in inventory yet.
+              </div>
+            ) : (
+              <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-3">
+                {(availabilityResp?.availability || []).map((b: any) => {
+                  const net = Number(b.netAvailableBoxes || 0);
+                  const isOut = net <= 0;
+                  const isLow = !isOut && net < 20;
+                  const statusLabel = isOut ? 'Out of Stock' : isLow ? 'Low Stock' : 'In Stock';
+                  const statusClass = isOut
+                    ? 'bg-red-50 text-red-700 border-red-200'
+                    : isLow
+                    ? 'bg-amber-50 text-amber-700 border-amber-200'
+                    : 'bg-emerald-50 text-emerald-700 border-emerald-200';
+                  return (
+                    <div
+                      key={b.id}
+                      className="bg-white border border-gray-200 rounded-2xl p-3.5 flex flex-col gap-2 hover:shadow-lg hover:border-emerald-300 transition-shadow"
+                    >
+                      <div className="w-full h-16 rounded-xl bg-gradient-to-br from-emerald-100 via-emerald-50 to-amber-50 flex items-center justify-center flex-shrink-0 overflow-hidden">
+                        <PackageCheck size={26} className="text-[#087a3e]/70" />
+                      </div>
+                      <div className="min-w-0">
+                        <p className="text-sm font-extrabold text-gray-900 truncate">{b.fruitName}</p>
+                        <p className="text-[11px] text-gray-500 truncate">{b.variety} · {b.warehouseName}</p>
+                      </div>
+                      <div className="flex items-end justify-between gap-1 mt-auto">
+                        <div>
+                          <span className="block text-[10px] font-semibold text-gray-400 uppercase tracking-wide">Net Available</span>
+                          <strong className="text-base text-[#064D2B] leading-none">{fmtNum(net)} <span className="text-[10px] font-semibold text-gray-500">boxes</span></strong>
+                        </div>
+                        <span className={`px-2 py-0.5 rounded-full border text-[10px] font-bold flex-shrink-0 ${statusClass}`}>
+                          {statusLabel}
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )
+          )}
+
+          {availView === 'table' && (
           <div className="bg-white border border-gray-200 rounded-xl overflow-hidden">
             <div className="overflow-x-auto">
               <table className="w-full text-xs text-left">
@@ -1288,6 +1363,7 @@ export const InventoryManagementPage: React.FC<InventoryManagementPageProps> = (
               </table>
             </div>
           </div>
+          )}
         </div>
       )}
 
