@@ -19,8 +19,13 @@ export const SafalLaunchSplash: React.FC<SafalLaunchSplashProps> = ({ onComplete
   const [exiting, setExiting] = useState(false);
 
   useEffect(() => {
-    const fadeTimer = setTimeout(() => setExiting(true), 2620);
-    const doneTimer = setTimeout(() => onComplete(), 3060);
+    const preboot = document.getElementById('safal-preboot-splash');
+    if (preboot) preboot.remove();
+    document.documentElement.style.backgroundColor = '';
+    document.body.style.backgroundColor = '';
+
+    const fadeTimer = setTimeout(() => setExiting(true), 3580);
+    const doneTimer = setTimeout(() => onComplete(), 4000);
     return () => {
       clearTimeout(fadeTimer);
       clearTimeout(doneTimer);
@@ -35,8 +40,8 @@ export const SafalLaunchSplash: React.FC<SafalLaunchSplashProps> = ({ onComplete
         setExiting(true);
         setTimeout(onComplete, 220);
       }}
-      className={`safal-launch-splash fixed inset-0 z-[999999] flex items-center justify-center bg-[#02140B]/96 backdrop-blur-md transition-all duration-450 ease-out ${
-        exiting ? 'opacity-0 scale-[1.03] pointer-events-none' : 'opacity-100 scale-100'
+      className={`safal-launch-splash fixed inset-0 z-[999999] flex items-center justify-center bg-[#02140B] transition-opacity duration-400 ease-out ${
+        exiting ? 'opacity-0 pointer-events-none' : 'opacity-100'
       }`}
     >
       {/* Mobile App Frame (480px crisp vertical stage) */}
@@ -46,23 +51,21 @@ export const SafalLaunchSplash: React.FC<SafalLaunchSplashProps> = ({ onComplete
           background: 'linear-gradient(172deg, #031B0E 0%, #063D22 46%, #042514 82%, #02130A 100%)',
         }}
       >
-        {/* Dual Volumetric Sweeping Stage Spotlights */}
+        {/* Dual Volumetric Sweeping Stage Spotlights (GPU-friendly gradients, zero blur filter lag) */}
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute -top-20 -left-20 w-[360px] h-[520px] origin-top-left splash-beam-left"
+          className="pointer-events-none absolute -top-20 -left-20 w-[340px] h-[500px] origin-top-left splash-beam-left"
           style={{
             background:
-              'conic-gradient(from 132deg at 18% 0%, transparent 0deg, rgba(52, 211, 153, 0.28) 16deg, rgba(16, 185, 129, 0.08) 34deg, transparent 50deg)',
-            filter: 'blur(12px)',
+              'conic-gradient(from 132deg at 18% 0%, transparent 0deg, rgba(52, 211, 153, 0.24) 16deg, rgba(16, 185, 129, 0.06) 36deg, transparent 52deg)',
           }}
         />
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute -top-20 -right-20 w-[360px] h-[520px] origin-top-right splash-beam-right"
+          className="pointer-events-none absolute -top-20 -right-20 w-[340px] h-[500px] origin-top-right splash-beam-right"
           style={{
             background:
-              'conic-gradient(from 200deg at 82% 0%, transparent 0deg, rgba(251, 191, 36, 0.25) 16deg, rgba(16, 185, 129, 0.12) 34deg, transparent 50deg)',
-            filter: 'blur(12px)',
+              'conic-gradient(from 200deg at 82% 0%, transparent 0deg, rgba(251, 191, 36, 0.2) 16deg, rgba(16, 185, 129, 0.08) 36deg, transparent 52deg)',
           }}
         />
 
@@ -118,6 +121,8 @@ export const SafalLaunchSplash: React.FC<SafalLaunchSplashProps> = ({ onComplete
                   <img
                     src="/safal-globe-logo.png"
                     alt="SAFAL Globe Logo"
+                    decoding="async"
+                    loading="eager"
                     className="w-full h-full object-contain"
                   />
                 </div>
@@ -128,29 +133,23 @@ export const SafalLaunchSplash: React.FC<SafalLaunchSplashProps> = ({ onComplete
             </div>
 
             {/* 6 Animated Orbiting SAFAL Fruit Medallions Around Crest */}
-            {/* Top-Left: Kashmir Apples */}
             <div className="absolute left-2 top-3 w-12 h-12 rounded-2xl border-2 border-white/90 overflow-hidden shadow-[0_10px_24px_rgba(0,0,0,0.45)] splash-float-slow bg-white">
-              <img src="/app-apples.jpg" alt="Kashmir Apples" className="w-full h-full object-cover" />
+              <img src="/app-apples.jpg" alt="Kashmir Apples" decoding="async" loading="eager" className="w-full h-full object-cover" />
             </div>
-            {/* Top-Right: Pomegranate */}
             <div className="absolute right-2 top-3 w-12 h-12 rounded-2xl border-2 border-white/90 overflow-hidden shadow-[0_10px_24px_rgba(0,0,0,0.45)] splash-float-delay bg-white">
-              <img src="/app-pomegranate.jpg" alt="Pomegranate" className="w-full h-full object-cover" />
+              <img src="/app-pomegranate.jpg" alt="Pomegranate" decoding="async" loading="eager" className="w-full h-full object-cover" />
             </div>
-            {/* Mid-Left: Oranges */}
             <div className="absolute -left-1 top-1/2 -translate-y-1/2 w-11 h-11 rounded-full border-2 border-amber-200/90 overflow-hidden shadow-[0_10px_24px_rgba(0,0,0,0.45)] splash-float-delay bg-white">
-              <img src="/app-oranges.jpg" alt="Oranges" className="w-full h-full object-cover" />
+              <img src="/app-oranges.jpg" alt="Oranges" decoding="async" loading="eager" className="w-full h-full object-cover" />
             </div>
-            {/* Mid-Right: Watermelons */}
             <div className="absolute -right-1 top-1/2 -translate-y-1/2 w-11 h-11 rounded-full border-2 border-emerald-200/90 overflow-hidden shadow-[0_10px_24px_rgba(0,0,0,0.45)] splash-float-slow bg-white">
-              <img src="/app-watermelons.jpg" alt="Watermelons" className="w-full h-full object-cover" />
+              <img src="/app-watermelons.jpg" alt="Watermelons" decoding="async" loading="eager" className="w-full h-full object-cover" />
             </div>
-            {/* Bottom-Left: Bananas */}
             <div className="absolute left-4 bottom-2 w-11 h-11 rounded-2xl border-2 border-amber-300/90 overflow-hidden shadow-[0_10px_24px_rgba(0,0,0,0.45)] splash-float-slow bg-white">
-              <img src="/app-bananas.jpg" alt="Bananas" className="w-full h-full object-cover" />
+              <img src="/app-bananas.jpg" alt="Bananas" decoding="async" loading="eager" className="w-full h-full object-cover" />
             </div>
-            {/* Bottom-Right: Muskmelons */}
             <div className="absolute right-4 bottom-2 w-11 h-11 rounded-2xl border-2 border-white/90 overflow-hidden shadow-[0_10px_24px_rgba(0,0,0,0.45)] splash-float-delay bg-white">
-              <img src="/app-muskmelons.jpg" alt="Muskmelons" className="w-full h-full object-cover" />
+              <img src="/app-muskmelons.jpg" alt="Muskmelons" decoding="async" loading="eager" className="w-full h-full object-cover" />
             </div>
           </div>
 
@@ -182,17 +181,19 @@ export const SafalLaunchSplash: React.FC<SafalLaunchSplashProps> = ({ onComplete
             <div className="absolute -bottom-1 w-[210px] h-[8px] rounded-full bg-emerald-400/35 blur-md" />
           </div>
 
-          {/* Smooth Flowing All-7 SAFAL Fruits Carousel Strip */}
+          {/* Smooth Flowing All-7 SAFAL Fruits Carousel Strip (GPU composited, zero backdrop blur lag) */}
           <div className="mt-4 w-full overflow-hidden ticker-mask splash-pills-fade">
-            <div className="anim-ticker flex items-center gap-2.5 py-1">
+            <div className="anim-ticker flex items-center gap-2.5 py-1" style={{ willChange: 'transform' }}>
               {[...SAFAL_FRUITS, ...SAFAL_FRUITS].map((fruit, idx) => (
                 <div
                   key={`${fruit.name}-${idx}`}
-                  className="shrink-0 flex items-center gap-2 pl-1.5 pr-3 py-1.5 rounded-2xl bg-white/12 border border-white/20 backdrop-blur-md shadow-sm"
+                  className="shrink-0 flex items-center gap-2 pl-1.5 pr-3 py-1.5 rounded-2xl bg-white/14 border border-white/25 shadow-sm"
                 >
                   <img
                     src={fruit.img}
                     alt={fruit.name}
+                    decoding="async"
+                    loading="eager"
                     className="w-8 h-8 rounded-xl object-cover border border-white/80 shrink-0"
                   />
                   <div className="text-left leading-tight">

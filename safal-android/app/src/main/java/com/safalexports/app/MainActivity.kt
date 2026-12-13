@@ -22,6 +22,7 @@ import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.GeolocationPermissions
 import android.webkit.JavascriptInterface
+import android.webkit.PermissionRequest
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
@@ -31,19 +32,22 @@ import android.webkit.WebViewClient
 import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.LinearLayout
-import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 
 class MainActivity : AppCompatActivity() {
 
     private lateinit var webView: WebView
-    private lateinit var loadingOverlay: LinearLayout
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
+    private var pendingWebPermissionRequest: PermissionRequest? = null
 
     private var pendingToken: String? = null
     private var pendingApiBase: String = FieldLocationService.DEFAULT_API_BASE
@@ -68,6 +72,16 @@ class MainActivity : AppCompatActivity() {
     ) { grants ->
         val fine = grants[Manifest.permission.ACCESS_FINE_LOCATION] == true
         val coarse = grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+        val cam = grants[Manifest.permission.CAMERA] == true ||
+            ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+        pendingWebPermissionRequest?.let { req ->
+            runOnUiThread {
+                try {
+                    if (cam) req.grant(req.resources) else req.deny()
+                } catch (_: Exception) {}
+            }
+            pendingWebPermissionRequest = null
+        }
         if (fine || coarse) {
             pendingToken?.let {
                 startForegroundFieldService(it, pendingApiBase, pendingSessionId, pendingAreaName, pendingDutyMode, pendingShiftEnd)
@@ -91,12 +105,28 @@ class MainActivity : AppCompatActivity() {
         AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_NO)
         super.onCreate(savedInstanceState)
 
+        WindowCompat.setDecorFitsSystemWindows(window, true)
+        @Suppress("DEPRECATION")
+        window.statusBarColor = Color.parseColor("#064D2B")
+        @Suppress("DEPRECATION")
+        window.navigationBarColor = Color.parseColor("#FFFFFF")
+        WindowInsetsControllerCompat(window, window.decorView).apply {
+            isAppearanceLightStatusBars = false
+            isAppearanceLightNavigationBars = true
+        }
+
         val root = FrameLayout(this).apply {
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
             )
-            setBackgroundColor(Color.parseColor("#042616"))
+            setBackgroundColor(Color.parseColor("#064D2B"))
+        }
+
+        ViewCompat.setOnApplyWindowInsetsListener(root) { v, windowInsets ->
+            val bars = windowInsets.getInsets(WindowInsetsCompat.Type.systemBars())
+            v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            windowInsets
         }
 
         CookieManager.getInstance().setAcceptCookie(true)
@@ -106,6 +136,8 @@ class MainActivity : AppCompatActivity() {
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT
             )
+            setBackgroundColor(Color.parseColor("#031B0E"))
+            setLayerType(View.LAYER_TYPE_HARDWARE, null)
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
             settings.databaseEnabled = true
@@ -127,11 +159,6 @@ class MainActivity : AppCompatActivity() {
             }
 
             webViewClient = object : WebViewClient() {
-                override fun onPageFinished(view: WebView?, url: String?) {
-                    super.onPageFinished(view, url)
-                    loadingOverlay.visibility = View.GONE
-                }
-
                 override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                     val url = request?.url?.toString() ?: return false
                     if (
@@ -159,6 +186,21 @@ class MainActivity : AppCompatActivity() {
                     callback?.invoke(origin, true, false)
                 }
 
+                override fun onPermissionRequest(request: PermissionRequest?) {
+                    if (request == null) return
+                    val needsCamera = request.resources.contains(PermissionRequest.RESOURCE_VIDEO_CAPTURE)
+                    if (needsCamera && ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+                        pendingWebPermissionRequest = request
+                        permissionLauncher.launch(arrayOf(Manifest.permission.CAMERA))
+                        return
+                    }
+                    runOnUiThread {
+                        try {
+                            request.grant(request.resources)
+                        } catch (_: Exception) {}
+                    }
+                }
+
                 override fun onShowFileChooser(
                     webView: WebView?,
                     callback: ValueCallback<Array<Uri>>?,
@@ -178,35 +220,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        loadingOverlay = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            setBackgroundColor(Color.parseColor("#042616"))
-            layoutParams = FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT
-            )
-            addView(TextView(this@MainActivity).apply {
-                text = "SAFAL"
-                textSize = 30f
-                setTypeface(null, Typeface.BOLD)
-                setTextColor(Color.WHITE)
-                gravity = Gravity.CENTER
-            })
-            addView(TextView(this@MainActivity).apply {
-                text = "Export & Import Pvt Ltd"
-                textSize = 13f
-                setTextColor(Color.parseColor("#A7F3D0"))
-                gravity = Gravity.CENTER
-                setPadding(0, dp(4), 0, dp(22))
-            })
-            addView(ProgressBar(this@MainActivity).apply {
-                isIndeterminate = true
-            })
-        }
-
         root.addView(webView)
-        root.addView(loadingOverlay)
         setContentView(root)
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
@@ -507,6 +521,15 @@ class MainActivity : AppCompatActivity() {
         fun requestAllTimeLocation() {
             runOnUiThread {
                 requestBasePermissions(forceAllTimePrompt = true)
+            }
+        }
+
+        @JavascriptInterface
+        fun requestCameraPermission() {
+            runOnUiThread {
+                if (ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+                    permissionLauncher.launch(arrayOf(Manifest.permission.CAMERA))
+                }
             }
         }
 

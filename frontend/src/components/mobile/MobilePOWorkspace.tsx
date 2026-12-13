@@ -130,6 +130,20 @@ export const MobilePOWorkspace: React.FC<MobilePOWorkspaceProps> = ({
 
   const isRejected = (o: PurchaseOrder) => o.status === 'REJECTED' || o.status === 'CANCELLED';
 
+  const computePOAmounts = useCallback((order: any) => {
+    const total = Number(order?.grandTotal ?? order?.totalAmount ?? 0);
+    const st = String(order?.status || '').toUpperCase();
+    const settle = order?.settlementDetails;
+    const isClosedOrSettled = ['CLOSED', 'CANCELLED', 'REJECTED'].includes(st) || Boolean(settle?.settlementCompleted);
+    const adv = Number(order?.advanceAmount || 0);
+    const finalPaid = Number(settle?.finalBalancePaid || 0);
+    const isWriteOff = Number(order?.closureLossAmount || 0) > 0 && st === 'CLOSED';
+    const rawCleared = settle?.settlementCompleted ? adv + finalPaid : Number(order?.clearedAmount ?? adv);
+    const cleared = st === 'CLOSED' && !isWriteOff && rawCleared < total ? total : rawCleared;
+    const due = isClosedOrSettled ? 0 : Math.max(0, Number(order?.currentDue ?? order?.pendingAmount ?? (total - adv)));
+    return { total, cleared, due, isClosedOrSettled };
+  }, []);
+
   const vendorOrders = useMemo(
     () =>
       orders.filter((o) => {
@@ -188,26 +202,29 @@ export const MobilePOWorkspace: React.FC<MobilePOWorkspaceProps> = ({
 
   const kpis = useMemo(() => {
     const active = orders.filter((o) => !isRejected(o));
-    const totalAmt = active.reduce((s, o) => s + Number(o.grandTotal || 0), 0);
-    const totalAdv = active.reduce((s, o) => s + Number(o.clearedAmount ?? o.advanceAmount ?? 0), 0);
+    const totalAmt = active.reduce((s, o) => s + computePOAmounts(o).total, 0);
+    const totalAdv = active.reduce((s, o) => s + computePOAmounts(o).cleared, 0);
     const openCount = active.filter((o) => o.status !== 'CLOSED').length;
     const closedCount = active.filter((o) => o.status === 'CLOSED').length;
-    const totalDue = dueOrders.reduce((s, o) => s + Math.max(0, Number(o.grandTotal || 0) - Number(o.advanceAmount || 0)), 0);
+    const totalDue = active.reduce((s, o) => s + computePOAmounts(o).due, 0);
     return { count: active.length, totalAmt, totalAdv, openCount, closedCount, totalDue };
-  }, [orders, dueOrders]);
+  }, [orders, computePOAmounts]);
 
   const exportCSV = () => {
     const headers = ['PO Number', 'Party', 'Location', 'Date', 'Total', 'Advance/Cleared', 'Due', 'Status'];
-    const rows = displayedOrders.map((o) => [
-      o.poNumber,
-      `"${String(o.supplierName || '').replace(/"/g, '""')}"`,
-      `"${String(getDestinationHub(o) || '').replace(/"/g, '""')}"`,
-      o.poDate ? new Date(o.poDate).toLocaleDateString('en-IN') : '',
-      Number(o.grandTotal || 0),
-      Number(o.clearedAmount ?? o.advanceAmount ?? 0),
-      Math.max(0, Number(o.grandTotal || 0) - Number(o.advanceAmount || 0)),
-      o.status,
-    ]);
+    const rows = displayedOrders.map((o) => {
+      const amt = computePOAmounts(o);
+      return [
+        o.poNumber,
+        `"${String(o.supplierName || '').replace(/"/g, '""')}"`,
+        `"${String(getDestinationHub(o) || '').replace(/"/g, '""')}"`,
+        o.poDate ? new Date(o.poDate).toLocaleDateString('en-IN') : '',
+        amt.total,
+        amt.cleared,
+        amt.due,
+        o.status,
+      ];
+    });
     const csv = [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
@@ -257,21 +274,11 @@ export const MobilePOWorkspace: React.FC<MobilePOWorkspaceProps> = ({
             <button
               type="button"
               onClick={() => loadOrders()}
-              className="w-8 h-8 rounded-xl bg-white/80 hover:bg-white border border-[#DCE8DF] text-[#064D2B] flex items-center justify-center cursor-pointer shadow-2xs"
+              className="w-9 h-9 rounded-xl bg-white/85 hover:bg-white border border-[#DCE8DF] text-[#064D2B] flex items-center justify-center cursor-pointer shadow-2xs"
               title="Refresh"
             >
-              <RefreshCw size={14} className={loading ? 'animate-spin' : ''} />
+              <RefreshCw size={15} className={loading ? 'animate-spin' : ''} />
             </button>
-            {!isVendor && (
-              <button
-                type="button"
-                onClick={onOpenCreate}
-                className="px-3 py-1.5 rounded-xl bg-[#064D2B] hover:bg-[#087A3E] text-white font-['Manrope'] font-extrabold text-[11px] flex items-center gap-1 shadow-xs cursor-pointer transition"
-              >
-                <Plus size={13} strokeWidth={2.8} />
-                <span>{isCD ? 'New CD' : 'Create PO'}</span>
-              </button>
-            )}
           </div>
         </div>
 
@@ -308,6 +315,17 @@ export const MobilePOWorkspace: React.FC<MobilePOWorkspaceProps> = ({
             </div>
           </div>
         </div>
+
+        {!isVendor && (
+          <button
+            type="button"
+            onClick={onOpenCreate}
+            className="w-full py-3.5 px-4 rounded-2xl bg-gradient-to-r from-[#064D2B] to-[#087A3E] hover:brightness-105 text-white font-['Manrope'] font-extrabold text-[13.5px] flex items-center justify-center gap-2 shadow-md cursor-pointer active:scale-[0.98] transition border-0"
+          >
+            <Plus size={17} strokeWidth={2.8} />
+            <span>{isCD ? 'Create New Customer Due (CD)' : 'Create New Purchase Order (PO)'}</span>
+          </button>
+        )}
       </section>
 
       {/* 2. Clean Wrapping Section Tabs (Zero Horizontal Clipping) */}
@@ -465,9 +483,7 @@ export const MobilePOWorkspace: React.FC<MobilePOWorkspaceProps> = ({
       ) : (
         <div className="space-y-3">
           {displayedOrders.map((order) => {
-            const total = Number(order.grandTotal || 0);
-            const cleared = Number(order.clearedAmount ?? order.advanceAmount ?? 0);
-            const due = Math.max(0, total - Number(order.advanceAmount || 0));
+            const { total, cleared, due } = computePOAmounts(order);
             const hub = getDestinationHub(order);
             const firstFruit = order.items?.[0]?.fruitName || 'Fresh Fruits';
             const totalBoxes = (order.items || []).reduce((s, it) => s + Number(it.quantity || 0), 0);

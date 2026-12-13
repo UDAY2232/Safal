@@ -150,12 +150,13 @@ export const MobileVendorPortalWorkspace: React.FC<MobileVendorPortalWorkspacePr
       const isPaid = Boolean(settle?.advanceDisbursed || settle?.advanceProofUrl || po.paymentProofUrl);
       const hasSafalSettlement = Boolean(settle?.hasSettlementEntry || settle?.settlementCompleted);
       const finalBal = Number(settle?.finalBalanceDue ?? 0);
+      const isClosedOrCancelled = po.status === 'CLOSED' || po.status === 'CANCELLED';
       grossVal += tot;
       if (isPaid) advCredited += adv;
-      else pendingAdv += adv;
+      else if (!isClosedOrCancelled) pendingAdv += adv;
       if (['DISPATCHED', 'IN_TRANSIT', 'APPROVED', 'OPEN'].includes(po.status)) inTransit += 1;
       if ((po as any).dispatchStatus === 'DELIVERED_AT_HUB') reachedHub += 1;
-      if (hasSafalSettlement && finalBal <= 0) settledCleared += 1;
+      if ((hasSafalSettlement && finalBal <= 0) || isClosedOrCancelled) settledCleared += 1;
       else if (hasSafalSettlement) balancePayable += finalBal;
       else balancePayable += Math.max(0, tot - (isPaid ? adv : 0));
     }
@@ -267,10 +268,10 @@ export const MobileVendorPortalWorkspace: React.FC<MobileVendorPortalWorkspacePr
           <button
             type="button"
             onClick={onOpenCreatePO}
-            className="px-3.5 py-2 rounded-[14px] bg-[#064D2B] hover:bg-[#087A3E] text-white text-[11px] font-['Manrope'] font-extrabold flex items-center gap-1 shadow-xs cursor-pointer active:scale-95 transition shrink-0"
+            className="px-4 py-2.5 rounded-2xl bg-gradient-to-r from-[#064D2B] to-[#087A3E] text-white text-xs font-['Manrope'] font-extrabold flex items-center gap-1.5 shadow-md cursor-pointer active:scale-95 transition shrink-0"
           >
-            <Plus size={14} strokeWidth={2.6} />
-            <span>Supply PO</span>
+            <Plus size={15} strokeWidth={2.8} />
+            <span>New Supply PO</span>
           </button>
         </div>
 
@@ -576,14 +577,14 @@ export const MobileVendorPortalWorkspace: React.FC<MobileVendorPortalWorkspacePr
                           </div>
                           <div
                             className={`font-['Manrope'] text-[11.5px] font-extrabold tabular-nums truncate mt-0.5 ${
-                              hasSafalSettlement && finalBalanceDue <= 0 && !isWriteOffPO
+                              (po.status === 'CLOSED' && !isWriteOffPO) || (hasSafalSettlement && finalBalanceDue <= 0 && !isWriteOffPO)
                                 ? 'text-[#087A3E]'
                                 : 'text-amber-700'
                             }`}
                           >
                             {isWriteOffPO
-                              ? 'Awaiting'
-                              : hasSafalSettlement && finalBalanceDue <= 0
+                              ? 'Closed'
+                              : po.status === 'CLOSED' || (hasSafalSettlement && finalBalanceDue <= 0)
                               ? 'Cleared ✓'
                               : hasSafalSettlement
                               ? `₹${fmtNum(finalBalanceDue)}`

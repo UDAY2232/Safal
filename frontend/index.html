@@ -15,7 +15,8 @@
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <link rel="preload" as="image" href="/safal-globe-logo.png" />
     <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
     <meta http-equiv="Pragma" content="no-cache" />
     <meta http-equiv="Expires" content="0" />
@@ -53,6 +54,17 @@
   </head>
   <body>
     <div id="root"></div>
+    <script>
+      if (window.location.pathname.indexOf('/app') === 0) {
+        document.documentElement.style.backgroundColor = '#031B0E';
+        document.body.style.backgroundColor = '#031B0E';
+        var pre = document.createElement('div');
+        pre.id = 'safal-preboot-splash';
+        pre.setAttribute('style', 'position:fixed;inset:0;z-index:999998;display:flex;align-items:center;justify-content:center;background:linear-gradient(172deg,#031B0E 0%,#063D22 46%,#042514 82%,#02130A 100%);');
+        pre.innerHTML = '<div style="text-align:center;font-family:sans-serif;color:#fff"><div style="width:76px;height:76px;border-radius:18px;background:#fff;padding:8px;margin:0 auto 14px;box-shadow:0 12px 32px rgba(0,0,0,0.45)"><img src="/safal-globe-logo.png" alt="SAFAL" style="width:100%;height:100%;object-fit:contain"/></div><div style="font-size:32px;font-weight:900;letter-spacing:0.08em">SAFAL</div><div style="font-size:11px;font-weight:800;letter-spacing:0.25em;color:#FCD34D;margin-top:4px">FRESH TRADE</div></div>';
+        document.body.appendChild(pre);
+      }
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

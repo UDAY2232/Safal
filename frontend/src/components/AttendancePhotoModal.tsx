@@ -145,12 +145,32 @@ export const AttendancePhotoModal: React.FC<AttendancePhotoModalProps> = ({
         setIsInGeofence(dist <= radius && !accuracyPoor);
       },
       (err) => {
-        console.warn('GPS error:', err);
+        console.warn('High-accuracy GPS error:', err);
         if (err.code === err.PERMISSION_DENIED) {
           setGpsStatus('denied');
-        } else {
-          setGpsStatus('error');
+          return;
         }
+        // Fallback once to network/low-accuracy indoors inside Android WebView
+        navigator.geolocation.getCurrentPosition(
+          (pos) => {
+            const { latitude, longitude, accuracy } = pos.coords;
+            setCoords({ latitude, longitude, accuracy });
+            setGpsStatus('ready');
+            const accuracyPoor = accuracy > 150;
+            setIsAccuracyPoor(accuracyPoor);
+            const officeLat = Number(serverOffice?.latitude || OFFICIAL_OFFICE_LOCATION.latitude);
+            const officeLng = Number(serverOffice?.longitude || OFFICIAL_OFFICE_LOCATION.longitude);
+            const radius = Number(serverOffice?.allowedRadiusMeters || OFFICIAL_OFFICE_LOCATION.allowedRadiusMeters || 100);
+            const dist = calculateDistance(latitude, longitude, officeLat, officeLng);
+            setDistanceToOffice(dist);
+            setIsInGeofence(dist <= radius && !accuracyPoor);
+          },
+          (fallbackErr) => {
+            console.warn('Fallback GPS error:', fallbackErr);
+            setGpsStatus(fallbackErr.code === fallbackErr.PERMISSION_DENIED ? 'denied' : 'error');
+          },
+          { enableHighAccuracy: false, timeout: 8000, maximumAge: 15000 }
+        );
       },
       {
         enableHighAccuracy: true,
@@ -181,6 +201,10 @@ export const AttendancePhotoModal: React.FC<AttendancePhotoModalProps> = ({
   const startCamera = async () => {
     setCameraError(null);
     try {
+      const bridge = (window as any).SafalFieldBridge;
+      if (bridge?.requestCameraPermission) {
+        bridge.requestCameraPermission();
+      }
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
         throw new Error('Camera access not supported by your browser');
       }
@@ -466,8 +490,13 @@ export const AttendancePhotoModal: React.FC<AttendancePhotoModalProps> = ({
                 </p>
                 <button
                   type="button"
-                  onClick={startCamera}
-                  className="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl font-bold text-xs shadow-md transition inline-flex items-center gap-2"
+                  onClick={() => {
+                    try {
+                      (window as any).SafalFieldBridge?.requestCameraPermission?.();
+                    } catch {}
+                    setTimeout(() => startCamera(), 300);
+                  }}
+                  className="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl font-bold text-xs shadow-md transition inline-flex items-center gap-2 cursor-pointer"
                 >
                   <RefreshCw size={14} /> Retry Camera Permission
                 </button>

@@ -21,6 +21,7 @@ import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.GeolocationPermissions
 import android.webkit.JavascriptInterface
+import android.webkit.PermissionRequest
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
@@ -35,11 +36,16 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 
 class MainActivity : AppCompatActivity() {
 
     private lateinit var webView: WebView
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
+    private var pendingWebPermissionRequest: PermissionRequest? = null
 
     private var pendingToken: String? = null
     private var pendingApiBase: String = FieldLocationService.DEFAULT_API_BASE
@@ -64,6 +70,16 @@ class MainActivity : AppCompatActivity() {
     ) { grants ->
         val fine = grants[Manifest.permission.ACCESS_FINE_LOCATION] == true
         val coarse = grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+        val cam = grants[Manifest.permission.CAMERA] == true ||
+            ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+        pendingWebPermissionRequest?.let { req ->
+            runOnUiThread {
+                try {
+                    if (cam) req.grant(req.resources) else req.deny()
+                } catch (_: Exception) {}
+            }
+            pendingWebPermissionRequest = null
+        }
         if (fine || coarse) {
             pendingToken?.let {
                 startForegroundFieldService(it, pendingApiBase, pendingSessionId, pendingAreaName, pendingDutyMode, pendingShiftEnd)
@@ -94,12 +110,29 @@ class MainActivity : AppCompatActivity() {
         AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_NO)
         super.onCreate(savedInstanceState)
 
+        WindowCompat.setDecorFitsSystemWindows(window, true)
+        @Suppress("DEPRECATION")
+        window.statusBarColor = Color.parseColor("#064D2B")
+        @Suppress("DEPRECATION")
+        window.navigationBarColor = Color.parseColor("#FFFFFF")
+        WindowInsetsControllerCompat(window, window.decorView).apply {
+            isAppearanceLightStatusBars = false
+            isAppearanceLightNavigationBars = true
+        }
+
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
             )
+            setBackgroundColor(Color.parseColor("#064D2B"))
+        }
+
+        ViewCompat.setOnApplyWindowInsetsListener(root) { v, windowInsets ->
+            val bars = windowInsets.getInsets(WindowInsetsCompat.Type.systemBars())
+            v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            windowInsets
         }
 
         CookieManager.getInstance().setAcceptCookie(true)
@@ -135,6 +168,21 @@ class MainActivity : AppCompatActivity() {
                     callback: GeolocationPermissions.Callback?
                 ) {
                     callback?.invoke(origin, true, false)
+                }
+
+                override fun onPermissionRequest(request: PermissionRequest?) {
+                    if (request == null) return
+                    val needsCamera = request.resources.contains(PermissionRequest.RESOURCE_VIDEO_CAPTURE)
+                    if (needsCamera && ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+                        pendingWebPermissionRequest = request
+                        permissionLauncher.launch(arrayOf(Manifest.permission.CAMERA))
+                        return
+                    }
+                    runOnUiThread {
+                        try {
+                            request.grant(request.resources)
+                        } catch (_: Exception) {}
+                    }
                 }
 
                 override fun onShowFileChooser(
@@ -433,6 +481,15 @@ class MainActivity : AppCompatActivity() {
         fun requestAllTimeLocation() {
             runOnUiThread {
                 requestBasePermissions(forceAllTimePrompt = true)
+            }
+        }
+
+        @JavascriptInterface
+        fun requestCameraPermission() {
+            runOnUiThread {
+                if (ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+                    permissionLauncher.launch(arrayOf(Manifest.permission.CAMERA))
+                }
             }
         }
 

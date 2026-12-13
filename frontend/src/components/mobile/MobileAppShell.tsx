@@ -575,9 +575,15 @@ export const MobileAppShell: React.FC<MobileAppShellProps> = ({
       setShowGlobalSearchSheet(false);
       setSearch('');
       if (feat.action === 'OPEN_ANALYTICS') {
-        setShowFullDesktopAnalytics(false);
-        setShowClassicDash(true);
-        onNavigate('Dashboard');
+        if (role === 'VENDOR') {
+          setShowFullVendorPortal(true);
+          setShowClassicDash(false);
+          onNavigate('Vendor Analytics');
+        } else {
+          setShowFullDesktopAnalytics(true);
+          setShowClassicDash(true);
+          onNavigate('Dashboard');
+        }
       } else if (feat.action === 'CREATE_PO') {
         onOpenCreatePO();
       } else if (feat.action === 'DOWNLOAD_FIELD_APK') {
@@ -600,11 +606,11 @@ export const MobileAppShell: React.FC<MobileAppShellProps> = ({
   const appBottomTabs = useMemo(() => {
     if (role === 'VENDOR') {
       return [
-        { label: 'App Home', icon: Home, onClick: () => { setShowClassicDash(false); setFeedTab('stock'); onNavigate('Dashboard'); }, active: isHomeMode && feedTab === 'stock' },
-        { label: 'My POs', icon: ShoppingCart, onClick: () => { setShowClassicDash(false); setFeedTab('orders'); onNavigate('Dashboard'); }, active: isHomeMode && feedTab === 'orders' },
-        { label: 'Dispatch', icon: Truck, onClick: () => { setShowClassicDash(false); onNavigate('Ready for Dispatch'); }, active: activePage === 'Ready for Dispatch' },
-        { label: 'Analytics', icon: BarChart3, onClick: () => { setShowClassicDash(false); onNavigate('Vendor Analytics'); }, active: activePage === 'Vendor Analytics' || (role === 'VENDOR' && showClassicDash) },
-        { label: 'All Apps', icon: LayoutGrid, onClick: () => { setShowClassicDash(false); setFeedTab('workflows'); onNavigate('Dashboard'); }, active: isHomeMode && feedTab === 'workflows' },
+        { label: 'App Home', icon: Home, onClick: () => { setShowClassicDash(false); setShowFullVendorPortal(false); setFeedTab('stock'); onNavigate('Dashboard'); }, active: isHomeMode && feedTab === 'stock' },
+        { label: 'My POs', icon: ShoppingCart, onClick: () => { setShowClassicDash(false); setShowFullVendorPortal(false); setFeedTab('orders'); onNavigate('Dashboard'); }, active: isHomeMode && feedTab === 'orders' },
+        { label: 'Dispatch', icon: Truck, onClick: () => { setShowClassicDash(false); setShowFullVendorPortal(false); onNavigate('Ready for Dispatch'); }, active: activePage === 'Ready for Dispatch' },
+        { label: 'Analytics', icon: BarChart3, onClick: () => { setShowClassicDash(false); setShowFullVendorPortal(true); onNavigate('Vendor Analytics'); }, active: activePage === 'Vendor Analytics' || showFullVendorPortal },
+        { label: 'All Apps', icon: LayoutGrid, onClick: () => { setShowClassicDash(false); setShowFullVendorPortal(false); setFeedTab('workflows'); onNavigate('Dashboard'); }, active: isHomeMode && feedTab === 'workflows' },
       ];
     }
     if (role === 'BUYER') {
@@ -612,7 +618,7 @@ export const MobileAppShell: React.FC<MobileAppShellProps> = ({
         { label: 'App Home', icon: Home, onClick: () => { setShowClassicDash(false); setFeedTab('stock'); onNavigate('Dashboard'); }, active: isHomeMode && feedTab === 'stock' },
         { label: 'Purchases', icon: ShoppingBag, onClick: () => { setShowClassicDash(false); onNavigate('My Purchase History'); }, active: activePage === 'My Purchase History' },
         { label: 'Dues', icon: WalletCards, onClick: () => { setShowClassicDash(false); onNavigate('Outstanding Dues'); }, active: activePage === 'Outstanding Dues' },
-        { label: 'Analytics', icon: BarChart3, onClick: () => { setShowFullDesktopAnalytics(false); setShowClassicDash(true); onNavigate('Dashboard'); }, active: showClassicDash && activePage === 'Dashboard' },
+        { label: 'Analytics', icon: BarChart3, onClick: () => { setShowFullDesktopAnalytics(true); setShowClassicDash(true); onNavigate('Dashboard'); }, active: showClassicDash && activePage === 'Dashboard' },
         { label: 'All Apps', icon: LayoutGrid, onClick: () => { setShowClassicDash(false); setFeedTab('workflows'); onNavigate('Dashboard'); }, active: isHomeMode && feedTab === 'workflows' },
       ];
     }
@@ -621,7 +627,7 @@ export const MobileAppShell: React.FC<MobileAppShellProps> = ({
         { label: 'App Home', icon: Home, onClick: () => { setShowClassicDash(false); setFeedTab('stock'); onNavigate('Dashboard'); }, active: isHomeMode && feedTab === 'stock' },
         { label: 'Daily Sale', icon: PackageMinus, onClick: () => { setShowClassicDash(false); onNavigate('Inventory: Stock Outward'); }, active: activePage === 'Inventory: Stock Outward' },
         { label: 'Attendance', icon: Clock, onClick: () => { setShowClassicDash(false); onNavigate('Attendance'); }, active: activePage === 'Attendance' },
-        { label: 'Analytics', icon: BarChart3, onClick: () => { setShowFullDesktopAnalytics(false); setShowClassicDash(true); onNavigate('Dashboard'); }, active: showClassicDash && activePage === 'Dashboard' },
+        { label: 'Analytics', icon: BarChart3, onClick: () => { setShowFullDesktopAnalytics(true); setShowClassicDash(true); onNavigate('Dashboard'); }, active: showClassicDash && activePage === 'Dashboard' },
         { label: 'All Apps', icon: LayoutGrid, onClick: () => { setShowClassicDash(false); setFeedTab('workflows'); onNavigate('Dashboard'); }, active: isHomeMode && feedTab === 'workflows' },
       ];
     }
@@ -629,7 +635,7 @@ export const MobileAppShell: React.FC<MobileAppShellProps> = ({
       { label: 'App Home', icon: Home, onClick: () => { setShowClassicDash(false); setFeedTab('stock'); onNavigate('Dashboard'); }, active: isHomeMode && feedTab === 'stock' },
       { label: 'PO / Pay', icon: ShoppingCart, onClick: () => { setShowClassicDash(false); setFeedTab('orders'); onNavigate('Dashboard'); }, active: isHomeMode && feedTab === 'orders' },
       { label: 'Daily Sale', icon: PackageMinus, onClick: () => { setShowClassicDash(false); onNavigate('Inventory: Stock Outward'); }, active: activePage === 'Inventory: Stock Outward' },
-      { label: 'Analytics', icon: BarChart3, onClick: () => { setShowFullDesktopAnalytics(false); setShowClassicDash(true); onNavigate('Dashboard'); }, active: showClassicDash && activePage === 'Dashboard' },
+      { label: 'Analytics', icon: BarChart3, onClick: () => { setShowFullDesktopAnalytics(true); setShowClassicDash(true); onNavigate('Dashboard'); }, active: showClassicDash && activePage === 'Dashboard' },
       { label: 'All Apps', icon: LayoutGrid, onClick: () => { setShowClassicDash(false); setFeedTab('workflows'); onNavigate('Dashboard'); }, active: isHomeMode && feedTab === 'workflows' },
     ];
   }, [role, isHomeMode, feedTab, activePage, showClassicDash, onNavigate]);
@@ -781,8 +787,18 @@ export const MobileAppShell: React.FC<MobileAppShellProps> = ({
               </div>
               <button
                 type="button"
-                onClick={() => setShowClassicDash(true)}
-                title="Open Full Analytics Widgets"
+                onClick={() => {
+                  if (role === 'VENDOR') {
+                    setShowFullVendorPortal(true);
+                    setShowClassicDash(false);
+                    onNavigate('Vendor Analytics');
+                  } else {
+                    setShowFullDesktopAnalytics(true);
+                    setShowClassicDash(true);
+                    onNavigate('Dashboard');
+                  }
+                }}
+                title="Open Full Desk Overview"
                 className="w-10 h-10 rounded-2xl bg-[#064D2B] hover:bg-[#087A3E] text-white flex items-center justify-center shrink-0 cursor-pointer shadow-xs"
               >
                 <SlidersHorizontal size={16} />
@@ -1179,6 +1195,40 @@ export const MobileAppShell: React.FC<MobileAppShellProps> = ({
             <EmployeeHubPresenceCard onNavigateAttendance={() => onNavigate('Attendance')} />
           )}
 
+          {/* Prominent Full-Width Create CTA Button across Dashboards */}
+          {(role === 'ADMIN' || role === 'ACCOUNTANT' || role === 'VENDOR' || role === 'EMPLOYEE' || role === 'SALES_EMPLOYEE') && (
+            <button
+              type="button"
+              onClick={onOpenCreatePO}
+              className="w-full py-3.5 px-4 rounded-[20px] bg-gradient-to-r from-[#064D2B] via-[#076637] to-[#087A3E] hover:brightness-105 text-white shadow-[0_12px_26px_rgba(6,77,43,0.22)] flex items-center justify-between gap-3 cursor-pointer active:scale-[0.98] transition border border-emerald-400/30"
+            >
+              <div className="flex items-center gap-3">
+                <span className="w-9 h-9 rounded-xl bg-white/18 flex items-center justify-center shrink-0">
+                  <Plus size={19} strokeWidth={2.8} />
+                </span>
+                <div className="text-left">
+                  <div className="font-['Manrope'] text-[14px] font-extrabold leading-tight">
+                    {role === 'VENDOR'
+                      ? 'New Supply PO'
+                      : role === 'EMPLOYEE' || role === 'SALES_EMPLOYEE'
+                      ? 'New Customer Due (CD)'
+                      : 'New Purchase Order (PO)'}
+                  </div>
+                  <div className="text-[10.5px] font-medium text-emerald-100 mt-0.5">
+                    {role === 'VENDOR'
+                      ? 'Submit fresh consignment & dispatch details'
+                      : role === 'EMPLOYEE' || role === 'SALES_EMPLOYEE'
+                      ? 'Create new buyer credit / due order'
+                      : 'Initiate direct procurement or vendor PO'}
+                  </div>
+                </div>
+              </div>
+              <span className="px-3 py-1.5 rounded-xl bg-white text-[#064D2B] text-[11px] font-['Manrope'] font-extrabold shrink-0">
+                Create →
+              </span>
+            </button>
+          )}
+
           {/* Underline Tabs: Stock | Orders | All Workflows */}
           <div className="flex items-center justify-between border-b border-[#E4EEE7] px-1">
             <div className="flex items-center gap-5">
@@ -1201,55 +1251,59 @@ export const MobileAppShell: React.FC<MobileAppShellProps> = ({
                 </button>
               ))}
             </div>
-
-            {(role === 'ADMIN' || role === 'ACCOUNTANT' || role === 'VENDOR' || role === 'EMPLOYEE') && (
-              <button
-                type="button"
-                onClick={onOpenCreatePO}
-                className="mb-1.5 inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#064D2B] text-white text-[10px] font-bold cursor-pointer"
-              >
-                <Plus size={11} /> {role === 'EMPLOYEE' ? 'New CD' : 'New PO'}
-              </button>
-            )}
           </div>
 
           {/* Tab Content */}
           {feedTab === 'workflows' ? (
             <div className="space-y-4">
-              {/* Executive Featured Visual Launchers (Real Produce & Fleet Photography) */}
+              {/* Executive Featured Visual Launchers (Clean Split Card: Unobstructed Photo + High-Contrast Text Footer) */}
               {role !== 'VENDOR' && role !== 'BUYER' && (
                 <div className="grid grid-cols-2 gap-2.5">
                   <button
                     type="button"
                     onClick={() => onNavigate('Inventory: Stock Outward')}
-                    className="relative h-[94px] rounded-[20px] overflow-hidden border border-white/95 shadow-[0_10px_26px_rgba(6,77,43,0.12)] text-left cursor-pointer group active:scale-[0.98] transition"
+                    className="rounded-[22px] overflow-hidden bg-white/95 border border-[#D4E6D9] shadow-[0_10px_24px_rgba(6,77,43,0.09)] text-left cursor-pointer group active:scale-[0.98] transition flex flex-col"
                   >
-                    <img src="/app-apples.jpg" alt="Cut Daily Sale" className="w-full h-full object-cover group-hover:scale-105 transition duration-500" />
-                    <div className="absolute inset-0 bg-gradient-to-t from-[#031F10]/92 via-[#042D18]/55 to-transparent" />
-                    <div className="absolute inset-0 p-3 flex flex-col justify-end text-white">
-                      <span className="text-[9px] font-['Manrope'] font-extrabold uppercase tracking-wider text-[#A7F3D0]">
-                        Live Inventory
+                    <div className="relative h-[78px] w-full overflow-hidden bg-[#064D2B]">
+                      <img src="/app-apples.jpg" alt="Cut Daily Sale" className="w-full h-full object-cover group-hover:scale-105 transition duration-500" />
+                      <span className="absolute top-2 left-2 px-2 py-0.5 rounded-full bg-[#042212]/85 text-[#A7F3D0] text-[8.5px] font-['Manrope'] font-extrabold uppercase tracking-wider shadow-xs">
+                        Live Stock
                       </span>
-                      <div className="font-editorial text-[14.5px] font-bold leading-tight">
-                        Cut Daily Sale
+                    </div>
+                    <div className="px-3 py-2.5 bg-white flex items-center justify-between gap-1">
+                      <div className="min-w-0">
+                        <div className="text-[9px] font-['Manrope'] font-extrabold uppercase tracking-wider text-[#087A3E]">
+                          Stock Outward
+                        </div>
+                        <div className="font-editorial text-[14px] font-bold leading-tight text-[#12472D] truncate">
+                          Cut Daily Sale
+                        </div>
                       </div>
+                      <span className="text-xs font-extrabold text-[#064D2B] shrink-0">→</span>
                     </div>
                   </button>
 
                   <button
                     type="button"
                     onClick={() => onNavigate(role === 'EMPLOYEE' ? 'Customer Due (CD)' : 'Purchase Order (PO)')}
-                    className="relative h-[94px] rounded-[20px] overflow-hidden border border-white/95 shadow-[0_10px_26px_rgba(6,77,43,0.12)] text-left cursor-pointer group active:scale-[0.98] transition"
+                    className="rounded-[22px] overflow-hidden bg-white/95 border border-[#D4E6D9] shadow-[0_10px_24px_rgba(6,77,43,0.09)] text-left cursor-pointer group active:scale-[0.98] transition flex flex-col"
                   >
-                    <img src="/safal-transit-truck.png" alt="Orders & Fleet" className="w-full h-full object-cover object-right group-hover:scale-105 transition duration-500" />
-                    <div className="absolute inset-0 bg-gradient-to-r from-[#031F10]/94 via-[#042D18]/72 to-[#064D2B]/20" />
-                    <div className="absolute inset-0 p-3 flex flex-col justify-end text-white">
-                      <span className="text-[9px] font-['Manrope'] font-extrabold uppercase tracking-wider text-[#FDE68A]">
+                    <div className="relative h-[78px] w-full overflow-hidden bg-[#064D2B]">
+                      <img src="/safal-transit-truck.png" alt="Orders & Fleet" className="w-full h-full object-cover object-center group-hover:scale-105 transition duration-500" />
+                      <span className="absolute top-2 left-2 px-2 py-0.5 rounded-full bg-[#042212]/85 text-[#FDE68A] text-[8.5px] font-['Manrope'] font-extrabold uppercase tracking-wider shadow-xs">
                         {orders.length} Records
                       </span>
-                      <div className="font-editorial text-[14.5px] font-bold leading-tight">
-                        {role === 'EMPLOYEE' ? 'Customer Dues' : 'PO & Dispatch'}
+                    </div>
+                    <div className="px-3 py-2.5 bg-white flex items-center justify-between gap-1">
+                      <div className="min-w-0">
+                        <div className="text-[9px] font-['Manrope'] font-extrabold uppercase tracking-wider text-[#EA580C]">
+                          Supply Ledger
+                        </div>
+                        <div className="font-editorial text-[14px] font-bold leading-tight text-[#12472D] truncate">
+                          {role === 'EMPLOYEE' ? 'Customer Dues' : 'PO & Dispatch'}
+                        </div>
                       </div>
+                      <span className="text-xs font-extrabold text-[#064D2B] shrink-0">→</span>
                     </div>
                   </button>
                 </div>
@@ -1342,8 +1396,12 @@ export const MobileAppShell: React.FC<MobileAppShellProps> = ({
               ) : (
                 filteredOrders.slice(0, 25).map((po: any) => {
                   const total = Number(po.grandTotal ?? po.totalAmount ?? 0);
-                  const cleared = Number(po.clearedAmount ?? po.advanceAmount ?? 0);
-                  const due = Number(po.currentDue ?? po.pendingAmount ?? Math.max(0, total - cleared));
+                  const st = String(po.status || '').toUpperCase();
+                  const isClosedOrSettled = ['CLOSED', 'CANCELLED', 'REJECTED'].includes(st) || Boolean(po.settlementDetails?.settlementCompleted);
+                  const advVal = Number(po.advanceAmount ?? 0);
+                  const rawCleared = Number(po.clearedAmount ?? advVal);
+                  const cleared = st === 'CLOSED' && !Number(po.closureLossAmount || 0) && rawCleared < total ? total : rawCleared;
+                  const due = isClosedOrSettled ? 0 : Math.max(0, Number(po.currentDue ?? po.pendingAmount ?? (total - advVal)));
                   const hub = getDestinationHub(po);
                   const firstItem = po.items?.[0];
                   return (
@@ -1542,6 +1600,29 @@ export const MobileAppShell: React.FC<MobileAppShellProps> = ({
             onNotify={onNotify}
             onOpenClassicCharts={() => setShowFullDesktopAnalytics(true)}
           />
+        </main>
+      ) : (showClassicDash && showFullDesktopAnalytics) || (role === 'VENDOR' && showFullVendorPortal) ? (
+        /* Full Desk Executive Analytics First Across All Dashboards + Optional Compact Toggle */
+        <main ref={stageRef} className="mobile-app-stage flex-1 w-full px-3 pt-3 pb-6 space-y-2.5">
+          <div className="safal-glass-card rounded-2xl px-3 py-2 flex items-center justify-between gap-2">
+            <span className="text-[11px] font-['Manrope'] font-extrabold text-[#064D2B]">
+              Full Desk Analytics Overview
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                if (role === 'VENDOR') {
+                  setShowFullVendorPortal(false);
+                } else {
+                  setShowFullDesktopAnalytics(false);
+                }
+              }}
+              className="px-2.5 py-1 rounded-xl bg-[#EDF5EF] text-[#064D2B] text-[10.5px] font-bold border border-[#CBE0D1] cursor-pointer"
+            >
+              Compact View
+            </button>
+          </div>
+          {children}
         </main>
       ) : activePage === 'Purchase Order (PO)' || activePage === 'Customer Due (CD)' ? (
         /* Dedicated Premium Vertical PO & CD Fintech App Workspace */
