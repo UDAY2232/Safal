@@ -675,6 +675,7 @@ export async function getTodayStatus(req: AuthRequest, res: Response) {
       shiftConfig,
       workplaces,
       todayHoliday,
+      hubGeofenceRadiusMeters: HUB_PRESENCE_RADIUS_METERS,
       officialOfficeLocation: OFFICIAL_OFFICE_LOCATION,
       policy: policy || {
         gracePeriodMinutes: 59,
@@ -2298,5 +2299,519 @@ export async function deleteHoliday(req: AuthRequest, res: Response) {
     return res.json({ message: 'Holiday removed successfully' });
   } catch (error: any) {
     return res.status(500).json({ message: 'Failed to remove holiday', error: error.message });
+  }
+}
+
+export const HUB_PRESENCE_RADIUS_METERS = 150;
+export const OUTSIDE_HUB_GRACE_MS = 5 * 60 * 1000;
+export const OUTSIDE_HUB_PENALTY_PER_HOUR = 100;
+
+/**
+ * POST /api/attendance/live-location
+ * Continuous employee GPS ping from Morning Attendance Punch-In until Shift End.
+ * Enforces 150m SAFAL Hub boundary: 5-minute warning grace, then ₹100/hr Without-Permission Out deduction.
+ */
+export async function recordEmployeeLiveLocation(req: AuthRequest, res: Response) {
+  try {
+    const userPayload = req.user;
+    if (!userPayload?.id) {
+      return res.status(401).json({ message: 'Authentication required' });
+    }
+
+    const nLat = Number(req.body?.lat);
+    const nLng = Number(req.body?.lng);
+    const nAcc = req.body?.accuracy !== undefined && req.body?.accuracy !== null ? Number(req.body.accuracy) : null;
+    const batteryLevel = req.body?.batteryLevel !== undefined && req.body?.batteryLevel !== null ? Math.round(Number(req.body.batteryLevel)) : null;
+    const gpsSource = String(req.body?.source || 'BROWSER').toUpperCase().slice(0, 30);
+
+    if (Number.isNaN(nLat) || Number.isNaN(nLng) || nLat < -90 || nLat > 90 || nLng < -180 || nLng > 180) {
+      return res.status(400).json({ message: 'Invalid GPS coordinates' });
+    }
+
+    const today = getTodayDate();
+    const record = await prisma.attendanceRecord.findUnique({
+      where: { userId_date: { userId: userPayload.id, date: today } },
+      include: {
+        workplaceLocation: true,
+        employee: true,
+        user: { select: { id: true, name: true, email: true, role: true } },
+      },
+    });
+
+    if (!record) {
+      return res.json({
+        active: false,
+        shouldStopService: true,
+        reason: 'NOT_CLOCKED_IN',
+        message: 'Morning attendance not punched in yet.',
+      });
+    }
+
+    if (record.clockOutTime) {
+      return res.json({
+        active: false,
+        shouldStopService: true,
+        reason: 'CLOCKED_OUT',
+        message: 'Shift clocked out. Live tracking ended for today.',
+      });
+    }
+
+    const now = new Date();
+    const istNow = getIstTimeDetails(now);
+    const shift = getEmployeeShiftConfig({
+      email: userPayload.email,
+      name: userPayload.name,
+      fullName: record.employee?.fullName,
+      employeeId: record.employee?.employeeId,
+    });
+
+    const shiftEndTotalMin = shift.endHour * 60 + shift.endMinute;
+    const nowTotalMin = istNow.hour * 60 + istNow.minute;
+    if (nowTotalMin >= shiftEndTotalMin) {
+      return res.json({
+        active: false,
+        shouldStopService: true,
+        reason: 'SHIFT_END_REACHED',
+        shiftEndTimeFormatted: shift.endTimeFormatted,
+        message: `Shift ended at ${shift.endTimeFormatted}. Live Hub GPS stopped cleanly.`,
+      });
+    }
+
+    const hubLat = record.workplaceLocation ? Number(record.workplaceLocation.latitude) : OFFICIAL_OFFICE_LOCATION.latitude;
+    const hubLng = record.workplaceLocation ? Number(record.workplaceLocation.longitude) : OFFICIAL_OFFICE_LOCATION.longitude;
+    const hubName = record.workplaceLocation?.name || OFFICIAL_OFFICE_LOCATION.name;
+    const distanceMeters = calculateHaversineDistance(nLat, nLng, hubLat, hubLng);
+
+    // Protect employees inside Hub against sudden coarse indoor cell-tower jumps (>180m error radius)
+    if (nAcc !== null && nAcc > 180 && distanceMeters > HUB_PRESENCE_RADIUS_METERS && record.isInsideHub150m) {
+      await prisma.attendanceRecord.update({
+        where: { id: record.id },
+        data: {
+          lastLocationAt: now,
+          lastAccuracyMeters: nAcc,
+          gpsSource,
+        },
+      });
+      return res.json({
+        active: true,
+        shouldStopService: false,
+        ignoredCoarseJump: true,
+        distanceMeters: record.lastDistanceFromHubMeters ?? 0,
+        allowedHubRadiusMeters: HUB_PRESENCE_RADIUS_METERS,
+        isInsideHub150m: record.isInsideHub150m,
+        alertType: 'INSIDE_HUB',
+        warningRemainingSec: 0,
+        unauthorizedOutMinutes: record.unauthorizedOutMinutes,
+        unauthorizedOutPenalty: Number(record.unauthorizedOutPenalty || 0),
+        outOfHubPermissionApproved: record.outOfHubPermissionApproved,
+        shiftEndTimeFormatted: shift.endTimeFormatted,
+        hubName,
+      });
+    }
+
+    const isExemptRole = userPayload.role === 'ADMIN' || userPayload.role === 'ACCOUNTANT';
+    const isPermissionExempt = Boolean(record.outOfHubPermissionApproved || isExemptRole);
+    const isInside = distanceMeters <= HUB_PRESENCE_RADIUS_METERS;
+
+    // Throttle historical GPS crumbs to max 1 row every ~40s unless hub boundary status flips
+    const lastLog = await prisma.employeeLocationLog.findFirst({
+      where: { attendanceRecordId: record.id },
+      orderBy: { recordedAt: 'desc' },
+    });
+    const shouldInsertLog =
+      !lastLog ||
+      now.getTime() - new Date(lastLog.recordedAt).getTime() >= 40_000 ||
+      lastLog.isInsideHub !== isInside;
+
+    if (shouldInsertLog) {
+      await prisma.employeeLocationLog.create({
+        data: {
+          attendanceRecordId: record.id,
+          employeeId: record.employeeId || null,
+          lat: nLat,
+          lng: nLng,
+          accuracy: nAcc,
+          distanceFromHubMeters: distanceMeters,
+          isInsideHub: isInside,
+          source: gpsSource,
+          batteryLevel,
+        },
+      });
+    }
+
+    let outsideHubSince = record.outsideHubSince;
+    let outsideWarningSentAt = record.outsideWarningSentAt;
+    let unauthorizedOutMinutes = record.unauthorizedOutMinutes || 0;
+    let unauthorizedOutPenalty = Number(record.unauthorizedOutPenalty || 0);
+    let totalPenaltyAmount = Number(record.penaltyAmount || 0);
+    let alertType: 'INSIDE_HUB' | 'PERMISSION_APPROVED' | 'WARNING_5MIN' | 'PENALTY_ACTIVE' = 'INSIDE_HUB';
+    let warningRemainingSec = 0;
+
+    if (isInside) {
+      outsideHubSince = null;
+      alertType = 'INSIDE_HUB';
+    } else if (isPermissionExempt) {
+      outsideHubSince = null;
+      alertType = 'PERMISSION_APPROVED';
+    } else {
+      // Employee is >150m from SAFAL Hub without approved permission
+      if (!outsideHubSince) {
+        outsideHubSince = now;
+        outsideWarningSentAt = now;
+        alertType = 'WARNING_5MIN';
+        warningRemainingSec = 300;
+
+        await prisma.notification.createMany({
+          data: [
+            {
+              userId: userPayload.id,
+              title: 'Warning: Outside SAFAL Hub (>150m)',
+              message: `You are ${distanceMeters}m away from ${hubName}. Return inside 150m within 5 minutes or ₹100/hr Without-Permission Out deduction will start.`,
+              type: 'HUB_GEOFENCE_WARNING',
+              linkUrl: 'Dashboard',
+            },
+            {
+              recipientRole: 'ADMIN',
+              title: `Employee Left Hub (${distanceMeters}m)`,
+              message: `${userPayload.name} stepped ${distanceMeters}m outside ${hubName} (5-min warning countdown started).`,
+              type: 'HUB_GEOFENCE_WARNING',
+              linkUrl: 'Employees',
+            },
+          ],
+        });
+      } else {
+        const elapsedOutMs = now.getTime() - new Date(outsideHubSince).getTime();
+        if (elapsedOutMs < OUTSIDE_HUB_GRACE_MS) {
+          alertType = 'WARNING_5MIN';
+          warningRemainingSec = Math.max(1, Math.ceil((OUTSIDE_HUB_GRACE_MS - elapsedOutMs) / 1000));
+        } else {
+          alertType = 'PENALTY_ACTIVE';
+          const graceEndMs = new Date(outsideHubSince).getTime() + OUTSIDE_HUB_GRACE_MS;
+          const prevRefMs = record.lastLocationAt ? new Date(record.lastLocationAt).getTime() : graceEndMs;
+          const countFromMs = Math.max(graceEndMs, prevRefMs);
+          const deltaMs = Math.max(0, now.getTime() - countFromMs);
+          // Cap single gap at 10m to prevent offline spikes; count 1m chunks cleanly
+          const addedMins = deltaMs >= 45_000 ? Math.min(10, Math.max(1, Math.round(deltaMs / 60_000))) : unauthorizedOutMinutes === 0 ? 1 : 0;
+
+          if (addedMins > 0) {
+            unauthorizedOutMinutes += addedMins;
+          }
+          const nextPenalty = Math.max(OUTSIDE_HUB_PENALTY_PER_HOUR, Math.ceil(Math.max(1, unauthorizedOutMinutes) / 60) * OUTSIDE_HUB_PENALTY_PER_HOUR);
+          const penaltyDelta = Math.max(0, nextPenalty - unauthorizedOutPenalty);
+
+          if (penaltyDelta > 0) {
+            unauthorizedOutPenalty = nextPenalty;
+            totalPenaltyAmount += penaltyDelta;
+
+            if (record.employeeId) {
+              const monthYear = `${today.getUTCFullYear()}-${String(today.getUTCMonth() + 1).padStart(2, '0')}`;
+              const outDedNote = `Without Permission Out (>150m from SAFAL Hub): ${unauthorizedOutMinutes}m outside on ${today.toISOString().split('T')[0]} -> ₹${unauthorizedOutPenalty} (@ ₹100/hr).`;
+              const existingDed = await prisma.attendanceSalaryDeduction.findUnique({
+                where: { attendanceRecordId: record.id },
+              });
+              if (existingDed) {
+                const preservedBase = Math.max(0, Number(existingDed.penaltyAmount) - Number(record.unauthorizedOutPenalty || 0));
+                await prisma.attendanceSalaryDeduction.update({
+                  where: { id: existingDed.id },
+                  data: {
+                    penaltyAmount: preservedBase + unauthorizedOutPenalty,
+                    notes: existingDed.notes?.includes('Without Permission Out')
+                      ? existingDed.notes.replace(/Without Permission Out.*?(\||$)/, `${outDedNote}$1`)
+                      : `${existingDed.notes ? existingDed.notes + ' | ' : ''}${outDedNote}`,
+                  },
+                });
+              } else {
+                await prisma.attendanceSalaryDeduction.create({
+                  data: {
+                    attendanceRecordId: record.id,
+                    employeeId: record.employeeId,
+                    date: today,
+                    lateDurationMinutes: unauthorizedOutMinutes,
+                    penaltyAmount: unauthorizedOutPenalty,
+                    status: 'PENDING_APPROVAL',
+                    payPeriodMonthYear: monthYear,
+                    notes: outDedNote,
+                  },
+                });
+              }
+            }
+
+            await prisma.notification.createMany({
+              data: [
+                {
+                  userId: userPayload.id,
+                  title: `Without Permission Out: -₹${unauthorizedOutPenalty} Cut`,
+                  message: `You have been outside 150m SAFAL Hub boundary (${distanceMeters}m away) for ${unauthorizedOutMinutes} mins after the 5-min warning. Salary deduction: ₹${unauthorizedOutPenalty} (₹100/hr).`,
+                  type: 'HUB_PENALTY_ACTIVE',
+                  linkUrl: 'Dashboard',
+                },
+                {
+                  recipientRole: 'ADMIN',
+                  title: `Unauthorized Out Cut: ${userPayload.name} (-₹${unauthorizedOutPenalty})`,
+                  message: `${userPayload.name} stayed outside 150m SAFAL Hub without permission (${distanceMeters}m away · ${unauthorizedOutMinutes}m -> ₹${unauthorizedOutPenalty} deduction).`,
+                  type: 'HUB_PENALTY_ACTIVE',
+                  linkUrl: 'Employees',
+                },
+              ],
+            });
+          }
+        }
+      }
+    }
+
+    const updated = await prisma.attendanceRecord.update({
+      where: { id: record.id },
+      data: {
+        lastLat: nLat,
+        lastLng: nLng,
+        lastAccuracyMeters: nAcc,
+        lastLocationAt: now,
+        lastDistanceFromHubMeters: distanceMeters,
+        isInsideHub150m: isInside,
+        outsideHubSince,
+        outsideWarningSentAt,
+        unauthorizedOutMinutes,
+        unauthorizedOutPenalty,
+        penaltyAmount: totalPenaltyAmount,
+        gpsSource,
+      },
+    });
+
+    return res.json({
+      active: true,
+      shouldStopService: false,
+      distanceMeters,
+      allowedHubRadiusMeters: HUB_PRESENCE_RADIUS_METERS,
+      isInsideHub150m: updated.isInsideHub150m,
+      alertType,
+      warningRemainingSec,
+      unauthorizedOutMinutes: updated.unauthorizedOutMinutes,
+      unauthorizedOutPenalty: Number(updated.unauthorizedOutPenalty || 0),
+      totalPenaltyAmount: Number(updated.penaltyAmount || 0),
+      outOfHubPermissionApproved: updated.outOfHubPermissionApproved,
+      shiftEndTimeFormatted: shift.endTimeFormatted,
+      hubName,
+      lastLocationAt: updated.lastLocationAt,
+    });
+  } catch (error: any) {
+    console.error('recordEmployeeLiveLocation error:', error);
+    return res.status(500).json({ message: 'Failed to record live location', error: error.message });
+  }
+}
+
+/**
+ * GET /api/attendance/admin/live-locations
+ * Admin live monitoring feed of all employees from morning attendance punch-in until shift end.
+ */
+export async function getAdminLiveEmployeeLocations(req: AuthRequest, res: Response) {
+  try {
+    const today = getTodayDate();
+    const [activeWorkplace, employees, todayRecords] = await Promise.all([
+      prisma.workplaceLocation.findFirst({ where: { isActive: true }, orderBy: { createdAt: 'asc' } }),
+      prisma.employee.findMany({
+        where: { status: 'ACTIVE' },
+        include: { user: { select: { id: true, name: true, email: true, role: true } } },
+        orderBy: { fullName: 'asc' },
+      }),
+      prisma.attendanceRecord.findMany({
+        where: { date: today },
+        include: {
+          workplaceLocation: true,
+          locationLogs: {
+            take: 25,
+            orderBy: { recordedAt: 'desc' },
+          },
+        },
+      }),
+    ]);
+
+    const hub = {
+      name: activeWorkplace?.name || OFFICIAL_OFFICE_LOCATION.name,
+      address: activeWorkplace?.address || OFFICIAL_OFFICE_LOCATION.address,
+      latitude: activeWorkplace ? Number(activeWorkplace.latitude) : OFFICIAL_OFFICE_LOCATION.latitude,
+      longitude: activeWorkplace ? Number(activeWorkplace.longitude) : OFFICIAL_OFFICE_LOCATION.longitude,
+      radiusMeters: HUB_PRESENCE_RADIUS_METERS,
+    };
+
+    const recordByEmpId = new Map<string, any>();
+    const recordByUserId = new Map<string, any>();
+    for (const r of todayRecords) {
+      if (r.employeeId) recordByEmpId.set(r.employeeId, r);
+      if (r.userId) recordByUserId.set(r.userId, r);
+    }
+
+    const nowMs = Date.now();
+    const liveEmployees = employees.map((emp) => {
+      const rec = recordByEmpId.get(emp.id) || (emp.userId ? recordByUserId.get(emp.userId) : null) || null;
+      const shift = getEmployeeShiftConfig({
+        email: emp.email || emp.user?.email,
+        name: emp.user?.name,
+        fullName: emp.fullName,
+        employeeId: emp.employeeId,
+      });
+
+      let liveStatus:
+        | 'NOT_CLOCKED_IN'
+        | 'SHIFT_ENDED'
+        | 'PERMISSION_APPROVED'
+        | 'PENALTY_ACTIVE'
+        | 'WARNING_5MIN'
+        | 'INSIDE_HUB'
+        | 'AWAITING_GPS' = 'NOT_CLOCKED_IN';
+      let warningRemainingSec = 0;
+
+      if (rec) {
+        if (rec.clockOutTime) {
+          liveStatus = 'SHIFT_ENDED';
+        } else if (!rec.lastLocationAt) {
+          liveStatus = 'AWAITING_GPS';
+        } else if (rec.outOfHubPermissionApproved) {
+          liveStatus = 'PERMISSION_APPROVED';
+        } else if (!rec.isInsideHub150m && rec.outsideHubSince) {
+          const outElapsed = nowMs - new Date(rec.outsideHubSince).getTime();
+          if (outElapsed >= OUTSIDE_HUB_GRACE_MS || Number(rec.unauthorizedOutPenalty || 0) > 0) {
+            liveStatus = 'PENALTY_ACTIVE';
+          } else {
+            liveStatus = 'WARNING_5MIN';
+            warningRemainingSec = Math.max(1, Math.ceil((OUTSIDE_HUB_GRACE_MS - outElapsed) / 1000));
+          }
+        } else {
+          liveStatus = 'INSIDE_HUB';
+        }
+      }
+
+      const pingAgeSec = rec?.lastLocationAt
+        ? Math.max(0, Math.floor((nowMs - new Date(rec.lastLocationAt).getTime()) / 1000))
+        : null;
+
+      return {
+        employeeId: emp.id,
+        employeeCode: emp.employeeId,
+        fullName: emp.fullName,
+        phone: emp.phone,
+        department: emp.department,
+        designation: emp.designation,
+        role: emp.user?.role || 'EMPLOYEE',
+        shiftConfig: shift,
+        attendanceRecordId: rec?.id || null,
+        clockInTime: rec?.clockInTime || null,
+        clockOutTime: rec?.clockOutTime || null,
+        liveStatus,
+        warningRemainingSec,
+        pingAgeSec,
+        isSignalStale: Boolean(rec && !rec.clockOutTime && pingAgeSec !== null && pingAgeSec > 180),
+        lastLat: rec?.lastLat ?? (rec?.latitude ? Number(rec.latitude) : null),
+        lastLng: rec?.lastLng ?? (rec?.longitude ? Number(rec.longitude) : null),
+        lastAccuracyMeters: rec?.lastAccuracyMeters ?? null,
+        lastLocationAt: rec?.lastLocationAt || rec?.clockInTime || null,
+        distanceFromHubMeters: rec?.lastDistanceFromHubMeters ?? rec?.distanceMeters ?? null,
+        isInsideHub150m: rec?.isInsideHub150m ?? true,
+        unauthorizedOutMinutes: rec?.unauthorizedOutMinutes ?? 0,
+        unauthorizedOutPenalty: Number(rec?.unauthorizedOutPenalty || 0),
+        totalPenaltyAmount: Number(rec?.penaltyAmount || 0),
+        outOfHubPermissionApproved: Boolean(rec?.outOfHubPermissionApproved),
+        outOfHubPermissionNote: rec?.outOfHubPermissionNote || null,
+        gpsSource: rec?.gpsSource || null,
+        trail: (rec?.locationLogs || []).map((l: any) => ({
+          lat: l.lat,
+          lng: l.lng,
+          distanceFromHubMeters: l.distanceFromHubMeters,
+          isInsideHub: l.isInsideHub,
+          recordedAt: l.recordedAt,
+        })),
+      };
+    });
+
+    return res.json({
+      hub,
+      generatedAt: new Date().toISOString(),
+      summary: {
+        totalActiveEmployees: liveEmployees.length,
+        clockedInActive: liveEmployees.filter((e) => e.clockInTime && !e.clockOutTime).length,
+        insideHub: liveEmployees.filter((e) => e.liveStatus === 'INSIDE_HUB').length,
+        warningCount: liveEmployees.filter((e) => e.liveStatus === 'WARNING_5MIN').length,
+        penaltyCount: liveEmployees.filter((e) => e.liveStatus === 'PENALTY_ACTIVE').length,
+        totalUnauthorizedPenalty: liveEmployees.reduce((s, e) => s + e.unauthorizedOutPenalty, 0),
+      },
+      employees: liveEmployees,
+    });
+  } catch (error: any) {
+    console.error('getAdminLiveEmployeeLocations error:', error);
+    return res.status(500).json({ message: 'Failed to load live employee locations', error: error.message });
+  }
+}
+
+/**
+ * POST /api/attendance/admin/:recordId/hub-permission
+ * Admin grants or revokes official Out-of-Hub permission for an employee's active shift.
+ */
+export async function setEmployeeOutOfHubPermission(req: AuthRequest, res: Response) {
+  try {
+    const { recordId } = req.params;
+    const approved = Boolean(req.body?.approved);
+    const waiveUnauthorizedPenalty = Boolean(req.body?.waiveUnauthorizedPenalty);
+    const note = req.body?.note ? String(req.body.note).trim() : null;
+
+    const record = await prisma.attendanceRecord.findUnique({
+      where: { id: recordId },
+      include: { employee: true, user: true },
+    });
+    if (!record) return res.status(404).json({ message: 'Attendance record not found' });
+
+    const prevUnauthorizedPenalty = Number(record.unauthorizedOutPenalty || 0);
+    let nextUnauthorizedPenalty = prevUnauthorizedPenalty;
+    let nextTotalPenalty = Number(record.penaltyAmount || 0);
+
+    if (approved && waiveUnauthorizedPenalty && prevUnauthorizedPenalty > 0) {
+      nextTotalPenalty = Math.max(0, nextTotalPenalty - prevUnauthorizedPenalty);
+      nextUnauthorizedPenalty = 0;
+
+      const ded = await prisma.attendanceSalaryDeduction.findUnique({
+        where: { attendanceRecordId: record.id },
+      });
+      if (ded) {
+        const reduced = Math.max(0, Number(ded.penaltyAmount) - prevUnauthorizedPenalty);
+        if (reduced <= 0) {
+          await prisma.attendanceSalaryDeduction.update({
+            where: { id: ded.id },
+            data: { penaltyAmount: 0, status: 'WAIVED', notes: `${ded.notes || ''} | Waived by Admin (${req.user?.name})` },
+          });
+        } else {
+          await prisma.attendanceSalaryDeduction.update({
+            where: { id: ded.id },
+            data: { penaltyAmount: reduced },
+          });
+        }
+      }
+    }
+
+    const updated = await prisma.attendanceRecord.update({
+      where: { id: record.id },
+      data: {
+        outOfHubPermissionApproved: approved,
+        outOfHubPermissionNote: note,
+        outsideHubSince: approved ? null : record.outsideHubSince,
+        unauthorizedOutPenalty: nextUnauthorizedPenalty,
+        penaltyAmount: nextTotalPenalty,
+      },
+    });
+
+    await createAuditLog({
+      userId: req.user?.id,
+      userName: req.user?.name || 'Admin',
+      userRole: req.user?.role || 'ADMIN',
+      action: approved ? 'HUB_OUT_PERMISSION_APPROVED' : 'HUB_OUT_PERMISSION_REVOKED',
+      entityType: 'ATTENDANCE',
+      entityId: record.id,
+      details: `${approved ? 'Approved' : 'Revoked'} Out-of-Hub duty pass for ${record.employee?.fullName || record.user?.name}${note ? ` (${note})` : ''}${waiveUnauthorizedPenalty ? ' · Unauthorized penalty waived' : ''}`,
+      ipAddress: req.ip,
+    });
+
+    return res.json({
+      message: approved ? 'Out-of-Hub permission approved.' : 'Out-of-Hub permission revoked.',
+      record: updated,
+    });
+  } catch (error: any) {
+    return res.status(500).json({ message: 'Failed to update hub permission', error: error.message });
   }
 }

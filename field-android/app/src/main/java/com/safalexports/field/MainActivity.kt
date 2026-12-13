@@ -6,11 +6,17 @@ import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
 import android.provider.Settings
+import android.util.TypedValue
+import android.view.Gravity
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.GeolocationPermissions
@@ -21,10 +27,13 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.Button
 import android.widget.LinearLayout
+import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.content.ContextCompat
 
 class MainActivity : AppCompatActivity() {
@@ -36,6 +45,8 @@ class MainActivity : AppCompatActivity() {
     private var pendingApiBase: String = FieldLocationService.DEFAULT_API_BASE
     private var pendingSessionId: String = ""
     private var pendingAreaName: String = ""
+    private var pendingDutyMode: Boolean = false
+    private var pendingShiftEnd: String = ""
     private var bgPromptShown: Boolean = false
     private var batteryPromptShown: Boolean = false
 
@@ -55,10 +66,9 @@ class MainActivity : AppCompatActivity() {
         val coarse = grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true
         if (fine || coarse) {
             pendingToken?.let {
-                startForegroundFieldService(it, pendingApiBase, pendingSessionId, pendingAreaName)
+                startForegroundFieldService(it, pendingApiBase, pendingSessionId, pendingAreaName, pendingDutyMode, pendingShiftEnd)
             }
             notifyWebPermissionState()
-            promptAllTimeLocationIfNeeded(force = false)
         } else {
             notifyWebPermissionState()
             Toast.makeText(
@@ -74,13 +84,14 @@ class MainActivity : AppCompatActivity() {
     ) {
         notifyWebPermissionState()
         pendingToken?.let {
-            startForegroundFieldService(it, pendingApiBase, pendingSessionId, pendingAreaName)
+            startForegroundFieldService(it, pendingApiBase, pendingSessionId, pendingAreaName, pendingDutyMode, pendingShiftEnd)
         }
         promptBatteryOptimizationIfNeeded()
     }
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
+        AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_NO)
         super.onCreate(savedInstanceState)
 
         val root = LinearLayout(this).apply {
@@ -143,7 +154,7 @@ class MainActivity : AppCompatActivity() {
         root.addView(webView)
         setContentView(root)
 
-        requestBasePermissions()
+        requestBasePermissions(forceAllTimePrompt = false)
         webView.loadUrl(FieldLocationService.DEFAULT_WEB_URL)
     }
 
@@ -163,9 +174,12 @@ class MainActivity : AppCompatActivity() {
         val savedApi = prefs.getString(FieldLocationService.KEY_API_BASE, FieldLocationService.DEFAULT_API_BASE).orEmpty()
         val savedSession = prefs.getString(FieldLocationService.KEY_SESSION_ID, "").orEmpty()
         val savedArea = prefs.getString(FieldLocationService.KEY_AREA_NAME, "").orEmpty()
+        val savedDuty = prefs.getBoolean(FieldLocationService.KEY_DUTY_MODE, false)
+        val savedShiftEnd = prefs.getString(FieldLocationService.KEY_SHIFT_END, "").orEmpty()
         if (savedToken.isNotEmpty() && hasLocationPermissionInternal()) {
-            startForegroundFieldService(savedToken, savedApi, savedSession, savedArea)
+            startForegroundFieldService(savedToken, savedApi, savedSession, savedArea, savedDuty, savedShiftEnd)
         }
+        notifyWebPermissionState()
     }
 
     private fun hasLocationPermissionInternal(): Boolean {
@@ -196,6 +210,30 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun dp(value: Int): Int {
+        return TypedValue.applyDimension(
+            TypedValue.COMPLEX_UNIT_DIP,
+            value.toFloat(),
+            resources.displayMetrics
+        ).toInt()
+    }
+
+    private fun makeRoundedDrawable(
+        fillHex: String,
+        radiusDp: Int,
+        strokeHex: String? = null,
+        strokeDp: Int = 1
+    ): GradientDrawable {
+        return GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dp(radiusDp).toFloat()
+            setColor(Color.parseColor(fillHex))
+            if (strokeHex != null) {
+                setStroke(dp(strokeDp), Color.parseColor(strokeHex))
+            }
+        }
+    }
+
     private fun promptAllTimeLocationIfNeeded(force: Boolean) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
         if (hasAllTimeLocationInternal()) return
@@ -208,17 +246,82 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
-        AlertDialog.Builder(this)
-            .setTitle("Allow Location All the Time")
-            .setMessage("Tap \"Allow All Time\" below and choose \"Allow all the time\" so SAFAL continues tracking your field work even when your screen is OFF.")
-            .setCancelable(true)
-            .setPositiveButton("Allow All Time") { _, _ ->
-                bgLocationLauncher.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(22), dp(22), dp(22), dp(18))
+            background = makeRoundedDrawable("#FFFFFF", 22, "#D1E4D7", 1)
+        }
+        val brand = TextView(this).apply {
+            text = "SAFAL HUB GPS"
+            textSize = 10.5f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#087A3E"))
+        }
+        val titleTv = TextView(this).apply {
+            text = "Allow Location All the Time"
+            textSize = 18.5f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#0B2818"))
+            setPadding(0, dp(4), 0, dp(8))
+        }
+        val msgTv = TextView(this).apply {
+            text = "Tap \"Allow All the Time\" below and choose \"Allow all the time\" so SAFAL continues tracking your hub attendance even when your screen is OFF."
+            textSize = 13.5f
+            setTextColor(Color.parseColor("#334155"))
+            setPadding(0, 0, 0, dp(18))
+        }
+        val btnRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.END
+        }
+        lateinit var dialog: AlertDialog
+        val negBtn = Button(this).apply {
+            text = "Later"
+            textSize = 13f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#334155"))
+            isAllCaps = false
+            background = makeRoundedDrawable("#F1F5F9", 12, "#CBD5E1", 1)
+            stateListAnimator = null
+            setPadding(dp(16), dp(10), dp(16), dp(10))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                marginEnd = dp(10)
             }
-            .setNegativeButton("Later") { _, _ ->
+            setOnClickListener {
+                dialog.dismiss()
                 promptBatteryOptimizationIfNeeded()
             }
-            .show()
+        }
+        val posBtn = Button(this).apply {
+            text = "Allow All the Time"
+            textSize = 13.5f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            isAllCaps = false
+            background = makeRoundedDrawable("#064D2B", 12)
+            stateListAnimator = null
+            setPadding(dp(18), dp(10), dp(18), dp(10))
+            setOnClickListener {
+                dialog.dismiss()
+                bgLocationLauncher.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+            }
+        }
+        btnRow.addView(negBtn)
+        btnRow.addView(posBtn)
+        card.addView(brand)
+        card.addView(titleTv)
+        card.addView(msgTv)
+        card.addView(btnRow)
+
+        dialog = AlertDialog.Builder(this)
+            .setView(card)
+            .setCancelable(true)
+            .create()
+        dialog.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+        dialog.show()
     }
 
     @SuppressLint("BatteryLife")
@@ -260,11 +363,20 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun startForegroundFieldService(authToken: String, apiBase: String, sessionId: String, areaName: String) {
+    private fun startForegroundFieldService(
+        authToken: String,
+        apiBase: String,
+        sessionId: String,
+        areaName: String,
+        dutyMode: Boolean = false,
+        shiftEnd: String = ""
+    ) {
         pendingToken = authToken
         pendingApiBase = apiBase
         pendingSessionId = sessionId
         pendingAreaName = areaName
+        pendingDutyMode = dutyMode
+        pendingShiftEnd = shiftEnd
 
         if (!hasLocationPermissionInternal()) {
             requestBasePermissions(forceAllTimePrompt = true)
@@ -277,6 +389,8 @@ class MainActivity : AppCompatActivity() {
             putExtra(FieldLocationService.EXTRA_API_BASE, apiBase)
             putExtra(FieldLocationService.EXTRA_SESSION_ID, sessionId)
             putExtra(FieldLocationService.EXTRA_AREA_NAME, areaName)
+            putExtra(FieldLocationService.EXTRA_DUTY_MODE, dutyMode)
+            putExtra(FieldLocationService.EXTRA_SHIFT_END, shiftEnd)
         }
         ContextCompat.startForegroundService(this, svc)
         promptAllTimeLocationIfNeeded(force = false)
@@ -285,6 +399,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun stopForegroundFieldService() {
         pendingToken = null
+        pendingDutyMode = false
         val svc = Intent(this, FieldLocationService::class.java).apply {
             action = FieldLocationService.ACTION_STOP
         }
@@ -308,6 +423,13 @@ class MainActivity : AppCompatActivity() {
         }
 
         @JavascriptInterface
+        fun isDutyTrackingActive(): Boolean {
+            val prefs = getSharedPreferences(FieldLocationService.PREFS_NAME, Context.MODE_PRIVATE)
+            return prefs.getString(FieldLocationService.KEY_TOKEN, "").orEmpty().isNotBlank() &&
+                prefs.getBoolean(FieldLocationService.KEY_DUTY_MODE, false)
+        }
+
+        @JavascriptInterface
         fun requestAllTimeLocation() {
             runOnUiThread {
                 requestBasePermissions(forceAllTimePrompt = true)
@@ -315,10 +437,20 @@ class MainActivity : AppCompatActivity() {
         }
 
         @JavascriptInterface
+        fun startDutyTracking(authToken: String, apiBase: String, shiftEndLabel: String) {
+            runOnUiThread {
+                val base = if (apiBase.isNotBlank()) apiBase else FieldLocationService.DEFAULT_API_BASE
+                val prefs = getSharedPreferences(FieldLocationService.PREFS_NAME, Context.MODE_PRIVATE)
+                val existingSession = prefs.getString(FieldLocationService.KEY_SESSION_ID, "").orEmpty()
+                startForegroundFieldService(authToken.trim(), base.trim(), existingSession, "SAFAL Hub Duty", true, shiftEndLabel.trim())
+            }
+        }
+
+        @JavascriptInterface
         fun startFieldTracking(authToken: String, apiBase: String, sessionId: String, areaName: String) {
             runOnUiThread {
                 val base = if (apiBase.isNotBlank()) apiBase else FieldLocationService.DEFAULT_API_BASE
-                startForegroundFieldService(authToken.trim(), base.trim(), sessionId.trim(), areaName.trim())
+                startForegroundFieldService(authToken.trim(), base.trim(), sessionId.trim(), areaName.trim(), true, pendingShiftEnd)
             }
         }
 

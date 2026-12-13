@@ -1,11 +1,12 @@
 import React, { useState, useEffect } from 'react';
-import { Users, Search, Plus, ArrowRight, Check, UserMinus, Edit } from 'lucide-react';
+import { Users, Search, Plus, ArrowRight, Check, UserMinus, Edit, Navigation } from 'lucide-react';
 import { api } from '../services/api';
 import { Employee } from '../types';
 import { StatusBadge } from '../components/StatusBadge';
 import { AddEmployeeModal } from '../components/AddEmployeeModal';
 import { EditEmployeeModal } from '../components/EditEmployeeModal';
 import { EmployeeProfileModal } from '../components/EmployeeProfileModal';
+import { EmployeesLiveHubPanel } from '../components/EmployeesLiveHubPanel';
 import { useAuth } from '../context/AuthContext';
 
 interface EmployeesPageProps {
@@ -16,6 +17,7 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onNotify }) => {
   const { user } = useAuth();
   const isAdmin = user?.role === 'ADMIN';
 
+  const [sectionTab, setSectionTab] = useState<'DIRECTORY' | 'LIVE_HUB'>('DIRECTORY');
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
@@ -90,6 +92,37 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onNotify }) => {
 
   return (
     <>
+      <div className="mb-3 flex flex-wrap items-center gap-2 bg-white p-2 rounded-2xl border border-[#D5E3D8] shadow-2xs">
+        <button
+          type="button"
+          onClick={() => setSectionTab('DIRECTORY')}
+          className={`px-4 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition ${
+            sectionTab === 'DIRECTORY'
+              ? 'bg-[#064D2B] text-white shadow-xs'
+              : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
+          }`}
+        >
+          <Users size={14} /> Employees &amp; Operations
+        </button>
+        <button
+          type="button"
+          onClick={() => setSectionTab('LIVE_HUB')}
+          className={`px-4 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition ${
+            sectionTab === 'LIVE_HUB'
+              ? 'bg-[#064D2B] text-white shadow-xs'
+              : 'bg-emerald-50 text-[#064D2B] border border-emerald-200 hover:bg-emerald-100'
+          }`}
+        >
+          <Navigation size={14} /> Live Hub Location (150m Geofence)
+        </button>
+      </div>
+
+      {sectionTab === 'LIVE_HUB' ? (
+        <EmployeesLiveHubPanel
+          onNotify={onNotify}
+          onOpenEmployee={(id) => openProfile(id)}
+        />
+      ) : (
       <section className="workspace-card">
         <div className="section-toolbar">
           <div className="search-field">
@@ -232,6 +265,7 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onNotify }) => {
           </table>
         </div>
       </section>
+      )}
 
       {/* Add Employee Modal */}
       {showAddModal && (

@@ -62,6 +62,7 @@ import { api } from '../services/api';
 import { StatCard } from '../components/StatCard';
 import { StatusBadge } from '../components/StatusBadge';
 import { AttendancePunchWidget } from '../components/AttendancePunchWidget';
+import { EmployeeHubPresenceCard } from '../components/EmployeeDutyTrackerSync';
 import { PODetailModal } from '../components/PODetailModal';
 import { SubmitDuePaymentModal } from '../components/SubmitDuePaymentModal';
 import { ExpenseActionModal } from '../components/ExpenseActionModal';
@@ -378,7 +379,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate, onCrea
     }
     try {
       setSubmittingVendor(true);
-      await api.createVendorByAdmin({
+      await api.createVendor({
         businessName: vBusinessName.trim(),
         contactPerson: vContactPerson.trim(),
         phone: vPhone.trim(),
@@ -610,6 +611,11 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate, onCrea
 
         {/* Priority Daily Attendance Tracker */}
         <AttendancePunchWidget onViewLogs={() => onNavigate('Attendance')} />
+
+        {/* Live 150m Hub Geofence & Salary Deduction Status */}
+        {isEmployee && (
+          <EmployeeHubPresenceCard onNavigateAttendance={() => onNavigate('Attendance')} />
+        )}
 
         {/* Personal Salary & Payroll Desk for Logged-In Employee */}
         {isEmployee && (

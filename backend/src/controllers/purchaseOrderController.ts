@@ -2455,6 +2455,25 @@ export async function updatePurchaseOrder(req: AuthRequest, res: Response) {
       if (transporterName !== undefined) updateData.transporterName = nextCarrier;
       if (driverPhone !== undefined) updateData.driverPhone = nextDriverPhone;
 
+      if (dispatchVehicleNumber !== undefined) {
+        await prisma.purchaseOrderItem.updateMany({
+          where: {
+            purchaseOrderId: po.id,
+            quantity: 0,
+            OR: [
+              { varietyGrade: { startsWith: 'Awaiting Vehicle' } },
+              { varietyGrade: { startsWith: 'Route Allotment Requested' } },
+              { varietyGrade: { startsWith: 'Vehicle Allotted' } },
+            ],
+          },
+          data: {
+            varietyGrade: nextPlate
+              ? `Vehicle Allotted (${nextPlate}) — Ready for Loading`
+              : 'Awaiting Vehicle & Box Grading',
+          },
+        });
+      }
+
       // Sync embedded "Vehicle Allotted: PLATE (CARRIER)" text in PO notes if present
       const baseNotes = updateData.notes !== undefined ? updateData.notes : po.notes;
       if (baseNotes && typeof baseNotes === 'string' && /Vehicle Allotted:\s*[^|.]+/i.test(baseNotes)) {

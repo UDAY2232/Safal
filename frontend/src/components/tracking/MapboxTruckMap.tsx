@@ -51,6 +51,7 @@ interface MapboxTruckMapProps {
   height?: string;
   showAllFleet?: boolean;
   animated?: boolean;
+  compactMobile?: boolean;
 }
 
 /**
@@ -166,6 +167,7 @@ export const MapboxTruckMap: React.FC<MapboxTruckMapProps> = ({
   onSelectTrip,
   className = '',
   height = '500px',
+  compactMobile = false,
 }) => {
   const mapContainerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<mapboxgl.Map | null>(null);
@@ -785,35 +787,35 @@ export const MapboxTruckMap: React.FC<MapboxTruckMapProps> = ({
       <div ref={mapContainerRef} className="w-full h-full" />
 
       {/* Top-Left Floating White Swiggy/Instamart Pills */}
-      <div className="absolute top-3 left-3 z-10 flex items-center gap-2 flex-wrap">
+      <div className="absolute top-3 left-3 z-10 flex items-center gap-1.5 flex-wrap">
         <button
           type="button"
           onClick={handleRecenterTruck}
-          className="px-3 py-1.5 rounded-full bg-white/95 hover:bg-white text-gray-800 border border-gray-200/90 shadow-md text-xs font-bold inline-flex items-center gap-1.5 transition cursor-pointer active:scale-95"
+          className={`${compactMobile ? 'px-2.5 py-1 text-[10.5px]' : 'px-3 py-1.5 text-xs'} rounded-full bg-white/95 hover:bg-white text-gray-800 border border-gray-200/90 shadow-md font-bold inline-flex items-center gap-1 transition cursor-pointer active:scale-95`}
           title="Center on Truck"
         >
-          <Crosshair size={14} className="text-[#FC8019]" />
+          <Crosshair size={compactMobile ? 12 : 14} className="text-[#FC8019]" />
           <span>Recenter</span>
         </button>
 
         <button
           type="button"
           onClick={handleViewFullRoute}
-          className="px-3 py-1.5 rounded-full bg-white/95 hover:bg-white text-gray-800 border border-gray-200/90 shadow-md text-xs font-bold inline-flex items-center gap-1.5 transition cursor-pointer active:scale-95"
+          className={`${compactMobile ? 'px-2.5 py-1 text-[10.5px]' : 'px-3 py-1.5 text-xs'} rounded-full bg-white/95 hover:bg-white text-gray-800 border border-gray-200/90 shadow-md font-bold inline-flex items-center gap-1 transition cursor-pointer active:scale-95`}
           title="View Full Route"
         >
-          <Maximize2 size={13} className="text-[#0C831F]" />
-          <span>Full Route</span>
+          <Maximize2 size={compactMobile ? 11 : 13} className="text-[#0C831F]" />
+          <span>{compactMobile ? 'Route' : 'Full Route'}</span>
         </button>
 
         <button
           type="button"
           onClick={toggleStyle}
-          className="px-3 py-1.5 rounded-full bg-white/95 hover:bg-white text-gray-800 border border-gray-200/90 shadow-md text-xs font-bold inline-flex items-center gap-1.5 transition cursor-pointer active:scale-95"
+          className={`${compactMobile ? 'px-2.5 py-1 text-[10.5px]' : 'px-3 py-1.5 text-xs'} rounded-full bg-white/95 hover:bg-white text-gray-800 border border-gray-200/90 shadow-md font-bold inline-flex items-center gap-1 transition cursor-pointer active:scale-95`}
           title="Toggle Satellite / Daylight Map"
         >
-          <Layers size={13} className="text-gray-600" />
-          <span>{styleMode === 'day' ? 'Satellite' : 'Map View'}</span>
+          <Layers size={compactMobile ? 11 : 13} className="text-gray-600" />
+          <span>{styleMode === 'day' ? 'Satellite' : 'Map'}</span>
         </button>
       </div>
 
@@ -843,8 +845,8 @@ export const MapboxTruckMap: React.FC<MapboxTruckMapProps> = ({
         </div>
       )}
 
-      {/* Top-Right Live Speed & Dynamic ETA HUD Pill */}
-      {mapLoaded && (() => {
+      {/* Top-Right Live Speed & Dynamic ETA HUD Pill (hidden in compactMobile where Telemetry bar sits cleanly below map) */}
+      {mapLoaded && !compactMobile && (() => {
         const activeTrip = selectedTripId ? trips.find((t) => t.id === selectedTripId) : trips.length === 1 ? trips[0] : null;
         if (!activeTrip) return null;
         const hasGps = hasValidCoord(activeTrip.currentLat, activeTrip.currentLng) && Boolean(activeTrip.lastPingAt);

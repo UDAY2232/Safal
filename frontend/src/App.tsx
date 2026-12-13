@@ -33,6 +33,10 @@ import { BuyerManagementAdminPage, BuyerAdminSection } from './pages/BuyerManage
 import { SalesEmployeePage } from './pages/SalesEmployeePage';
 import { SalesTeamAdminPage, SalesAdminSection } from './pages/SalesTeamAdminPage';
 import { InventoryManagementPage, InventorySection } from './pages/InventoryManagementPage';
+import { MobileWelcomeLogin } from './components/mobile/MobileWelcomeLogin';
+import { MobileAppShell } from './components/mobile/MobileAppShell';
+import { SafalLaunchSplash } from './components/mobile/SafalLaunchSplash';
+import { EmployeeDutyTrackerSync } from './components/EmployeeDutyTrackerSync';
 
 // Direct safety redirect for /uploads/*: immediately rewrite to /api/uploads/* so Express returns the binary image file directly instead of rendering a blank SPA screen
 if (typeof window !== 'undefined' && window.location.pathname.startsWith('/uploads/')) {
@@ -55,6 +59,52 @@ function MainApp() {
   const { user, token, isLoading, isMaintenance, maintenanceMessage, logout, checkMaintenance } = useAuth();
   const { hasNewVersion, isUpdating, countdown, applyUpdate } = useLiveAppUpdate();
   useRealtimeSync();
+
+  const [uiMode, setUiMode] = useState<'app' | 'web'>(() => {
+    if (typeof window === 'undefined') return 'web';
+    const path = window.location.pathname;
+    const qs = new URLSearchParams(window.location.search);
+    if (path === '/app' || path.startsWith('/app/') || qs.get('app') === '1' || qs.get('mode') === 'app') {
+      return 'app';
+    }
+    if (qs.get('web') === '1' || qs.get('mode') === 'web') {
+      return 'web';
+    }
+    const saved = localStorage.getItem('safal_ui_mode');
+    if (saved === 'app' || saved === 'web') return saved;
+    const isNativeOrPhone =
+      window.innerWidth < 768 ||
+      Boolean((window as any).Capacitor) ||
+      Boolean(window.matchMedia?.('(display-mode: standalone)').matches);
+    return isNativeOrPhone ? 'app' : 'web';
+  });
+
+  const [showLaunchSplash, setShowLaunchSplash] = useState<boolean>(() => uiMode === 'app');
+
+  const switchToWeb = React.useCallback(() => {
+    localStorage.setItem('safal_ui_mode', 'web');
+    setUiMode('web');
+    if (window.location.pathname === '/app') {
+      try {
+        window.history.replaceState({}, '', '/');
+      } catch {}
+    }
+  }, []);
+
+  const switchToApp = React.useCallback(() => {
+    localStorage.setItem('safal_ui_mode', 'app');
+    setShowLaunchSplash(true);
+    setUiMode('app');
+  }, []);
+
+  React.useEffect(() => {
+    if (typeof document === 'undefined') return;
+    document.body.classList.toggle('safal-mobile-app-active', uiMode === 'app');
+    return () => {
+      document.body.classList.remove('safal-mobile-app-active');
+    };
+  }, [uiMode]);
+
   const [activePage, setActivePage] = useState('Dashboard');
   const [pageHistory, setPageHistory] = useState<string[]>(['Dashboard']);
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
@@ -287,18 +337,26 @@ function MainApp() {
 
   if (isLoading) {
     return (
-      <div className="min-h-screen bg-[#F4F8F4] flex items-center justify-center">
-        <div className="text-center">
-          <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-[#087A3E] mx-auto mb-3" />
-          <p className="text-xs font-bold text-[#064D2B] tracking-wider uppercase">Loading SAFAL System...</p>
+      <>
+        {uiMode === 'app' && showLaunchSplash && (
+          <SafalLaunchSplash onComplete={() => setShowLaunchSplash(false)} />
+        )}
+        <div className="min-h-screen bg-[#F4F8F4] flex items-center justify-center">
+          <div className="text-center">
+            <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-[#087A3E] mx-auto mb-3" />
+            <p className="text-xs font-bold text-[#064D2B] tracking-wider uppercase">Loading SAFAL System...</p>
+          </div>
         </div>
-      </div>
+      </>
     );
   }
 
   if (!token || !user) {
     return (
       <>
+        {uiMode === 'app' && showLaunchSplash && (
+          <SafalLaunchSplash onComplete={() => setShowLaunchSplash(false)} />
+        )}
         {hasNewVersion && (
           <div className="fixed top-3 left-1/2 -translate-x-1/2 z-[9999999] bg-[#064D2B] text-white px-4 py-2 rounded-full shadow-2xl border-2 border-emerald-400 flex items-center gap-3 text-xs font-bold animate-bounce">
             <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-ping" />
@@ -316,7 +374,7 @@ function MainApp() {
             </button>
           </div>
         )}
-        <LoginPage />
+        {uiMode === 'app' ? <MobileWelcomeLogin onSwitchToWeb={switchToWeb} /> : <LoginPage />}
       </>
     );
   }
@@ -340,193 +398,219 @@ function MainApp() {
     );
   }
 
-  return (
-    <div className="app-shell">
-      <Header
-        onNavigate={navigate}
-        onGoBack={goBack}
-        canGoBack={true}
-        activePage={activePage}
-        isSidebarCollapsed={isSidebarCollapsed}
-        onToggleSidebar={toggleSidebarCollapsed}
-        onOpenMobileMenu={() => setIsSidebarOpen(true)}
-      />
+  const renderedPageContent =
+    user?.role === 'BUYER' ? (
+      <BuyerPortalPage activePage={activePage} onNavigate={navigate} onNotify={notify} />
+    ) : user?.role === 'SALES_EMPLOYEE' && (activePage === 'Dashboard' || activePage.startsWith('Sales:')) ? (
+      <SalesEmployeePage activePage={activePage} onNavigate={navigate} onNotify={notify} />
+    ) : (
+      <>
+        {user?.role !== 'VENDOR' &&
+          uiMode !== 'app' &&
+          !activePage.startsWith('Buyer Mgmt:') &&
+          !activePage.startsWith('Sales Mgmt:') &&
+          !activePage.startsWith('Sales:') &&
+          activePage !== 'Purchase Order (PO)' &&
+          activePage !== 'Customer Due (CD)' &&
+          activePage !== 'Vendors (KYC)' &&
+          activePage !== 'Dashboard' &&
+          activePage !== 'Attendance' &&
+          activePage !== 'Field Work' &&
+          activePage !== 'Buyer Business Tracking' &&
+          activePage !== 'Seller Business Tracking' &&
+          activePage !== 'Field Work Management' &&
+          activePage !== 'Field Sales & Buyer Business' &&
+          activePage !== 'Field Sales & Seller Business' && (
+            <PageHeading
+              page={activePage}
+              onAction={() => {
+                if (activePage === 'Dashboard') {
+                  setShowCreatePO(true);
+                }
+              }}
+            />
+          )}
 
-      {isSidebarOpen && (
+        {/* Primary View: Dashboard or Vendor Specialized Views (Kept persistently mounted for 0ms instantaneous tab switching) */}
         <div
-          className="sidebar-overlay"
-          onClick={() => setIsSidebarOpen(false)}
-          aria-label="Close menu"
-          role="button"
-          tabIndex={0}
-        />
-      )}
+          style={{
+            display:
+              activePage === 'Dashboard' ||
+              (user?.role === 'VENDOR' &&
+                (activePage === 'Supply Consignments' ||
+                  activePage === 'Ready for Dispatch' ||
+                  activePage === 'Weighbridge & QC Slips' ||
+                  activePage === 'Profile' ||
+                  activePage === 'Vendor Profile'))
+                ? 'block'
+                : 'none',
+          }}
+        >
+          {user?.role === 'VENDOR' ? (
+            <VendorDashboardPage
+              onNotify={notify}
+              onCreatePO={() => setShowCreatePO(true)}
+              activePage={activePage}
+              onNavigate={navigate}
+              navParams={navParams}
+            />
+          ) : (
+            <DashboardPage onNavigate={navigate} onCreatePO={() => setShowCreatePO(true)} onNotify={notify} />
+          )}
+        </div>
+        {activePage.startsWith('Buyer Mgmt:') && (user?.role === 'ADMIN' || user?.role === 'ACCOUNTANT') && (
+          <BuyerManagementAdminPage
+            onNotify={notify}
+            initialSection={activePage.replace('Buyer Mgmt: ', '') as BuyerAdminSection}
+          />
+        )}
+        {activePage.startsWith('Sales Mgmt:') && (user?.role === 'ADMIN' || user?.role === 'ACCOUNTANT') && (
+          <SalesTeamAdminPage
+            onNotify={notify}
+            initialSection={activePage.replace('Sales Mgmt: ', '') as SalesAdminSection}
+          />
+        )}
+        {activePage.startsWith('Sales:') && user?.role === 'EMPLOYEE' && (
+          <SalesEmployeePage activePage={activePage} onNavigate={navigate} onNotify={notify} />
+        )}
+        {activePage.startsWith('Inventory:') &&
+          (user?.role === 'ADMIN' ||
+            user?.role === 'ACCOUNTANT' ||
+            user?.role === 'EMPLOYEE' ||
+            user?.role === 'SALES_EMPLOYEE') && (
+            <InventoryManagementPage
+              onNotify={notify}
+              initialSection={activePage.replace('Inventory: ', '') as InventorySection}
+            />
+          )}
+        {activePage === 'Attendance' && user?.role !== 'VENDOR' && <AttendancePage user={user} />}
+        {/* Purchase Order (PO) and Customer Due (CD) Management */}
+        {(activePage === 'Purchase Order (PO)' || activePage === 'Customer Due (CD)') && (
+          <PurchaseOrdersPage
+            key={user?.role === 'EMPLOYEE' || activePage === 'Customer Due (CD)' ? 'cd-page' : 'po-page'}
+            mode={user?.role === 'EMPLOYEE' || activePage === 'Customer Due (CD)' ? 'CD' : 'PO'}
+            onNotify={notify}
+            showCreateModal={showCreatePO}
+            setShowCreateModal={setShowCreatePO}
+            initialOrderId={navParams?.orderId}
+            initialSearch={navParams?.orderNumber}
+            initialOpenProof={navParams?.openProof}
+            onClearInitialAction={() => setNavParams(null)}
+          />
+        )}
+        {activePage === 'Live Truck Tracking' && user?.role !== 'VENDOR' && (
+          <LiveTrackingPage
+            onNotify={notify}
+            onNavigate={navigate}
+            initialOrderId={navParams?.orderId}
+            initialSearch={navParams?.orderNumber}
+          />
+        )}
+        {activePage === 'Invoices' && user?.role !== 'EMPLOYEE' && user?.role !== 'VENDOR' && <InvoicesPage onNotify={notify} />}
+        {activePage === 'Employee Expenses' && user?.role !== 'VENDOR' && (
+          <ExpensesPage
+            onNotify={notify}
+            initialExpenseId={navParams?.expenseId}
+            initialClaimNumber={navParams?.claimNumber}
+            onClearNavParams={() => setNavParams(null)}
+          />
+        )}
+        {activePage === 'Bill Clearance' && user?.role !== 'EMPLOYEE' && user?.role !== 'VENDOR' && <ClearancePage onNotify={notify} />}
+        {activePage === 'Wages & Salary' && user?.role === 'ADMIN' && <WagesPage onNotify={notify} />}
+        {activePage === 'Employees' && user?.role === 'ADMIN' && <EmployeesPage onNotify={notify} />}
+        {activePage === 'Vendors (KYC)' && (user?.role === 'ADMIN' || user?.role === 'ACCOUNTANT') && (
+          <VendorsAdminPage
+            onNotify={notify}
+            initialSearch={navParams?.orderNumber}
+            initialSection={navParams?.section}
+            initialAllotPO={navParams?.allotPO}
+            onClearNavParams={() => setNavParams(null)}
+          />
+        )}
+        {activePage === 'Suppliers' && user?.role !== 'EMPLOYEE' && user?.role !== 'VENDOR' && <SuppliersPage onNotify={notify} />}
+        {activePage === 'Reports' && user?.role !== 'EMPLOYEE' && user?.role !== 'VENDOR' && <ReportsPage onNotify={notify} />}
+        {activePage === 'Accountant Performance' && <PerformancePage />}
+        {activePage === 'Activity Logs' && <ActivityLogsPage />}
+        {activePage === 'Settings' && <SettingsPage onNotify={notify} />}
+        {activePage === 'Field Work' && user?.role === 'EMPLOYEE' && (
+          <FieldWorkEmployeePage onNotify={notify} mobileGlass={uiMode === 'app'} />
+        )}
+        {(activePage === 'Buyer Business Tracking' || activePage === 'Seller Business Tracking') && user?.role === 'EMPLOYEE' && (
+          <FieldWorkEmployeePage onNotify={notify} initialTab="business" mobileGlass={uiMode === 'app'} />
+        )}
+        {activePage === 'Field Work Management' && (user?.role === 'ADMIN' || user?.role === 'ACCOUNTANT') && (
+          <FieldWorkAdminPage onNotify={notify} />
+        )}
+        {(activePage === 'Field Sales & Buyer Business' || activePage === 'Field Sales & Seller Business') && (user?.role === 'ADMIN' || user?.role === 'ACCOUNTANT') && (
+          <FieldWorkAdminPage onNotify={notify} initialTab="business" />
+        )}
+      </>
+    );
 
-      <div className="app-body">
-        <Sidebar
+  return (
+    <>
+      {uiMode === 'app' && showLaunchSplash && (
+        <SafalLaunchSplash onComplete={() => setShowLaunchSplash(false)} />
+      )}
+      <EmployeeDutyTrackerSync />
+      {uiMode === 'app' ? (
+        <MobileAppShell
           activePage={activePage}
           onNavigate={navigate}
-          isOpen={isSidebarOpen}
-          close={() => setIsSidebarOpen(false)}
-          isCollapsed={isSidebarCollapsed}
-          toggleCollapse={toggleSidebarCollapsed}
-        />
+          onGoBack={goBack}
+          onOpenCreatePO={() => setShowCreatePO(true)}
+          onSwitchToWeb={switchToWeb}
+          onNotify={notify}
+        >
+          {renderedPageContent}
+        </MobileAppShell>
+      ) : (
+        <div className="app-shell">
+          <Header
+            onNavigate={navigate}
+            onGoBack={goBack}
+            canGoBack={true}
+            activePage={activePage}
+            isSidebarCollapsed={isSidebarCollapsed}
+            onToggleSidebar={toggleSidebarCollapsed}
+            onOpenMobileMenu={() => setIsSidebarOpen(true)}
+            onSwitchToApp={switchToApp}
+          />
 
-        <main className={`main-content ${isSidebarCollapsed ? 'main-content-collapsed' : ''}`}>
-          {user?.role === 'BUYER' ? (
-            <BuyerPortalPage activePage={activePage} onNavigate={navigate} onNotify={notify} />
-          ) : user?.role === 'SALES_EMPLOYEE' && (activePage === 'Dashboard' || activePage.startsWith('Sales:')) ? (
-            <SalesEmployeePage activePage={activePage} onNavigate={navigate} onNotify={notify} />
-          ) : (
-            <>
-              {user?.role !== 'VENDOR' &&
-                !activePage.startsWith('Buyer Mgmt:') &&
-                !activePage.startsWith('Sales Mgmt:') &&
-                !activePage.startsWith('Sales:') &&
-                activePage !== 'Purchase Order (PO)' &&
-                activePage !== 'Customer Due (CD)' &&
-                activePage !== 'Vendors (KYC)' &&
-                activePage !== 'Dashboard' &&
-                activePage !== 'Attendance' &&
-                activePage !== 'Field Work' &&
-                activePage !== 'Buyer Business Tracking' &&
-                activePage !== 'Seller Business Tracking' &&
-                activePage !== 'Field Work Management' &&
-                activePage !== 'Field Sales & Buyer Business' &&
-                activePage !== 'Field Sales & Seller Business' && (
-                <PageHeading
-                  page={activePage}
-                  onAction={() => {
-                    if (activePage === 'Dashboard') {
-                      setShowCreatePO(true);
-                    }
-                  }}
-                />
-              )}
-
-              {/* Primary View: Dashboard or Vendor Specialized Views (Kept persistently mounted for 0ms instantaneous tab switching) */}
-              <div
-                style={{
-                  display:
-                    activePage === 'Dashboard' ||
-                    (user?.role === 'VENDOR' &&
-                      (activePage === 'Supply Consignments' ||
-                        activePage === 'Ready for Dispatch' ||
-                        activePage === 'Weighbridge & QC Slips' ||
-                        activePage === 'Profile' ||
-                        activePage === 'Vendor Profile'))
-                      ? 'block'
-                      : 'none',
-                }}
-              >
-                {user?.role === 'VENDOR' ? (
-                  <VendorDashboardPage
-                    onNotify={notify}
-                    onCreatePO={() => setShowCreatePO(true)}
-                    activePage={activePage}
-                    onNavigate={navigate}
-                    navParams={navParams}
-                  />
-                ) : (
-                  <DashboardPage onNavigate={navigate} onCreatePO={() => setShowCreatePO(true)} onNotify={notify} />
-                )}
-              </div>
-              {activePage.startsWith('Buyer Mgmt:') && (user?.role === 'ADMIN' || user?.role === 'ACCOUNTANT') && (
-                <BuyerManagementAdminPage
-                  onNotify={notify}
-                  initialSection={activePage.replace('Buyer Mgmt: ', '') as BuyerAdminSection}
-                />
-              )}
-              {activePage.startsWith('Sales Mgmt:') && (user?.role === 'ADMIN' || user?.role === 'ACCOUNTANT') && (
-                <SalesTeamAdminPage
-                  onNotify={notify}
-                  initialSection={activePage.replace('Sales Mgmt: ', '') as SalesAdminSection}
-                />
-              )}
-              {activePage.startsWith('Sales:') && user?.role === 'EMPLOYEE' && (
-                <SalesEmployeePage activePage={activePage} onNavigate={navigate} onNotify={notify} />
-              )}
-              {activePage.startsWith('Inventory:') &&
-                (user?.role === 'ADMIN' ||
-                  user?.role === 'ACCOUNTANT' ||
-                  user?.role === 'EMPLOYEE' ||
-                  user?.role === 'SALES_EMPLOYEE') && (
-                  <InventoryManagementPage
-                    onNotify={notify}
-                    initialSection={activePage.replace('Inventory: ', '') as InventorySection}
-                  />
-                )}
-          {activePage === 'Attendance' && user?.role !== 'VENDOR' && <AttendancePage user={user} />}
-          {/* Purchase Order (PO) and Customer Due (CD) Management */}
-          {(activePage === 'Purchase Order (PO)' || activePage === 'Customer Due (CD)') && (
-            <PurchaseOrdersPage
-              key={user?.role === 'EMPLOYEE' || activePage === 'Customer Due (CD)' ? 'cd-page' : 'po-page'}
-              mode={user?.role === 'EMPLOYEE' || activePage === 'Customer Due (CD)' ? 'CD' : 'PO'}
-              onNotify={notify}
-              showCreateModal={showCreatePO}
-              setShowCreateModal={setShowCreatePO}
-              initialOrderId={navParams?.orderId}
-              initialSearch={navParams?.orderNumber}
-              initialOpenProof={navParams?.openProof}
-              onClearInitialAction={() => setNavParams(null)}
+          {isSidebarOpen && (
+            <div
+              className="sidebar-overlay"
+              onClick={() => setIsSidebarOpen(false)}
+              aria-label="Close menu"
+              role="button"
+              tabIndex={0}
             />
           )}
-          {activePage === 'Live Truck Tracking' && user?.role !== 'VENDOR' && (
-            <LiveTrackingPage
-              onNotify={notify}
+
+          <div className="app-body">
+            <Sidebar
+              activePage={activePage}
               onNavigate={navigate}
-              initialOrderId={navParams?.orderId}
-              initialSearch={navParams?.orderNumber}
+              isOpen={isSidebarOpen}
+              close={() => setIsSidebarOpen(false)}
+              isCollapsed={isSidebarCollapsed}
+              toggleCollapse={toggleSidebarCollapsed}
             />
-          )}
-          {activePage === 'Invoices' && user?.role !== 'EMPLOYEE' && user?.role !== 'VENDOR' && <InvoicesPage onNotify={notify} />}
-          {activePage === 'Employee Expenses' && user?.role !== 'VENDOR' && (
-            <ExpensesPage
-              onNotify={notify}
-              initialExpenseId={navParams?.expenseId}
-              initialClaimNumber={navParams?.claimNumber}
-              onClearNavParams={() => setNavParams(null)}
-            />
-          )}
-          {activePage === 'Bill Clearance' && user?.role !== 'EMPLOYEE' && user?.role !== 'VENDOR' && <ClearancePage onNotify={notify} />}
-          {activePage === 'Wages & Salary' && user?.role === 'ADMIN' && <WagesPage onNotify={notify} />}
-          {activePage === 'Employees' && user?.role === 'ADMIN' && <EmployeesPage onNotify={notify} />}
-          {activePage === 'Vendors (KYC)' && (user?.role === 'ADMIN' || user?.role === 'ACCOUNTANT') && (
-            <VendorsAdminPage
-              onNotify={notify}
-              initialSearch={navParams?.orderNumber}
-              initialSection={navParams?.section}
-              initialAllotPO={navParams?.allotPO}
-              onClearNavParams={() => setNavParams(null)}
-            />
-          )}
-          {activePage === 'Suppliers' && user?.role !== 'EMPLOYEE' && user?.role !== 'VENDOR' && <SuppliersPage onNotify={notify} />}
-          {activePage === 'Reports' && user?.role !== 'EMPLOYEE' && user?.role !== 'VENDOR' && <ReportsPage onNotify={notify} />}
-          {activePage === 'Accountant Performance' && <PerformancePage />}
-          {activePage === 'Activity Logs' && <ActivityLogsPage />}
-          {activePage === 'Settings' && <SettingsPage onNotify={notify} />}
-          {activePage === 'Field Work' && user?.role === 'EMPLOYEE' && <FieldWorkEmployeePage onNotify={notify} />}
-          {(activePage === 'Buyer Business Tracking' || activePage === 'Seller Business Tracking') && user?.role === 'EMPLOYEE' && (
-            <FieldWorkEmployeePage onNotify={notify} initialTab="business" />
-          )}
-          {activePage === 'Field Work Management' && (user?.role === 'ADMIN' || user?.role === 'ACCOUNTANT') && (
-            <FieldWorkAdminPage onNotify={notify} />
-          )}
-          {(activePage === 'Field Sales & Buyer Business' || activePage === 'Field Sales & Seller Business') && (user?.role === 'ADMIN' || user?.role === 'ACCOUNTANT') && (
-            <FieldWorkAdminPage onNotify={notify} initialTab="business" />
-          )}
-            </>
-          )}
-        </main>
-      </div>
 
-      <MobileBottomNav
-        activePage={activePage}
-        onNavigate={navigate}
-        onOpenMenu={() => setIsSidebarOpen(true)}
-      />
+            <main className={`main-content ${isSidebarCollapsed ? 'main-content-collapsed' : ''}`}>
+              {renderedPageContent}
+            </main>
+          </div>
 
-      {/* Global Create PO / CD Modal - opens instantly from any page (Dashboard, PO, etc.) */}
+          <MobileBottomNav
+            activePage={activePage}
+            onNavigate={navigate}
+            onOpenMenu={() => setIsSidebarOpen(true)}
+          />
+        </div>
+      )}
+
+      {/* Global Create PO / CD Modal - works cleanly across both Desktop Web and Mobile App */}
       {showCreatePO && (
         <CreatePOModal
           mode={activePage === 'Customer Due (CD)' || user?.role === 'EMPLOYEE' ? 'CD' : 'PO'}
@@ -573,7 +657,7 @@ function MainApp() {
           </button>
         </div>
       )}
-    </div>
+    </>
   );
 }
 

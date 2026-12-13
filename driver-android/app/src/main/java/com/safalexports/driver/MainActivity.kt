@@ -9,14 +9,16 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.GradientDrawable
 import android.location.LocationManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
 import android.provider.Settings
-import androidx.core.location.LocationManagerCompat
 import android.text.InputType
+import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -31,11 +33,14 @@ import android.webkit.WebViewClient
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.content.ContextCompat
+import androidx.core.location.LocationManagerCompat
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
@@ -45,10 +50,11 @@ import java.util.concurrent.Executors
 class MainActivity : AppCompatActivity() {
 
     private lateinit var webView: WebView
-    private lateinit var launcherContainer: LinearLayout
+    private lateinit var launcherContainer: ScrollView
     private lateinit var tokenInput: EditText
     private lateinit var openButton: Button
     private lateinit var lookupStatusText: TextView
+    private lateinit var locationStatusPill: TextView
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
 
     private var pendingToken: String? = null
@@ -72,10 +78,10 @@ class MainActivity : AppCompatActivity() {
     ) { grants ->
         val fine = grants[Manifest.permission.ACCESS_FINE_LOCATION] == true
         val coarse = grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+        refreshLauncherPermissionUi()
         if (fine || coarse) {
             pendingToken?.let { startForegroundLocationService(it, pendingApiBase) }
             notifyWebPermissionState()
-            promptAllTimeLocationIfNeeded(force = false)
         } else {
             notifyWebPermissionState()
             Toast.makeText(this, "Please allow Location permission for SAFAL Live Tracking", Toast.LENGTH_LONG).show()
@@ -85,16 +91,19 @@ class MainActivity : AppCompatActivity() {
     private val bgLocationLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) {
+        refreshLauncherPermissionUi()
         notifyWebPermissionState()
         pendingToken?.let { startForegroundLocationService(it, pendingApiBase) }
         promptBatteryOptimizationIfNeeded()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_NO)
         super.onCreate(savedInstanceState)
 
         buildRootViews()
-        requestBasePermissions()
+        refreshLauncherPermissionUi()
+        requestBasePermissions(forceAllTimePrompt = false)
         handleIncomingIntent(intent)
     }
 
@@ -106,6 +115,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        refreshLauncherPermissionUi()
         val prefs = getSharedPreferences(SafalLocationService.PREFS_NAME, Context.MODE_PRIVATE)
         val savedToken = prefs.getString(SafalLocationService.KEY_TOKEN, "").orEmpty()
         if (savedToken.isNotEmpty() && !isDeviceLocationEnabledInternal()) {
@@ -119,6 +129,49 @@ class MainActivity : AppCompatActivity() {
         notifyWebPermissionState()
     }
 
+    private fun dp(value: Int): Int {
+        return TypedValue.applyDimension(
+            TypedValue.COMPLEX_UNIT_DIP,
+            value.toFloat(),
+            resources.displayMetrics
+        ).toInt()
+    }
+
+    private fun makeRoundedDrawable(
+        fillHex: String,
+        radiusDp: Int,
+        strokeHex: String? = null,
+        strokeDp: Int = 1
+    ): GradientDrawable {
+        return GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dp(radiusDp).toFloat()
+            setColor(Color.parseColor(fillHex))
+            if (strokeHex != null) {
+                setStroke(dp(strokeDp), Color.parseColor(strokeHex))
+            }
+        }
+    }
+
+    private fun refreshLauncherPermissionUi() {
+        if (!::locationStatusPill.isInitialized) return
+        val hasLoc = hasLocationPermissionInternal()
+        val hasAllTime = hasAllTimeLocationInternal()
+        if (hasLoc) {
+            locationStatusPill.text = if (hasAllTime) {
+                "✓ Location Allowed All the Time · Screen-Off GPS Active"
+            } else {
+                "✓ Location Allowed · Live & Screen-Off GPS Active"
+            }
+            locationStatusPill.setTextColor(Color.parseColor("#065F46"))
+            locationStatusPill.background = makeRoundedDrawable("#ECFDF5", 12, "#A7F3D0", 1)
+        } else {
+            locationStatusPill.text = "● Tap Here to Allow Location (1-Tap In-App)"
+            locationStatusPill.setTextColor(Color.parseColor("#92400E"))
+            locationStatusPill.background = makeRoundedDrawable("#FFFBEB", 12, "#F59E0B", 1)
+        }
+    }
+
     @SuppressLint("SetJavaScriptEnabled")
     private fun buildRootViews() {
         val root = LinearLayout(this).apply {
@@ -127,16 +180,35 @@ class MainActivity : AppCompatActivity() {
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
             )
-            setBackgroundColor(Color.parseColor("#F5FBF6"))
+            setBackgroundColor(Color.parseColor("#EAF4EE"))
         }
 
-        launcherContainer = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            setPadding(48, 64, 48, 64)
+        launcherContainer = ScrollView(this).apply {
+            isFillViewport = true
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.MATCH_PARENT
+            )
+        }
+
+        val outerWrap = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(dp(20), dp(32), dp(20), dp(32))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        }
+
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(24), dp(28), dp(24), dp(24))
+            background = makeRoundedDrawable("#FFFFFF", 24, "#CFE3D5", 1)
+            elevation = dp(6).toFloat()
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
             )
         }
 
@@ -144,49 +216,97 @@ class MainActivity : AppCompatActivity() {
             text = "SAFAL EXPORT & IMPORT PVT LTD"
             textSize = 11f
             setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.parseColor("#087A3E"))
+            setTextColor(Color.parseColor("#064D2B"))
             gravity = Gravity.CENTER
+            setPadding(dp(14), dp(7), dp(14), dp(7))
+            background = makeRoundedDrawable("#E7F5EC", 20, "#BCE0C8", 1)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+            }
         }
 
         val title = TextView(this).apply {
             text = "SAFAL Driver App"
             textSize = 23f
             setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.parseColor("#0F172A"))
+            setTextColor(Color.parseColor("#0B2818"))
             gravity = Gravity.CENTER
-            setPadding(0, 16, 0, 10)
+            setPadding(0, dp(16), 0, dp(6))
         }
 
         val subtitle = TextView(this).apply {
-            text = "Enter your 10-digit Mobile Number OR Truck Number to automatically open your trip & live GPS."
-            textSize = 14f
+            text = "Enter your 10-digit Mobile Number OR Truck Number to automatically open your assigned trip & live route."
+            textSize = 13.5f
             setTextColor(Color.parseColor("#475569"))
             gravity = Gravity.CENTER
-            setPadding(0, 0, 0, 28)
+            setPadding(0, 0, 0, dp(18))
         }
 
-        tokenInput = EditText(this).apply {
-            hint = "Mobile No. (e.g. 9876543210) or Truck No."
-            textSize = 16f
-            setSingleLine(true)
-            inputType = InputType.TYPE_CLASS_TEXT
-            setBackgroundColor(Color.WHITE)
-            setPadding(36, 32, 36, 32)
+        locationStatusPill = TextView(this).apply {
+            text = "● Tap Here to Allow Location (1-Tap In-App)"
+            textSize = 12f
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            setPadding(dp(12), dp(10), dp(12), dp(10))
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply {
-                bottomMargin = 20
+                bottomMargin = dp(18)
+            }
+            setOnClickListener {
+                if (!hasLocationPermissionInternal()) {
+                    requestBasePermissions(forceAllTimePrompt = false)
+                } else if (!isDeviceLocationEnabledInternal()) {
+                    promptTurnOnLocationIfOff()
+                } else {
+                    Toast.makeText(
+                        this@MainActivity,
+                        "Location is active! Enter Mobile/Truck No. below to start.",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
+        }
+
+        val inputLabel = TextView(this).apply {
+            text = "MOBILE NUMBER OR TRUCK NUMBER *"
+            textSize = 11.5f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#064D2B"))
+            setPadding(dp(2), 0, 0, dp(7))
+        }
+
+        tokenInput = EditText(this).apply {
+            hint = "e.g. 9876543210 or TS08UA1234"
+            setHintTextColor(Color.parseColor("#64748B"))
+            setTextColor(Color.parseColor("#0F172A"))
+            textSize = 16f
+            setTypeface(null, Typeface.BOLD)
+            setSingleLine(true)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS
+            background = makeRoundedDrawable("#F8FCF9", 14, "#087A3E", 2)
+            setPadding(dp(16), dp(15), dp(16), dp(15))
+            minHeight = dp(54)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                bottomMargin = dp(14)
             }
         }
 
         lookupStatusText = TextView(this).apply {
             text = ""
-            textSize = 12f
-            setTextColor(Color.parseColor("#DC2626"))
+            textSize = 12.5f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#B91C1C"))
             gravity = Gravity.CENTER
             visibility = View.GONE
-            setPadding(0, 14, 0, 0)
+            setPadding(dp(8), dp(10), dp(8), dp(4))
         }
 
         openButton = Button(this).apply {
@@ -194,8 +314,15 @@ class MainActivity : AppCompatActivity() {
             textSize = 15f
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.WHITE)
-            setBackgroundColor(Color.parseColor("#064D2B"))
-            setPadding(32, 30, 32, 30)
+            isAllCaps = true
+            background = makeRoundedDrawable("#064D2B", 14)
+            stateListAnimator = null
+            minHeight = dp(52)
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
             setOnClickListener {
                 val raw = tokenInput.text?.toString().orEmpty().trim()
                 val directToken = extractTrackTokenFromUrlOrMessage(raw)
@@ -210,12 +337,25 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        launcherContainer.addView(badge)
-        launcherContainer.addView(title)
-        launcherContainer.addView(subtitle)
-        launcherContainer.addView(tokenInput)
-        launcherContainer.addView(openButton)
-        launcherContainer.addView(lookupStatusText)
+        val helperNote = TextView(this).apply {
+            text = "No password or login required. Works automatically with WhatsApp tracking links too."
+            textSize = 11.5f
+            setTextColor(Color.parseColor("#64748B"))
+            gravity = Gravity.CENTER
+            setPadding(0, dp(14), 0, 0)
+        }
+
+        card.addView(badge)
+        card.addView(title)
+        card.addView(subtitle)
+        card.addView(locationStatusPill)
+        card.addView(inputLabel)
+        card.addView(tokenInput)
+        card.addView(openButton)
+        card.addView(lookupStatusText)
+        card.addView(helperNote)
+        outerWrap.addView(card)
+        launcherContainer.addView(outerWrap)
 
         webView = WebView(this).apply {
             visibility = View.GONE
@@ -305,11 +445,19 @@ class MainActivity : AppCompatActivity() {
 
     private fun extractTrackTokenFromUrlOrMessage(raw: String): String {
         val trimmed = raw.trim()
-        val idx = trimmed.indexOf("/track/")
-        if (idx < 0) return ""
-        val after = trimmed.substring(idx + 7)
-        val candidate = after.split("?", "#", " ", "\n", "\r", "\t").firstOrNull().orEmpty().trim('/')
-        return if (candidate.length >= 12) candidate else ""
+        val slashTrackIdx = trimmed.indexOf("/track/")
+        if (slashTrackIdx >= 0) {
+            val after = trimmed.substring(slashTrackIdx + 7)
+            val candidate = after.split("?", "#", " ", "\n", "\r", "\t").firstOrNull().orEmpty().trim('/')
+            if (candidate.length >= 12) return candidate
+        }
+        val schemeIdx = trimmed.indexOf("safaldriver://track/")
+        if (schemeIdx >= 0) {
+            val after = trimmed.substring(schemeIdx + 20)
+            val candidate = after.split("?", "#", " ", "\n", "\r", "\t").firstOrNull().orEmpty().trim('/')
+            if (candidate.length >= 12) return candidate
+        }
+        return ""
     }
 
     private fun extractTokenFromClipboard(): String {
@@ -417,19 +565,114 @@ class MainActivity : AppCompatActivity() {
         } catch (_: Exception) {}
     }
 
+    private fun showSafalLightDialog(
+        titleText: String,
+        messageText: String,
+        positiveLabel: String,
+        negativeLabel: String,
+        onPositive: () -> Unit,
+        onNegative: (() -> Unit)? = null
+    ) {
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(22), dp(22), dp(22), dp(18))
+            background = makeRoundedDrawable("#FFFFFF", 22, "#D1E4D7", 1)
+        }
+
+        val brand = TextView(this).apply {
+            text = "SAFAL LIVE GPS"
+            textSize = 10.5f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#087A3E"))
+        }
+
+        val titleTv = TextView(this).apply {
+            text = titleText
+            textSize = 18.5f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#0B2818"))
+            setPadding(0, dp(4), 0, dp(8))
+        }
+
+        val msgTv = TextView(this).apply {
+            text = messageText
+            textSize = 13.5f
+            setTextColor(Color.parseColor("#334155"))
+            setPadding(0, 0, 0, dp(18))
+        }
+
+        val btnRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.END
+        }
+
+        lateinit var dialog: AlertDialog
+
+        val negBtn = Button(this).apply {
+            text = negativeLabel
+            textSize = 13f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#334155"))
+            isAllCaps = false
+            background = makeRoundedDrawable("#F1F5F9", 12, "#CBD5E1", 1)
+            stateListAnimator = null
+            setPadding(dp(16), dp(10), dp(16), dp(10))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                marginEnd = dp(10)
+            }
+            setOnClickListener {
+                dialog.dismiss()
+                onNegative?.invoke()
+            }
+        }
+
+        val posBtn = Button(this).apply {
+            text = positiveLabel
+            textSize = 13.5f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            isAllCaps = false
+            background = makeRoundedDrawable("#064D2B", 12)
+            stateListAnimator = null
+            setPadding(dp(18), dp(10), dp(18), dp(10))
+            setOnClickListener {
+                dialog.dismiss()
+                onPositive()
+            }
+        }
+
+        btnRow.addView(negBtn)
+        btnRow.addView(posBtn)
+
+        card.addView(brand)
+        card.addView(titleTv)
+        card.addView(msgTv)
+        card.addView(btnRow)
+
+        dialog = AlertDialog.Builder(this)
+            .setView(card)
+            .setCancelable(true)
+            .create()
+        dialog.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+        dialog.show()
+    }
+
     private fun promptTurnOnLocationIfOff() {
         if (locationOffDialogShown || isDeviceLocationEnabledInternal()) return
         locationOffDialogShown = true
-        AlertDialog.Builder(this)
-            .setTitle("Turn ON Phone Location")
-            .setMessage("SAFAL Live Tracking needs your phone Location turned ON so dispatch can track your truck even when the screen is off.")
-            .setCancelable(true)
-            .setPositiveButton("Turn ON Location") { _, _ ->
+        showSafalLightDialog(
+            titleText = "Turn ON Phone Location",
+            messageText = "SAFAL Live Tracking needs your phone Location turned ON so dispatch can track your truck even when the screen is off.",
+            positiveLabel = "Turn ON Location",
+            negativeLabel = "Later",
+            onPositive = {
                 locationOffDialogShown = false
                 openDeviceLocationSettings()
             }
-            .setNegativeButton("Later") { _, _ -> }
-            .show()
+        )
     }
 
     private fun notifyWebPermissionState() {
@@ -458,18 +701,19 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
-        // Android 11+ requires directing the user to Settings to select "Allow all the time"
-        AlertDialog.Builder(this)
-            .setTitle("Allow Location All the Time")
-            .setMessage("Tap \"Allow All Time\" below, then select \"Allow all the time\" so SAFAL shows your live route continuously.")
-            .setCancelable(true)
-            .setPositiveButton("Allow All Time") { _, _ ->
+        // Android 11+ opens the system Location permission page to grant Allow All the Time
+        showSafalLightDialog(
+            titleText = "Allow Location All the Time",
+            messageText = "Tap \"Allow All the Time\" below — Android will open the 1-tap permission screen where you pick \"Allow all the time\".\n\nNote: Screen-off GPS already stays active with \"While using the app\" while your trip is running.",
+            positiveLabel = "Allow All the Time",
+            negativeLabel = "Continue App",
+            onPositive = {
                 bgLocationLauncher.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
-            }
-            .setNegativeButton("Later") { _, _ ->
+            },
+            onNegative = {
                 promptBatteryOptimizationIfNeeded()
             }
-            .show()
+        )
     }
 
     @SuppressLint("BatteryLife")

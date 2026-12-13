@@ -275,7 +275,7 @@ export const ExpensesPage: React.FC<ExpensesPageProps> = ({
                       ) : (
                         <div className="flex flex-col items-start gap-1">
                           <span className="px-1.5 py-0.5 bg-rose-50 text-rose-700 border border-rose-200 rounded text-[10px] font-bold inline-flex items-center gap-0.5">
-                            ⚠️ Missing Bill
+                            Missing Bill
                           </span>
                           {isAdminOrAccountant && (
                             <button
@@ -292,7 +292,7 @@ export const ExpensesPage: React.FC<ExpensesPageProps> = ({
                               className="text-[10px] font-bold text-amber-700 hover:text-amber-900 underline cursor-pointer"
                               title="Send reminder notification to employee to upload bill receipt"
                             >
-                              🔔 Remind
+                              <Bell size={10} className="inline mr-0.5" /> Remind
                             </button>
                           )}
                         </div>

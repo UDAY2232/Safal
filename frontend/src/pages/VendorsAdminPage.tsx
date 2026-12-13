@@ -2191,7 +2191,7 @@ export const VendorsAdminPage: React.FC<VendorsAdminPageProps> = ({
                                               setProofViewerTarget({
                                                 poId: op.id,
                                                 poNumber: poCode,
-                                                supplierName: vendorName,
+                                                supplierName: vName,
                                                 primaryUrl: proofs[0],
                                                 proofs: proofs.map((u: string, idx: number) => ({
                                                   id: `adv_slip_${idx}`,
@@ -2280,7 +2280,7 @@ export const VendorsAdminPage: React.FC<VendorsAdminPageProps> = ({
                                         setProofViewerTarget({
                                           poId: op.id,
                                           poNumber: poCode,
-                                          supplierName: vendorName,
+                                          supplierName: vName,
                                           primaryUrl: settleProofs[0],
                                           proofs: settleProofs.map((u: string, idx: number) => ({
                                             id: `settle_slip_${idx}`,

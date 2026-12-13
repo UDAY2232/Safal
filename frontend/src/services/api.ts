@@ -341,6 +341,26 @@ export const api = {
     request<any>(`/attendance/summary/employee${month ? `?month=${month}` : ''}`),
   submitAttendanceCorrection: (data: { attendanceRecordId: string; requestedTime?: string; reason: string }) =>
     request<any>('/attendance/correction-request', { method: 'POST', body: JSON.stringify(data) }),
+  recordEmployeeLiveLocation: (data: {
+    lat: number;
+    lng: number;
+    accuracy?: number | null;
+    batteryLevel?: number | null;
+    source?: string;
+  }) =>
+    request<any>('/attendance/live-location', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+  getAdminLiveEmployeeLocations: () => request<any>('/attendance/admin/live-locations'),
+  setEmployeeOutOfHubPermission: (
+    recordId: string,
+    data: { approved: boolean; note?: string; waiveUnauthorizedPenalty?: boolean }
+  ) =>
+    request<any>(`/attendance/admin/${recordId}/hub-permission`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
   getAdminAttendanceManagement: (params: string = '') =>
     request<any>(`/attendance/admin/management${params}`),
   getAdminPenaltyReports: (month?: string) =>

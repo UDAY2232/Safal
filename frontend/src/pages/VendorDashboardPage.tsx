@@ -545,13 +545,22 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
     }
   }, [activePage]);
 
+  const lastConsumedNavKeyRef = React.useRef<string>('');
+
   // Deep-link from System Notifications: open related PO details or dispatch modal
   useEffect(() => {
-    if (navParams?.orderNumber && orders.length > 0) {
+    if (!navParams?.orderNumber) {
+      lastConsumedNavKeyRef.current = '';
+      return;
+    }
+    if (orders.length > 0) {
+      const navKey = `${navParams.orderNumber}::${Boolean(navParams.openDispatch)}`;
+      if (lastConsumedNavKeyRef.current === navKey) return;
       const targetPO = orders.find(
         (o) => o.poNumber?.toLowerCase() === navParams.orderNumber.toLowerCase()
       );
       if (targetPO) {
+        lastConsumedNavKeyRef.current = navKey;
         if (navParams.openDispatch) {
           openDispatchModal(targetPO);
         } else {
@@ -2435,22 +2444,22 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
 
           {/* Quick Consignments Dossier Preview */}
           <div className="bg-white rounded-3xl border border-[#D5E3D8] shadow-sm overflow-hidden">
-            <div className="p-4 sm:p-5 border-b border-gray-100 flex items-center justify-between bg-gradient-to-r from-emerald-50/60 via-white to-white">
-              <div>
-                <span className="text-[10px] uppercase font-black text-emerald-800 tracking-wider block">
+            <div className="p-4 sm:p-5 border-b border-gray-100 flex items-center justify-between gap-3 bg-gradient-to-r from-emerald-50/70 via-white to-white">
+              <div className="min-w-0">
+                <span className="text-[10px] uppercase font-['Manrope'] font-extrabold text-emerald-800 tracking-widest block">
                   RECENT SUPPLY ACTIVITY
                 </span>
-                <h3 className="text-base font-black text-gray-900 font-['Manrope']">
+                <h3 className="font-editorial text-[20px] font-bold text-[#12472D] leading-tight mt-0.5">
                   Active Consignments Overview
                 </h3>
               </div>
               <button
                 type="button"
                 onClick={() => handleTabClick('orders')}
-                className="px-4 py-2 rounded-xl bg-[#087A3E] hover:bg-[#064D2B] text-white text-xs font-black transition flex items-center gap-1.5 cursor-pointer shadow-xs active:scale-95"
+                className="px-3.5 py-2 rounded-xl bg-[#064D2B] hover:bg-[#087A3E] text-white text-[11px] font-['Manrope'] font-extrabold transition inline-flex items-center gap-1.5 cursor-pointer shadow-xs active:scale-95 shrink-0 whitespace-nowrap"
               >
-                <span>View Full Consignments Desk</span>
-                <ArrowRight size={14} />
+                <span>View Consignments</span>
+                <ArrowRight size={13} />
               </button>
             </div>
 
@@ -2469,52 +2478,65 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
                   const advAmount = Number(settle?.advanceAmount ?? po.advanceAmount ?? 0);
                   const hasSafalSettlement = Boolean(settle?.hasSettlementEntry || settle?.settlementCompleted);
                   const finalBalanceDue = Number(settle?.finalBalanceDue ?? 0);
-                  const remainingPendingRaw = Number(po.pendingAmount ?? Math.max(0, total - (isAdvDisbursed ? advAmount : 0)));
                   const isWriteOffPO = Number((po as any).closureLossAmount || 0) > 0 && po.status === 'CLOSED';
-                  const unadjustedDue = Math.max(0, total - (isAdvDisbursed ? advAmount : 0));
-                  const remainingPending = isWriteOffPO ? unadjustedDue : (remainingPendingRaw > 0 ? remainingPendingRaw : unadjustedDue);
 
                   return (
-                    <div key={po.id || idx} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-gray-50/60 transition">
-                      <div className="space-y-1">
+                    <div key={po.id || idx} className="p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3 hover:bg-emerald-50/25 transition">
+                      <div className="space-y-2 min-w-0 flex-1">
                         <div className="flex items-center gap-2 flex-wrap">
-                          <strong className="text-sm font-black text-[#087A3E] font-mono">{po.poNumber}</strong>
-                          <span className="text-xs font-bold text-gray-800 flex items-center gap-1">
-                            <Package size={13} className="text-[#087A3E]" /> {po.fruitName || 'Kashmir Apples'}
-                          </span>
-                          <span className="text-xs text-gray-500 flex items-center gap-1">
-                            <MapPin size={11} className="text-gray-400" />
-                            <span>{po.orderPersonPlace || 'Origin Farm'}</span>
-                            <span className="text-gray-400">➔</span>
-                            <strong className="text-blue-800 font-bold">{getDestinationHub(po)}</strong>
+                          <strong className="text-xs font-extrabold text-[#064D2B] font-mono bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-lg">
+                            {po.poNumber}
+                          </strong>
+                          <span className="font-editorial text-[15px] font-bold text-[#12472D] inline-flex items-center gap-1">
+                            <Package size={13} className="text-[#087A3E] shrink-0" />
+                            <span>{po.fruitName || 'Kashmir Apples'}</span>
                           </span>
                           {po.dispatchVehicleNumber && po.dispatchVehicleNumber !== '-' && (
-                            <span className="px-2 py-0.5 rounded bg-gray-100 font-mono text-[10px] font-bold text-gray-700 flex items-center gap-1 border border-gray-200">
-                              <Truck size={10} className="text-gray-500" /> {po.dispatchVehicleNumber}
+                            <span className="px-2 py-0.5 rounded-lg bg-slate-100 font-mono text-[10px] font-bold text-slate-700 inline-flex items-center gap-1 border border-slate-200">
+                              <Truck size={10} className="text-[#064D2B]" />
+                              <span className="truncate max-w-[140px]">{po.dispatchVehicleNumber}</span>
                             </span>
                           )}
                         </div>
-                        <div className="text-xs text-gray-500 flex items-center gap-3 flex-wrap">
-                          <span>Total Value: <strong className="text-gray-900">₹{total.toLocaleString('en-IN')}</strong></span>
-                          <span>
-                            Advance: {isAdvDisbursed ? (
-                              <strong className="text-emerald-700 font-bold">₹{advAmount.toLocaleString('en-IN')} (Disbursed)</strong>
+
+                        <div className="text-[11.5px] text-gray-500 flex items-center gap-1 flex-wrap">
+                          <MapPin size={11} className="text-[#087A3E] shrink-0" />
+                          <span>{po.orderPersonPlace || 'Origin Farm'}</span>
+                          <span className="text-gray-400">➔</span>
+                          <strong className="text-blue-800 font-['Manrope'] font-bold">{getDestinationHub(po)}</strong>
+                        </div>
+
+                        <div className="grid grid-cols-3 gap-2 pt-0.5">
+                          <div className="rounded-xl bg-[#F8FBF9] border border-[#E2EDE5] px-2.5 py-1.5">
+                            <span className="text-[9px] font-['Manrope'] font-bold uppercase text-gray-500 block">Total Value</span>
+                            <strong className="font-['Manrope'] text-xs font-extrabold text-gray-900 tabular-nums">
+                              ₹{total.toLocaleString('en-IN')}
+                            </strong>
+                          </div>
+                          <div className="rounded-xl bg-[#F8FBF9] border border-[#E2EDE5] px-2.5 py-1.5">
+                            <span className="text-[9px] font-['Manrope'] font-bold uppercase text-gray-500 block">Advance</span>
+                            {isAdvDisbursed ? (
+                              <strong className="font-['Manrope'] text-xs font-extrabold text-emerald-700 tabular-nums">
+                                ₹{advAmount.toLocaleString('en-IN')}
+                              </strong>
                             ) : (
-                              <strong className="text-gray-500 font-medium">₹0.00 (Pending Slip)</strong>
+                              <strong className="font-['Manrope'] text-[11px] font-bold text-gray-500">Pending Slip</strong>
                             )}
-                          </span>
-                          <span>
-                            Balance Due:{' '}
+                          </div>
+                          <div className="rounded-xl bg-[#F8FBF9] border border-[#E2EDE5] px-2.5 py-1.5">
+                            <span className="text-[9px] font-['Manrope'] font-bold uppercase text-gray-500 block">Balance Due</span>
                             {isWriteOffPO ? (
-                              <strong className="text-amber-700 font-bold">Waiting for SAFAL Settlement</strong>
+                              <strong className="font-['Manrope'] text-[11px] font-bold text-amber-700">Awaiting</strong>
                             ) : (hasSafalSettlement && finalBalanceDue <= 0) ? (
-                              <strong className="text-emerald-700 font-bold">₹0 (Settled &amp; Cleared)</strong>
+                              <strong className="font-['Manrope'] text-[11px] font-extrabold text-emerald-700">₹0 Cleared</strong>
                             ) : hasSafalSettlement ? (
-                              <strong className="text-amber-700 font-bold">₹{finalBalanceDue.toLocaleString('en-IN')}</strong>
+                              <strong className="font-['Manrope'] text-xs font-extrabold text-amber-700 tabular-nums">
+                                ₹{finalBalanceDue.toLocaleString('en-IN')}
+                              </strong>
                             ) : (
-                              <strong className="text-amber-700 font-bold">Waiting for SAFAL Settlement</strong>
+                              <strong className="font-['Manrope'] text-[11px] font-bold text-amber-700">Awaiting</strong>
                             )}
-                          </span>
+                          </div>
                         </div>
                       </div>
 
@@ -6705,6 +6727,10 @@ export const VendorDashboardPage: React.FC<VendorDashboardPageProps> = ({
           onClose={() => setSelectedPODetail(null)}
           onRefresh={loadData}
           onNotify={onNotify}
+          onOpenVendorDispatch={(po) => {
+            setSelectedPODetail(null);
+            openDispatchModal(po);
+          }}
         />
       )}
     </div>

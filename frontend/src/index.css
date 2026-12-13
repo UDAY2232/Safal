@@ -1,4 +1,4 @@
-@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@600;700;800&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Cinzel:wght@700;800&family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@600;700;800&family=Playfair+Display:ital,wght@0,600;0,700;1,600;1,700&display=swap');
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
@@ -170,4 +170,826 @@ button { cursor:pointer; }
   .quick-actions button{flex:1 1 45%}
   .toast{left:15px;right:15px;bottom:76px !important;justify-content:center;z-index:70 !important}
   .modal-backdrop{z-index:60 !important}
+}
+
+/* Mobile App Mode Scoped Typography & Motion Utilities */
+.font-safal-brand {
+  font-family: 'Cinzel', 'Playfair Display', 'Times New Roman', serif;
+  letter-spacing: 0.04em;
+}
+.font-editorial {
+  font-family: 'Playfair Display', 'Times New Roman', Times, Georgia, serif;
+  letter-spacing: -0.01em;
+}
+.safal-arch-bg {
+  background:
+    repeating-linear-gradient(90deg, rgba(6,77,43,0.018) 0px, rgba(6,77,43,0.018) 6px, transparent 6px, transparent 15px),
+    linear-gradient(180deg, #FFFFFF 0%, #F2F9F4 100%);
+}
+@keyframes safalTextShine {
+  0%   { background-position: 0% 50%; }
+  50%  { background-position: 100% 50%; }
+  100% { background-position: 0% 50%; }
+}
+.safal-wordmark-anim {
+  background: linear-gradient(110deg, #064D2B 0%, #064D2B 32%, #18A957 50%, #064D2B 68%, #064D2B 100%);
+  background-size: 240% auto;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: safalTextShine 4.2s ease-in-out infinite;
+}
+@keyframes floatGlobe {
+  0%, 100% { transform: translateY(0px); }
+  50%      { transform: translateY(-4px); }
+}
+.anim-globe { animation: floatGlobe 3.6s ease-in-out infinite; }
+@keyframes spinOrbit {
+  from { transform: rotate(0deg); }
+  to   { transform: rotate(360deg); }
+}
+.anim-orbit { animation: spinOrbit 14s linear infinite; }
+@keyframes leafSway {
+  0%, 100% { transform: rotate(-6deg) scale(1); }
+  50%      { transform: rotate(4deg) scale(1.06); }
+}
+.anim-leaf { transform-origin: bottom left; animation: leafSway 3.2s ease-in-out infinite; }
+@keyframes fruitFloat {
+  0%, 100% { transform: translateY(0px); }
+  50%      { transform: translateY(-3px); }
+}
+.anim-fruit-1 { animation: fruitFloat 3.4s ease-in-out infinite; }
+.anim-fruit-2 { animation: fruitFloat 3.4s ease-in-out 0.6s infinite; }
+.anim-fruit-3 { animation: fruitFloat 3.4s ease-in-out 1.2s infinite; }
+@keyframes pillShine {
+  0%   { transform: translateX(-120%); }
+  60%, 100% { transform: translateX(220%); }
+}
+.anim-shine::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 45%;
+  background: linear-gradient(90deg, transparent, rgba(255,255,255,0.28), transparent);
+  transform: translateX(-120%);
+  animation: pillShine 3.8s ease-in-out infinite;
+}
+@keyframes kenBurnsGentle {
+  0%   { transform: scale(1); }
+  50%  { transform: scale(1.045); }
+  100% { transform: scale(1); }
+}
+.anim-kenburns { animation: kenBurnsGentle 14s ease-in-out infinite; }
+@keyframes marqueeTicker {
+  0%   { transform: translateX(0); }
+  100% { transform: translateX(-50%); }
+}
+.ticker-mask {
+  -webkit-mask-image: linear-gradient(to right, transparent, black 6%, black 94%, transparent);
+  mask-image: linear-gradient(to right, transparent, black 6%, black 94%, transparent);
+}
+.anim-ticker {
+  display: flex;
+  width: max-content;
+  animation: marqueeTicker 26s linear infinite;
+}
+.anim-ticker:hover { animation-play-state: paused; }
+@keyframes truckDrive {
+  0%, 100% { transform: translateX(0px); }
+  50%      { transform: translateX(4px); }
+}
+.anim-truck { animation: truckDrive 2.6s ease-in-out infinite; }
+@keyframes radarPulse {
+  0%   { transform: scale(0.92); opacity: 0.72; }
+  75%  { transform: scale(1.48); opacity: 0; }
+  100% { transform: scale(1.48); opacity: 0; }
+}
+/* 3-Second SAFAL Launch Splash Animations */
+@keyframes splashCrestPop {
+  0%   { opacity: 0; transform: scale(0.62) translateY(18px); }
+  65%  { opacity: 1; transform: scale(1.06) translateY(-3px); }
+  100% { opacity: 1; transform: scale(1) translateY(0); }
+}
+@keyframes splashTitleRise {
+  0%   { opacity: 0; transform: translateY(18px) scale(0.95); }
+  100% { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes splashBeamLeft {
+  0%, 100% { transform: rotate(-3deg); opacity: 0.75; }
+  50%      { transform: rotate(4deg); opacity: 1; }
+}
+@keyframes splashBeamRight {
+  0%, 100% { transform: rotate(3deg); opacity: 0.75; }
+  50%      { transform: rotate(-4deg); opacity: 1; }
+}
+@keyframes splashOrbitSpin {
+  from { transform: rotate(0deg); }
+  to   { transform: rotate(360deg); }
+}
+@keyframes splashShineSweep {
+  0%   { transform: translateX(-140%) rotate(22deg); }
+  100% { transform: translateX(160%) rotate(22deg); }
+}
+@keyframes splashProgressFill {
+  0%   { width: 6%; }
+  100% { width: 100%; }
+}
+@keyframes splashFloatSlow {
+  0%, 100% { transform: translateY(0px); }
+  50%      { transform: translateY(-7px); }
+}
+.splash-crest-pop { animation: splashCrestPop 0.75s cubic-bezier(0.34, 1.56, 0.64, 1) both; }
+.splash-title-rise { animation: splashTitleRise 0.7s 0.28s cubic-bezier(0.22, 1, 0.36, 1) both; }
+.splash-podium-glow { animation: splashTitleRise 0.65s 0.42s ease-out both; }
+.splash-pills-fade { animation: splashTitleRise 0.65s 0.58s ease-out both; }
+.splash-beam-left { animation: splashBeamLeft 3.4s ease-in-out infinite; }
+.splash-beam-right { animation: splashBeamRight 3.4s ease-in-out infinite; }
+.splash-orbit-ring { animation: splashOrbitSpin 14s linear infinite; }
+.splash-shine-sweep { animation: splashShineSweep 1.6s 0.45s ease-in-out 2; }
+.splash-progress-fill { animation: splashProgressFill 2.55s cubic-bezier(0.25, 0.85, 0.35, 1) forwards; }
+.splash-float-slow { animation: splashFloatSlow 3.2s ease-in-out infinite; }
+.splash-float-delay { animation: splashFloatSlow 3.2s 0.6s ease-in-out infinite; }
+.splash-particle-1 { animation: splashFloatSlow 2.4s ease-in-out infinite; }
+.splash-particle-2 { animation: splashFloatSlow 2.9s 0.4s ease-in-out infinite; }
+.anim-radar-ring {
+  position: absolute;
+  inset: -2px;
+  border-radius: 18px;
+  border: 2px solid rgba(16, 185, 129, 0.75);
+  animation: radarPulse 2.2s cubic-bezier(0.24, 0, 0.38, 1) infinite;
+  pointer-events: none;
+}
+
+/* Mobile App Mode: Strict Vertical Layout (Zero Sideways Clipping & True Mobile Breakpoints inside 480px) */
+body.safal-mobile-app-active {
+  overflow-x: hidden !important;
+  max-width: 100vw !important;
+}
+.no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.mobile-app-stage {
+  overflow-x: hidden !important;
+  width: 100% !important;
+  max-width: 100% !important;
+  min-width: 0 !important;
+  box-sizing: border-box;
+}
+.mobile-app-stage > * {
+  width: 100% !important;
+  max-width: 100% !important;
+  min-width: 0 !important;
+}
+/* Premium Executive Hero Card styling inside Full Desk mobile */
+.mobile-app-stage .bg-gradient-to-r[class*="from-\[\#064D2B\]"] {
+  padding: 18px 16px !important;
+  border-radius: 26px !important;
+  background: linear-gradient(148deg, #064D2B 0%, #086836 52%, #0A7B3E 100%) !important;
+  box-shadow: 0 18px 40px rgba(6, 77, 43, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.22) !important;
+  border: 1px solid rgba(167, 243, 208, 0.22) !important;
+  margin-bottom: 14px !important;
+}
+.mobile-app-stage .bg-gradient-to-r[class*="from-\[\#064D2B\]"] h1 {
+  font-family: 'Playfair Display', Georgia, serif !important;
+  font-size: 21px !important;
+  line-height: 1.22 !important;
+  letter-spacing: -0.01em !important;
+}
+/* Hero Action Toolbar -> Uniform centered 2-col glass buttons */
+.mobile-app-stage .bg-gradient-to-r[class*="from-\[\#064D2B\]"] .flex:has(> button + button) {
+  display: grid !important;
+  grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  gap: 8px !important;
+  width: 100% !important;
+}
+.mobile-app-stage .bg-gradient-to-r[class*="from-\[\#064D2B\]"] .flex:has(> button + button) > button {
+  width: 100% !important;
+  min-height: 42px !important;
+  padding: 8px 12px !important;
+  border-radius: 14px !important;
+  justify-content: center !important;
+  text-align: center !important;
+  font-size: 11.5px !important;
+  font-weight: 800 !important;
+  backdrop-filter: blur(8px);
+}
+.mobile-app-stage .bg-gradient-to-r[class*="from-\[\#064D2B\]"] .flex:has(> button + button) > button:last-child:nth-child(odd) {
+  grid-column: span 2 / span 2 !important;
+}
+.mobile-app-stage .flex.flex-col[class*="-row"] {
+  flex-direction: column !important;
+  align-items: stretch !important;
+}
+.mobile-app-stage .grid[class*="grid-cols-2"],
+.mobile-app-stage .grid[class*="grid-cols-3"],
+.mobile-app-stage .grid[class*="grid-cols-4"],
+.mobile-app-stage .grid[class*="grid-cols-5"],
+.mobile-app-stage .grid[class*="grid-cols-6"] {
+  grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  gap: 10px !important;
+}
+.mobile-app-stage .grid[class*="grid-cols-12"],
+.mobile-app-stage .grid.grid-cols-1 {
+  grid-template-columns: minmax(0, 1fr) !important;
+  gap: 10px !important;
+}
+.mobile-app-stage .grid[class*="lg:flex"] {
+  display: grid !important;
+  grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  gap: 8px !important;
+  align-items: stretch !important;
+}
+.mobile-app-stage .grid[class*="lg:flex"] > button {
+  width: 100% !important;
+  height: 100% !important;
+  min-height: 44px !important;
+  font-size: 11.5px !important;
+  line-height: 1.2 !important;
+}
+.mobile-app-stage .grid[class*="lg:flex"] > button:last-child:nth-child(odd) {
+  grid-column: span 2 / span 2 !important;
+}
+.mobile-app-stage .bg-white[class*="rounded-"] {
+  background: rgba(255, 255, 255, 0.80) !important;
+  backdrop-filter: blur(16px) saturate(160%) !important;
+  -webkit-backdrop-filter: blur(16px) saturate(160%) !important;
+  border-color: rgba(255, 255, 255, 0.96) !important;
+  box-shadow: 0 8px 26px rgba(10, 32, 20, 0.045), inset 0 1px 0 rgba(255, 255, 255, 0.92) !important;
+}
+/* Neat 2-column app grid for multi-button navigation & action toolbars */
+.mobile-app-stage .flex.flex-wrap:has(> button + button + button),
+.mobile-app-stage .flex.min-w-max:has(> button + button + button),
+.mobile-app-stage .flex.overflow-x-auto:has(> button + button + button) {
+  display: grid !important;
+  grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  gap: 8px !important;
+  width: 100% !important;
+  min-width: 0 !important;
+  align-items: stretch !important;
+}
+.mobile-app-stage .flex.flex-wrap:has(> button + button + button) > button,
+.mobile-app-stage .flex.min-w-max:has(> button + button + button) > button,
+.mobile-app-stage .flex.overflow-x-auto:has(> button + button + button) > button {
+  width: 100% !important;
+  min-height: 42px !important;
+  padding: 8px 10px !important;
+  border-radius: 14px !important;
+  justify-content: center !important;
+  text-align: center !important;
+  font-size: 11px !important;
+  font-weight: 700 !important;
+  line-height: 1.25 !important;
+  white-space: normal !important;
+  border: 1px solid rgba(203, 224, 209, 0.78) !important;
+  box-shadow: 0 3px 10px rgba(6, 77, 43, 0.04) !important;
+}
+.mobile-app-stage .flex.flex-wrap:has(> button + button + button) > button:last-child:nth-child(odd),
+.mobile-app-stage .flex.min-w-max:has(> button + button + button) > button:last-child:nth-child(odd),
+.mobile-app-stage .flex.overflow-x-auto:has(> button + button + button) > button:last-child:nth-child(odd) {
+  grid-column: span 2 / span 2 !important;
+}
+/* Keep Calendar legend strip compact horizontal rounded pills */
+.mobile-app-stage .flex.flex-wrap:has(> input[type="month"]) {
+  display: flex !important;
+  flex-direction: row !important;
+  flex-wrap: wrap !important;
+  align-items: center !important;
+  gap: 6px !important;
+}
+.mobile-app-stage .flex.flex-wrap:has(> input[type="month"]) > input[type="month"] {
+  flex: 1 0 100% !important;
+  margin-bottom: 4px !important;
+}
+.mobile-app-stage .flex.flex-wrap:has(> input[type="month"]) > span {
+  flex: 0 0 auto !important;
+  width: auto !important;
+  border-radius: 9999px !important;
+  padding: 3px 9px !important;
+  font-size: 10px !important;
+  line-height: 1.3 !important;
+}
+/* Exclude calendar month strip from generic column filter collapse */
+.mobile-app-stage .flex.flex-wrap:has(input:not([type="month"]), select) {
+  flex-direction: column !important;
+  align-items: stretch !important;
+  gap: 8px !important;
+}
+.mobile-app-stage .flex:has(> input[type="date"], > select) {
+  width: 100% !important;
+  display: grid !important;
+  grid-template-columns: auto minmax(0, 1fr) !important;
+  align-items: center !important;
+  gap: 8px !important;
+}
+.mobile-app-stage .flex:has(> svg + input[type="date"], > svg + select) {
+  grid-template-columns: 18px auto minmax(0, 1fr) !important;
+}
+.mobile-app-stage .flex:not(.flex-col):has(> .relative input[type="text"]) {
+  display: flex !important;
+  width: 100% !important;
+  align-items: center !important;
+  gap: 8px !important;
+}
+.mobile-app-stage .flex:not(.flex-col):has(> .relative input[type="text"]) > .relative {
+  flex: 1 1 auto !important;
+  width: auto !important;
+  min-width: 0 !important;
+}
+.mobile-app-stage .flex.flex-col > .relative {
+  width: 100% !important;
+  flex: 0 0 auto !important;
+}
+.mobile-app-stage .h-\[580px\],
+.mobile-app-stage [class*="h-\[580px\]"] {
+  height: auto !important;
+  max-height: none !important;
+  width: 100% !important;
+}
+.mobile-app-stage .h-\[580px\] .overflow-y-auto,
+.mobile-app-stage [class*="h-\[580px\]"] .overflow-y-auto {
+  overflow-y: visible !important;
+  padding-right: 0 !important;
+}
+.mobile-app-stage .rounded-2xl:has(> .mapboxgl-map) {
+  height: 370px !important;
+}
+.mobile-app-stage .mapboxgl-map {
+  height: 100% !important;
+}
+/* Stack label over value inside narrow 2-col key/value sub-boxes without icons (e.g. Shift Type) */
+.mobile-app-stage .grid[class*="grid-cols-2"] .flex.items-center.justify-between:has(> span + span):not(:has(> svg)) {
+  flex-direction: column !important;
+  align-items: flex-start !important;
+  gap: 2px !important;
+}
+.mobile-app-stage .grid > [class*="col-span-"] {
+  grid-column: span 1 / span 1 !important;
+}
+.mobile-app-stage [class*="min-w-"] {
+  min-width: 0 !important;
+}
+.mobile-app-stage [class*="lg:w-"],
+.mobile-app-stage [class*="md:w-"] {
+  width: 100% !important;
+  max-width: 100% !important;
+}
+.mobile-app-stage .min-w-max {
+  min-width: 0 !important;
+  width: 100% !important;
+  flex-wrap: wrap !important;
+}
+.mobile-app-stage .overflow-x-auto:not(.table-scroll-wrap):not(.mapboxgl-map) {
+  overflow-x: visible !important;
+  flex-wrap: wrap !important;
+  gap: 6px !important;
+}
+.mobile-app-stage .overflow-x-auto:not(.table-scroll-wrap):not(.mapboxgl-map) > .flex {
+  flex-wrap: wrap !important;
+  gap: 6px !important;
+}
+.mobile-app-stage input:not([type="checkbox"]):not([type="radio"]),
+.mobile-app-stage select,
+.mobile-app-stage textarea {
+  width: 100% !important;
+  max-width: 100% !important;
+  box-sizing: border-box !important;
+}
+.mobile-app-stage [class*="text-2xl"],
+.mobile-app-stage [class*="text-3xl"],
+.mobile-app-stage [class*="text-4xl"] {
+  font-size: 1.05rem !important;
+  line-height: 1.3 !important;
+}
+.mobile-app-stage .stat-card {
+  flex-direction: column !important;
+  align-items: flex-start !important;
+  min-height: auto !important;
+  padding: 14px !important;
+  gap: 8px !important;
+  border-radius: 22px !important;
+  background: rgba(255, 255, 255, 0.88) !important;
+  backdrop-filter: blur(18px) saturate(165%) !important;
+  -webkit-backdrop-filter: blur(18px) saturate(165%) !important;
+  border: 1px solid rgba(255, 255, 255, 0.96) !important;
+  box-shadow: 0 10px 26px rgba(6, 77, 43, 0.055), inset 0 1px 0 rgba(255, 255, 255, 0.95) !important;
+  outline: 1px solid rgba(6, 77, 43, 0.05);
+}
+.mobile-app-stage .stat-card > div:last-child {
+  width: 100% !important;
+  min-width: 0 !important;
+}
+.mobile-app-stage .stat-card strong,
+.mobile-app-stage .stat-card .truncate,
+.mobile-app-stage .stat-content strong {
+  font-family: 'Manrope', sans-serif !important;
+  font-size: 16.5px !important;
+  font-weight: 800 !important;
+  font-variant-numeric: tabular-nums !important;
+  line-height: 1.22 !important;
+  white-space: normal !important;
+  text-overflow: clip !important;
+  overflow: visible !important;
+  word-break: break-word !important;
+  color: #12472D !important;
+}
+.mobile-app-stage .stat-content span {
+  font-size: 10px !important;
+  font-weight: 800 !important;
+  text-transform: uppercase !important;
+  letter-spacing: 0.05em !important;
+  color: #6B8275 !important;
+}
+.mobile-app-stage .panel-heading h2,
+.mobile-app-stage .workspace-card h2,
+.mobile-app-stage .dashboard-panel h2 {
+  font-family: 'Playfair Display', Georgia, serif !important;
+  font-size: 17px !important;
+  font-weight: 700 !important;
+  color: #12472D !important;
+}
+.mobile-app-stage .panel-heading button {
+  padding: 6px 12px !important;
+  border-radius: 12px !important;
+  background: #EDF5EF !important;
+  color: #064D2B !important;
+  border: 1px solid #CFE2D5 !important;
+  font-size: 11px !important;
+  font-weight: 800 !important;
+}
+.mobile-app-stage p,
+.mobile-app-stage strong,
+.mobile-app-stage h1,
+.mobile-app-stage h2,
+.mobile-app-stage h3 {
+  overflow-wrap: anywhere;
+}
+.mobile-app-stage .workspace-card,
+.mobile-app-stage .form-panel,
+.mobile-app-stage .dashboard-panel {
+  padding: 15px !important;
+  border-radius: 22px !important;
+  background: rgba(255, 255, 255, 0.82) !important;
+  backdrop-filter: blur(18px) saturate(160%) !important;
+  -webkit-backdrop-filter: blur(18px) saturate(160%) !important;
+  border: 1px solid rgba(255, 255, 255, 0.95) !important;
+  box-shadow: 0 10px 30px rgba(6, 77, 43, 0.055), inset 0 1px 0 rgba(255, 255, 255, 0.95) !important;
+  outline: 1px solid rgba(6, 77, 43, 0.05);
+  max-width: 100% !important;
+  overflow-x: hidden !important;
+}
+.mobile-app-stage .stat-grid,
+.mobile-app-stage .dashboard-stats {
+  grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  gap: 10px !important;
+}
+.mobile-app-stage .stat-icon {
+  width: 34px !important;
+  height: 34px !important;
+  flex: 0 0 34px !important;
+}
+.mobile-app-stage .dashboard-grid,
+.mobile-app-stage .dashboard-grid.lower-grid,
+.mobile-app-stage .report-grid,
+.mobile-app-stage .settings-grid,
+.mobile-app-stage .form-grid {
+  grid-template-columns: minmax(0, 1fr) !important;
+  gap: 12px !important;
+}
+.mobile-app-stage .form-grid .wide {
+  grid-column: span 1 !important;
+}
+.mobile-app-stage .toolbar,
+.mobile-app-stage .section-toolbar {
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: stretch !important;
+  width: 100% !important;
+  gap: 10px !important;
+}
+.mobile-app-stage .toolbar > *,
+.mobile-app-stage .section-toolbar > * {
+  width: 100% !important;
+  max-width: 100% !important;
+  box-sizing: border-box !important;
+}
+.mobile-app-stage .toolbar > button,
+.mobile-app-stage .section-toolbar > button {
+  height: 42px !important;
+  border-radius: 14px !important;
+  justify-content: center !important;
+  font-weight: 700 !important;
+}
+.mobile-app-stage .toolbar .search-field,
+.mobile-app-stage .section-toolbar .search-field,
+.mobile-app-stage .toolbar .status-select,
+.mobile-app-stage .section-toolbar .status-select {
+  height: 42px !important;
+  border-radius: 13px !important;
+  background: rgba(250, 253, 251, 0.92) !important;
+}
+.mobile-app-stage .table-scroll-wrap,
+.mobile-app-stage .table-wrap {
+  overflow-x: hidden !important;
+  border: 0 !important;
+  background: transparent !important;
+}
+.mobile-app-stage table {
+  min-width: 0 !important;
+  width: 100% !important;
+  display: block !important;
+}
+.mobile-app-stage thead {
+  display: none !important;
+}
+.mobile-app-stage tbody {
+  display: flex !important;
+  flex-direction: column !important;
+  gap: 10px !important;
+  width: 100% !important;
+}
+.mobile-app-stage tbody tr {
+  display: flex !important;
+  flex-direction: column !important;
+  gap: 6px !important;
+  width: 100% !important;
+  background: rgba(255, 255, 255, 0.88) !important;
+  backdrop-filter: blur(18px) saturate(165%) !important;
+  -webkit-backdrop-filter: blur(18px) saturate(165%) !important;
+  border: 1px solid rgba(255, 255, 255, 0.98) !important;
+  outline: 1px solid rgba(6, 77, 43, 0.06);
+  border-radius: 24px !important;
+  padding: 16px !important;
+  box-shadow: 0 12px 30px rgba(6, 77, 43, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.96) !important;
+}
+.mobile-app-stage tbody td {
+  display: flex !important;
+  flex-wrap: wrap !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  gap: 6px !important;
+  width: 100% !important;
+  max-width: 100% !important;
+  min-width: 0 !important;
+  height: auto !important;
+  padding: 6px 0 !important;
+  border-top: 1px solid #eef5f0 !important;
+  white-space: normal !important;
+  text-align: left !important;
+}
+.mobile-app-stage tbody td:first-child {
+  border-top: 0 !important;
+  padding-top: 0 !important;
+  padding-bottom: 6px !important;
+  border-bottom: 1px solid #e4efe7 !important;
+}
+.mobile-app-stage tbody td[data-sno="1"] {
+  display: none !important;
+}
+.mobile-app-stage tbody td[data-label]::before {
+  content: attr(data-label);
+  font-size: 9.5px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: #6b8275;
+  flex-shrink: 0;
+  margin-right: 8px;
+}
+.mobile-app-stage tbody td[data-label] > * {
+  margin-left: auto;
+  text-align: right !important;
+}
+/* Premium real-app Action Pill Grid inside mobile table cards (e.g. P&L Dossier, Photo, Bilty, Settle) */
+.mobile-app-stage tbody td[data-label*="Action"]:not(:first-child),
+.mobile-app-stage tbody td:not(:first-child):has(div > button + button),
+.mobile-app-stage tbody td:not(:first-child):has(button + button) {
+  flex-direction: column !important;
+  align-items: stretch !important;
+  gap: 8px !important;
+  padding-top: 10px !important;
+  margin-top: 2px !important;
+  border-top: 1px solid #e1ede5 !important;
+}
+.mobile-app-stage tbody td[data-label*="Action"]:not(:first-child) > *,
+.mobile-app-stage tbody td:not(:first-child):has(div > button + button) > *,
+.mobile-app-stage tbody td:not(:first-child):has(button + button) > * {
+  margin-left: 0 !important;
+  width: 100% !important;
+  text-align: center !important;
+}
+.mobile-app-stage tbody td .flex.items-center,
+.mobile-app-stage tbody td .flex.flex-wrap {
+  flex-wrap: wrap !important;
+  justify-content: flex-end !important;
+}
+.mobile-app-stage tbody td:has(button + button) .flex,
+.mobile-app-stage tbody td .flex:has(> button + button),
+.mobile-app-stage tbody td div:has(> button + button) {
+  display: grid !important;
+  grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  gap: 7px !important;
+  width: 100% !important;
+  align-items: stretch !important;
+}
+.mobile-app-stage tbody td div:has(> button + button) button,
+.mobile-app-stage tbody td div:has(> button + button) a {
+  width: 100% !important;
+  min-height: 36px !important;
+  padding: 6px 10px !important;
+  border-radius: 12px !important;
+  justify-content: center !important;
+  font-size: 11px !important;
+  font-weight: 800 !important;
+  text-align: center !important;
+}
+.mobile-app-stage tbody td div:has(> button + button) > button:last-child:nth-child(odd),
+.mobile-app-stage tbody td div:has(> button + button) > a:last-child:nth-child(odd) {
+  grid-column: span 2 / span 2 !important;
+}
+.mobile-app-stage tbody td .max-w-\[170px\],
+.mobile-app-stage tbody td .max-w-\[200px\],
+.mobile-app-stage tbody td .max-w-\[160px\] {
+  max-width: 100% !important;
+  margin-left: 0 !important;
+  margin-right: 0 !important;
+  text-align: left !important;
+}
+
+/* White Executive Business Glassmorphism System (Mobile App Mode Only) */
+.safal-glass-canvas {
+  background:
+    radial-gradient(circle at 10% 8%, rgba(8, 122, 62, 0.09), transparent 44%),
+    radial-gradient(circle at 92% 16%, rgba(16, 185, 129, 0.07), transparent 40%),
+    radial-gradient(circle at 50% 90%, rgba(6, 77, 43, 0.05), transparent 50%),
+    linear-gradient(180deg, #fcfefd 0%, #f1f6f3 100%);
+}
+.safal-glass-chrome {
+  background: rgba(255, 255, 255, 0.80);
+  backdrop-filter: blur(22px) saturate(180%);
+  -webkit-backdrop-filter: blur(22px) saturate(180%);
+}
+.safal-glass-card {
+  background: rgba(255, 255, 255, 0.80);
+  backdrop-filter: blur(18px) saturate(165%);
+  -webkit-backdrop-filter: blur(18px) saturate(165%);
+  border: 1px solid rgba(255, 255, 255, 0.96);
+  box-shadow:
+    0 10px 30px rgba(10, 32, 20, 0.055),
+    0 1px 2px rgba(6, 77, 43, 0.05),
+    inset 0 1px 0 rgba(255, 255, 255, 0.95);
+}
+.safal-glass-hero {
+  background:
+    radial-gradient(circle at 95% 5%, rgba(16, 185, 129, 0.14), transparent 52%),
+    linear-gradient(145deg, rgba(255, 255, 255, 0.92) 0%, rgba(244, 250, 246, 0.86) 100%);
+  backdrop-filter: blur(22px) saturate(175%);
+  -webkit-backdrop-filter: blur(22px) saturate(175%);
+  border: 1px solid rgba(255, 255, 255, 0.98);
+  box-shadow:
+    0 14px 36px rgba(6, 77, 43, 0.08),
+    0 2px 6px rgba(6, 77, 43, 0.04),
+    inset 0 1px 0 rgba(255, 255, 255, 1);
+}
+.safal-glass-subtile {
+  background: rgba(255, 255, 255, 0.72);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border: 1px solid rgba(220, 232, 223, 0.85);
+}
+
+/* Mobile App Mode: Constrain ALL Modals (.fixed.inset-0 & .modal-backdrop > .modal) neatly inside 480px shell */
+.safal-mobile-app-active .fixed.inset-0:not(.safal-launch-splash):has(> div),
+.safal-mobile-app-active .modal-backdrop {
+  padding: 12px 10px 16px !important;
+  align-items: flex-end !important;
+  justify-content: center !important;
+}
+.safal-mobile-app-active .fixed.inset-0:not(.safal-launch-splash) > div,
+.safal-mobile-app-active .fixed.inset-0:not(.safal-launch-splash):has(> div) > div[class*="max-w-"],
+.safal-mobile-app-active .modal-backdrop > div,
+.safal-mobile-app-active .modal-backdrop > .modal {
+  width: 100% !important;
+  max-width: 462px !important;
+  max-height: 90vh !important;
+  margin: 0 auto !important;
+  overflow-y: auto !important;
+  overflow-x: hidden !important;
+  border-radius: 26px !important;
+  background: rgba(255, 255, 255, 0.94) !important;
+  backdrop-filter: blur(22px) saturate(180%) !important;
+  -webkit-backdrop-filter: blur(22px) saturate(180%) !important;
+  border: 1px solid rgba(255, 255, 255, 0.98) !important;
+  box-shadow: 0 24px 64px rgba(6, 77, 43, 0.28) !important;
+}
+.safal-mobile-app-active .modal-backdrop > .modal {
+  padding: 16px !important;
+}
+.safal-mobile-app-active .fixed.inset-0 > div [class*="max-w-"],
+.safal-mobile-app-active .modal-backdrop > div [class*="max-w-"] {
+  max-width: 100% !important;
+}
+.safal-mobile-app-active .modal-backdrop form,
+.safal-mobile-app-active .modal-backdrop form > div,
+.safal-mobile-app-active .fixed.inset-0 form,
+.safal-mobile-app-active .fixed.inset-0 form > div {
+  min-width: 0 !important;
+  max-width: 100% !important;
+}
+/* Force mobile vertical stacking on md:flex-row / sm:flex-row cards (e.g. CreatePOModal line items) */
+.safal-mobile-app-active .modal-backdrop .flex.flex-col[class*="-row"],
+.safal-mobile-app-active .fixed.inset-0 .flex.flex-col[class*="-row"] {
+  flex-direction: column !important;
+  align-items: stretch !important;
+}
+.safal-mobile-app-active .modal-backdrop [class*="md:w-"],
+.safal-mobile-app-active .modal-backdrop [class*="lg:w-"],
+.safal-mobile-app-active .modal-backdrop [class*="min-w-"],
+.safal-mobile-app-active .fixed.inset-0 [class*="md:w-"],
+.safal-mobile-app-active .fixed.inset-0 [class*="lg:w-"],
+.safal-mobile-app-active .fixed.inset-0 [class*="min-w-"] {
+  width: 100% !important;
+  min-width: 0 !important;
+  max-width: 100% !important;
+}
+.safal-mobile-app-active .modal-backdrop .md\:hidden,
+.safal-mobile-app-active .fixed.inset-0 .md\:hidden {
+  display: block !important;
+}
+.safal-mobile-app-active .modal-backdrop button {
+  white-space: nowrap !important;
+}
+.safal-mobile-app-active .fixed.inset-0 .grid[class*="grid-cols-"]:not(.grid-cols-3):not(.grid-cols-1),
+.safal-mobile-app-active .modal-backdrop .grid[class*="grid-cols-"]:not(.grid-cols-3):not(.grid-cols-1) {
+  grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  gap: 8px !important;
+}
+.safal-mobile-app-active .fixed.inset-0 .grid.grid-cols-3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+  gap: 8px !important;
+}
+.safal-mobile-app-active .fixed.inset-0 .grid.grid-cols-1,
+.safal-mobile-app-active .modal-backdrop .grid.grid-cols-1 {
+  grid-template-columns: minmax(0, 1fr) !important;
+  gap: 8px !important;
+}
+.safal-mobile-app-active .modal-backdrop .form-grid {
+  grid-template-columns: minmax(0, 1fr) !important;
+  gap: 10px !important;
+}
+.safal-mobile-app-active .fixed.inset-0 table,
+.safal-mobile-app-active .modal-backdrop table {
+  min-width: 0 !important;
+  width: 100% !important;
+  display: block !important;
+}
+.safal-mobile-app-active .fixed.inset-0 thead,
+.safal-mobile-app-active .modal-backdrop thead {
+  display: none !important;
+}
+.safal-mobile-app-active .fixed.inset-0 tbody,
+.safal-mobile-app-active .modal-backdrop tbody {
+  display: flex !important;
+  flex-direction: column !important;
+  gap: 8px !important;
+}
+.safal-mobile-app-active .fixed.inset-0 tbody tr,
+.safal-mobile-app-active .modal-backdrop tbody tr {
+  display: flex !important;
+  flex-direction: column !important;
+  gap: 3px !important;
+  padding: 10px 12px !important;
+  border-radius: 14px !important;
+  background: #f7fbf8 !important;
+  border: 1px solid #dce8df !important;
+}
+.safal-mobile-app-active .fixed.inset-0 tbody td,
+.safal-mobile-app-active .modal-backdrop tbody td {
+  display: block !important;
+  width: 100% !important;
+  padding: 2px 0 !important;
+  border: 0 !important;
+  text-align: left !important;
+  white-space: normal !important;
+}
+.safal-mobile-app-active .fixed.inset-0 .flex.flex-wrap:has(> button + button),
+.safal-mobile-app-active .fixed.inset-0 .flex.items-center.justify-between:has(> div > button + button),
+.safal-mobile-app-active .modal-backdrop .flex.flex-wrap:has(> button + button),
+.safal-mobile-app-active .modal-backdrop .flex.items-center.justify-between:has(> div > button + button) {
+  flex-direction: column !important;
+  align-items: stretch !important;
+  gap: 8px !important;
+}
+.safal-mobile-app-active .fixed.inset-0 .flex:has(> button + button + button),
+.safal-mobile-app-active .modal-backdrop .flex:has(> button + button + button),
+.safal-mobile-app-active .modal-backdrop .modal-actions {
+  display: grid !important;
+  grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  gap: 8px !important;
+}
+.safal-mobile-app-active .modal-backdrop .modal-actions > button:last-child:nth-child(odd) {
+  grid-column: span 2 / span 2 !important;
 }

@@ -42,9 +42,14 @@ import { SellerBusinessTrackingEmployee } from '../components/field/SellerBusine
 interface FieldWorkEmployeePageProps {
   onNotify: (msg: string) => void;
   initialTab?: string;
+  mobileGlass?: boolean;
 }
 
-export const FieldWorkEmployeePage: React.FC<FieldWorkEmployeePageProps> = ({ onNotify, initialTab }) => {
+export const FieldWorkEmployeePage: React.FC<FieldWorkEmployeePageProps> = ({
+  onNotify,
+  initialTab,
+  mobileGlass = false,
+}) => {
   const { user } = useAuth();
   const [activeTab, setActiveTab] = useState<'dashboard' | 'business' | 'areas' | 'sellers' | 'visits' | 'reports' | 'leaderboard'>(
     (initialTab as any) || 'dashboard'
@@ -695,79 +700,139 @@ export const FieldWorkEmployeePage: React.FC<FieldWorkEmployeePageProps> = ({ on
   const kpis = dashboardData?.kpis || {};
 
   return (
-    <div className="p-4 md:p-6 max-w-7xl mx-auto space-y-6">
+    <div className={mobileGlass ? 'space-y-3.5 pb-4' : 'p-4 md:p-6 max-w-7xl mx-auto space-y-6'}>
       {/* Top Banner & Title */}
-      <div className="bg-gradient-to-r from-[#064D2B] via-[#086338] to-[#0A7B45] text-white p-6 rounded-3xl shadow-lg relative overflow-hidden">
-        <div className="absolute right-0 top-0 bottom-0 opacity-10 pointer-events-none flex items-center pr-8">
-          <MapPin size={220} />
-        </div>
-        <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <div>
-            <div className="flex items-center gap-2 mb-2">
-              <span className="px-3 py-0.5 bg-emerald-400/20 text-emerald-200 rounded-full text-xs font-black uppercase tracking-wider border border-emerald-400/30">
-                SAFAL Field Operations
-              </span>
-              <span className="px-3 py-0.5 bg-amber-400/20 text-amber-200 rounded-full text-xs font-black uppercase tracking-wider border border-amber-400/30">
-                FY 2026-27
-              </span>
+      {mobileGlass ? (
+        <section className="safal-glass-hero rounded-[26px] p-4 space-y-3 text-[#12472D]">
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <div className="inline-flex items-center gap-1.5">
+                <span className="w-2 h-2 rounded-full bg-[#10B981] animate-ping" />
+                <span className="text-[9.5px] font-['Manrope'] font-extrabold uppercase tracking-widest text-[#087A3E]">
+                  SAFAL Field Growth · FY 2026–27
+                </span>
+              </div>
+              <h1 className="font-editorial text-[22px] font-bold leading-tight text-[#12472D] mt-0.5">
+                {activeTab === 'business' ? 'Buyer Business Tracking' : 'Field Operations'}
+              </h1>
             </div>
-            <h1 className="text-2xl md:text-3xl font-extrabold tracking-tight">
-              Field Work & Buyer Acquisition
-            </h1>
-            <p className="text-emerald-100 text-sm mt-1 max-w-2xl">
-              Connecting local fruit wholesalers, retailers, and distributors to SAFAL wholesale procurement and cold storage.
-            </p>
+            <span className="px-2.5 py-1 rounded-full bg-white/90 border border-[#DCE8DF] text-[10px] font-['Manrope'] font-extrabold text-[#064D2B] shadow-2xs shrink-0">
+              {assignedAreas.length} Areas
+            </span>
           </div>
-          <div className="flex items-center gap-2 flex-wrap">
+
+          <p className="text-[11px] font-['Manrope'] font-medium text-[#5A7566] leading-relaxed">
+            Wholesale buyer conversions, repeat purchases, live area visits &amp; daily reporting.
+          </p>
+
+          <div className="grid grid-cols-3 gap-2 pt-0.5">
             <button
+              type="button"
               onClick={() => {
                 setNewSeller((prev) => ({ ...prev, areaId: prev.areaId || assignedAreas[0]?.id || '' }));
                 setShowAddSellerModal(true);
               }}
-              className="px-4 py-2.5 bg-white text-[#064D2B] rounded-xl font-bold text-sm shadow hover:bg-emerald-50 active:scale-95 transition flex items-center gap-2"
+              className="py-2.5 px-2 rounded-[14px] bg-[#064D2B] hover:bg-[#087A3E] text-white font-['Manrope'] font-extrabold text-[11px] flex items-center justify-center gap-1 shadow-xs cursor-pointer active:scale-95 transition"
             >
-              <Plus size={18} /> Add New Buyer
+              <Plus size={14} /> <span>New Buyer</span>
             </button>
             <button
+              type="button"
               onClick={() => {
                 setSelectedSellerForVisit(null);
                 setSellerSelectMode('dropdown');
                 setNewVisit((prev) => ({ ...prev, sellerId: '', manualAreaId: assignedAreas[0]?.id || '' }));
                 setShowRecordVisitModal(true);
               }}
-              className="px-4 py-2.5 bg-emerald-500 hover:bg-emerald-400 text-white rounded-xl font-bold text-sm shadow active:scale-95 transition flex items-center gap-2"
+              className="py-2.5 px-2 rounded-[14px] safal-glass-subtile hover:bg-white text-[#064D2B] font-['Manrope'] font-extrabold text-[11px] flex items-center justify-center gap-1 cursor-pointer active:scale-95 transition"
             >
-              <Calendar size={18} /> Record Visit
+              <Calendar size={13} /> <span>Visit</span>
             </button>
             <button
+              type="button"
               onClick={() => setShowDailyReportModal(true)}
-              className="px-4 py-2.5 bg-amber-400 hover:bg-amber-300 text-gray-950 rounded-xl font-bold text-sm shadow active:scale-95 transition flex items-center gap-2"
+              className="py-2.5 px-2 rounded-[14px] bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-900 font-['Manrope'] font-extrabold text-[11px] flex items-center justify-center gap-1 cursor-pointer active:scale-95 transition"
             >
-              <FileText size={18} /> Daily Report
+              <FileText size={13} /> <span>Report</span>
             </button>
           </div>
+        </section>
+      ) : (
+        <div className="bg-gradient-to-r from-[#064D2B] via-[#086338] to-[#0A7B45] text-white p-6 rounded-3xl shadow-lg relative overflow-hidden">
+          <div className="absolute right-0 top-0 bottom-0 opacity-10 pointer-events-none flex items-center pr-8">
+            <MapPin size={220} />
+          </div>
+          <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-4">
+            <div>
+              <div className="flex items-center gap-2 mb-2">
+                <span className="px-3 py-0.5 bg-emerald-400/20 text-emerald-200 rounded-full text-xs font-black uppercase tracking-wider border border-emerald-400/30">
+                  SAFAL Field Operations
+                </span>
+                <span className="px-3 py-0.5 bg-amber-400/20 text-amber-200 rounded-full text-xs font-black uppercase tracking-wider border border-amber-400/30">
+                  FY 2026-27
+                </span>
+              </div>
+              <h1 className="text-2xl md:text-3xl font-extrabold tracking-tight">
+                Field Work &amp; Buyer Acquisition
+              </h1>
+              <p className="text-emerald-100 text-sm mt-1 max-w-2xl">
+                Connecting local fruit wholesalers, retailers, and distributors to SAFAL wholesale procurement and cold storage.
+              </p>
+            </div>
+            <div className="flex items-center gap-2 flex-wrap">
+              <button
+                onClick={() => {
+                  setNewSeller((prev) => ({ ...prev, areaId: prev.areaId || assignedAreas[0]?.id || '' }));
+                  setShowAddSellerModal(true);
+                }}
+                className="px-4 py-2.5 bg-white text-[#064D2B] rounded-xl font-bold text-sm shadow hover:bg-emerald-50 active:scale-95 transition flex items-center gap-2"
+              >
+                <Plus size={18} /> Add New Buyer
+              </button>
+              <button
+                onClick={() => {
+                  setSelectedSellerForVisit(null);
+                  setSellerSelectMode('dropdown');
+                  setNewVisit((prev) => ({ ...prev, sellerId: '', manualAreaId: assignedAreas[0]?.id || '' }));
+                  setShowRecordVisitModal(true);
+                }}
+                className="px-4 py-2.5 bg-emerald-500 hover:bg-emerald-400 text-white rounded-xl font-bold text-sm shadow active:scale-95 transition flex items-center gap-2"
+              >
+                <Calendar size={18} /> Record Visit
+              </button>
+              <button
+                onClick={() => setShowDailyReportModal(true)}
+                className="px-4 py-2.5 bg-amber-400 hover:bg-amber-300 text-gray-950 rounded-xl font-bold text-sm shadow active:scale-95 transition flex items-center gap-2"
+              >
+                <FileText size={18} /> Daily Report
+              </button>
+            </div>
+          </div>
         </div>
-      </div>
+      )}
 
       {/* Live Field Work GPS Tracking Shift Bar */}
       <div
-        className={`rounded-2xl border-2 p-4 shadow-sm flex flex-col lg:flex-row lg:items-center justify-between gap-3 ${
-          fieldSession?.status === 'ACTIVE'
+        className={`rounded-2xl p-4 shadow-sm flex flex-col lg:flex-row lg:items-center justify-between gap-3 ${
+          mobileGlass
+            ? 'safal-glass-card rounded-[24px] p-3.5'
+            : fieldSession?.status === 'ACTIVE'
             ? fieldSession.isInsideAssignedArea
-              ? 'bg-emerald-50/80 border-emerald-300'
-              : 'bg-amber-50/80 border-amber-300'
-            : 'bg-white border-gray-200'
+              ? 'border-2 bg-emerald-50/80 border-emerald-300'
+              : 'border-2 bg-amber-50/80 border-amber-300'
+            : 'border-2 bg-white border-gray-200'
         }`}
       >
         <div className="flex items-start gap-3">
           <div
-            className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
+            className={`relative w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
               fieldSession?.status === 'ACTIVE'
                 ? 'bg-[#0C831F] text-white'
                 : 'bg-emerald-100 text-[#064D2B]'
             }`}
           >
-            <Radio size={20} className={fieldSession?.status === 'ACTIVE' ? 'animate-pulse' : ''} />
+            {fieldSession?.status === 'ACTIVE' && mobileGlass && <span className="anim-radar-ring" />}
+            <Radio size={20} className={fieldSession?.status === 'ACTIVE' ? 'animate-pulse relative z-10' : ''} />
           </div>
           <div className="space-y-0.5">
             <div className="flex items-center gap-2 flex-wrap">
@@ -806,32 +871,34 @@ export const FieldWorkEmployeePage: React.FC<FieldWorkEmployeePageProps> = ({ on
               <p className="text-xs font-bold text-rose-700 mt-1">{gpsErrorMsg}</p>
             )}
             {assignedAreas.length > 0 && (
-              <div className="flex items-center gap-1.5 flex-wrap pt-1">
-                <span className="text-[11px] font-bold text-gray-500">
-                  Allotted Areas ({assignedAreas.length}):
+              <div className="space-y-1.5 pt-1.5">
+                <span className="block text-[10.5px] font-['Manrope'] font-bold uppercase tracking-wider text-[#6B8275]">
+                  Allotted Areas ({assignedAreas.length})
                 </span>
-                {assignedAreas.map((a: any) => {
-                  const isCurrentArea = fieldSession?.status === 'ACTIVE' && fieldSession?.areaId === a.id;
-                  return (
-                    <button
-                      key={a.id}
-                      type="button"
-                      onClick={() => handleStartFieldShift(a.id)}
-                      title={
-                        fieldSession?.status === 'ACTIVE'
-                          ? `Switch active focus to ${a.name}`
-                          : `Select ${a.name} and start GPS`
-                      }
-                      className={`px-2 py-0.5 rounded-full text-[11px] font-bold border transition cursor-pointer inline-flex items-center gap-1 ${
-                        isCurrentArea
-                          ? 'bg-[#064D2B] text-white border-[#064D2B]'
-                          : 'bg-emerald-50 text-emerald-900 border-emerald-200 hover:bg-emerald-100'
-                      }`}
-                    >
-                      <MapPin size={10} /> {a.name} ({((a.radiusMeters || 3000) / 1000).toFixed(1)} km)
-                    </button>
-                  );
-                })}
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  {assignedAreas.map((a: any) => {
+                    const isCurrentArea = fieldSession?.status === 'ACTIVE' && fieldSession?.areaId === a.id;
+                    return (
+                      <button
+                        key={a.id}
+                        type="button"
+                        onClick={() => handleStartFieldShift(a.id)}
+                        title={
+                          fieldSession?.status === 'ACTIVE'
+                            ? `Switch active focus to ${a.name}`
+                            : `Select ${a.name} and start GPS`
+                        }
+                        className={`px-2.5 py-1 rounded-full text-[11px] font-bold border transition cursor-pointer inline-flex items-center gap-1 ${
+                          isCurrentArea
+                            ? 'bg-[#064D2B] text-white border-[#064D2B]'
+                            : 'bg-emerald-50 text-emerald-900 border-emerald-200 hover:bg-emerald-100'
+                        }`}
+                      >
+                        <MapPin size={10} /> {a.name} ({((a.radiusMeters || 3000) / 1000).toFixed(1)} km)
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
             )}
           </div>
@@ -862,7 +929,7 @@ export const FieldWorkEmployeePage: React.FC<FieldWorkEmployeePageProps> = ({ on
                 >
                   {assignedAreas.map((a: any) => (
                     <option key={a.id} value={a.id}>
-                      📍 {a.name} ({((a.radiusMeters || 3000) / 1000).toFixed(1)} km)
+                      {a.name} ({((a.radiusMeters || 3000) / 1000).toFixed(1)} km)
                     </option>
                   ))}
                 </select>
@@ -1006,76 +1073,138 @@ export const FieldWorkEmployeePage: React.FC<FieldWorkEmployeePageProps> = ({ on
       )}
 
       {/* Navigation Tabs */}
-      <div className="flex items-center gap-2 border-b border-gray-200 overflow-x-auto pb-1 scrollbar-none">
-        <button
-          onClick={() => setActiveTab('dashboard')}
-          className={`px-4 py-2.5 font-bold text-sm rounded-t-xl transition whitespace-nowrap flex items-center gap-2 ${
-            activeTab === 'dashboard'
-              ? 'bg-[#064D2B] text-white shadow-sm'
-              : 'text-gray-600 hover:text-gray-900 hover:bg-gray-100'
-          }`}
-        >
-          <BarChart2 size={16} /> Field Dashboard
-        </button>
+      <div
+        className={
+          mobileGlass
+            ? 'safal-glass-card rounded-2xl p-2 grid grid-cols-2 gap-1.5'
+            : 'flex items-center gap-2 border-b border-gray-200 overflow-x-auto pb-1 scrollbar-none'
+        }
+      >
         <button
           onClick={() => setActiveTab('business')}
-          className={`px-4 py-2.5 font-bold text-sm rounded-t-xl transition whitespace-nowrap flex items-center gap-2 ${
-            activeTab === 'business'
-              ? 'bg-[#064D2B] text-white shadow-sm ring-2 ring-emerald-400'
-              : 'text-[#064D2B] bg-emerald-50 hover:bg-emerald-100 font-extrabold'
-          }`}
+          className={
+            mobileGlass
+              ? `px-3 py-2 rounded-xl font-['Manrope'] font-bold text-[11px] transition flex items-center gap-1.5 cursor-pointer ${
+                  activeTab === 'business'
+                    ? 'bg-[#064D2B] text-white shadow-xs'
+                    : 'bg-white/75 text-[#12472D] border border-[#DCE8DF]'
+                }`
+              : `px-4 py-2.5 font-bold text-sm rounded-t-xl transition whitespace-nowrap flex items-center gap-2 ${
+                  activeTab === 'business'
+                    ? 'bg-[#064D2B] text-white shadow-sm ring-2 ring-emerald-400'
+                    : 'text-[#064D2B] bg-emerald-50 hover:bg-emerald-100 font-extrabold'
+                }`
+          }
         >
-          <TrendingUp size={16} /> Buyer Business Tracking 💰
+          <TrendingUp size={mobileGlass ? 13 : 16} /> Buyer Business Tracking
+        </button>
+        <button
+          onClick={() => setActiveTab('dashboard')}
+          className={
+            mobileGlass
+              ? `px-3 py-2 rounded-xl font-['Manrope'] font-bold text-[11px] transition flex items-center gap-1.5 cursor-pointer ${
+                  activeTab === 'dashboard'
+                    ? 'bg-[#064D2B] text-white shadow-xs'
+                    : 'bg-white/75 text-[#325140] border border-[#DCE8DF]'
+                }`
+              : `px-4 py-2.5 font-bold text-sm rounded-t-xl transition whitespace-nowrap flex items-center gap-2 ${
+                  activeTab === 'dashboard'
+                    ? 'bg-[#064D2B] text-white shadow-sm'
+                    : 'text-gray-600 hover:text-gray-900 hover:bg-gray-100'
+                }`
+          }
+        >
+          <BarChart2 size={mobileGlass ? 13 : 16} /> Field Dashboard
         </button>
         <button
           onClick={() => setActiveTab('areas')}
-          className={`px-4 py-2.5 font-bold text-sm rounded-t-xl transition whitespace-nowrap flex items-center gap-2 ${
-            activeTab === 'areas'
-              ? 'bg-[#064D2B] text-white shadow-sm'
-              : 'text-gray-600 hover:text-gray-900 hover:bg-gray-100'
-          }`}
+          className={
+            mobileGlass
+              ? `px-3 py-2 rounded-xl font-['Manrope'] font-bold text-[11px] transition flex items-center gap-1.5 cursor-pointer ${
+                  activeTab === 'areas'
+                    ? 'bg-[#064D2B] text-white shadow-xs'
+                    : 'bg-white/75 text-[#325140] border border-[#DCE8DF]'
+                }`
+              : `px-4 py-2.5 font-bold text-sm rounded-t-xl transition whitespace-nowrap flex items-center gap-2 ${
+                  activeTab === 'areas'
+                    ? 'bg-[#064D2B] text-white shadow-sm'
+                    : 'text-gray-600 hover:text-gray-900 hover:bg-gray-100'
+                }`
+          }
         >
-          <MapPin size={16} /> My Assigned Areas ({assignedAreas.length})
+          <MapPin size={mobileGlass ? 13 : 16} /> {mobileGlass ? `Areas (${assignedAreas.length})` : `My Assigned Areas (${assignedAreas.length})`}
         </button>
         <button
           onClick={() => setActiveTab('sellers')}
-          className={`px-4 py-2.5 font-bold text-sm rounded-t-xl transition whitespace-nowrap flex items-center gap-2 ${
-            activeTab === 'sellers'
-              ? 'bg-[#064D2B] text-white shadow-sm'
-              : 'text-gray-600 hover:text-gray-900 hover:bg-gray-100'
-          }`}
+          className={
+            mobileGlass
+              ? `px-3 py-2 rounded-xl font-['Manrope'] font-bold text-[11px] transition flex items-center gap-1.5 cursor-pointer ${
+                  activeTab === 'sellers'
+                    ? 'bg-[#064D2B] text-white shadow-xs'
+                    : 'bg-white/75 text-[#325140] border border-[#DCE8DF]'
+                }`
+              : `px-4 py-2.5 font-bold text-sm rounded-t-xl transition whitespace-nowrap flex items-center gap-2 ${
+                  activeTab === 'sellers'
+                    ? 'bg-[#064D2B] text-white shadow-sm'
+                    : 'text-gray-600 hover:text-gray-900 hover:bg-gray-100'
+                }`
+          }
         >
-          <Store size={16} /> Local Buyers ({sellers.length})
+          <Store size={mobileGlass ? 13 : 16} /> Local Buyers ({sellers.length})
         </button>
         <button
           onClick={() => setActiveTab('visits')}
-          className={`px-4 py-2.5 font-bold text-sm rounded-t-xl transition whitespace-nowrap flex items-center gap-2 ${
-            activeTab === 'visits'
-              ? 'bg-[#064D2B] text-white shadow-sm'
-              : 'text-gray-600 hover:text-gray-900 hover:bg-gray-100'
-          }`}
+          className={
+            mobileGlass
+              ? `px-3 py-2 rounded-xl font-['Manrope'] font-bold text-[11px] transition flex items-center gap-1.5 cursor-pointer ${
+                  activeTab === 'visits'
+                    ? 'bg-[#064D2B] text-white shadow-xs'
+                    : 'bg-white/75 text-[#325140] border border-[#DCE8DF]'
+                }`
+              : `px-4 py-2.5 font-bold text-sm rounded-t-xl transition whitespace-nowrap flex items-center gap-2 ${
+                  activeTab === 'visits'
+                    ? 'bg-[#064D2B] text-white shadow-sm'
+                    : 'text-gray-600 hover:text-gray-900 hover:bg-gray-100'
+                }`
+          }
         >
-          <Clock size={16} /> Field Visits ({visits.length})
+          <Clock size={mobileGlass ? 13 : 16} /> Field Visits ({visits.length})
         </button>
         <button
           onClick={() => setActiveTab('reports')}
-          className={`px-4 py-2.5 font-bold text-sm rounded-t-xl transition whitespace-nowrap flex items-center gap-2 ${
-            activeTab === 'reports'
-              ? 'bg-[#064D2B] text-white shadow-sm'
-              : 'text-gray-600 hover:text-gray-900 hover:bg-gray-100'
-          }`}
+          className={
+            mobileGlass
+              ? `px-3 py-2 rounded-xl font-['Manrope'] font-bold text-[11px] transition flex items-center gap-1.5 cursor-pointer ${
+                  activeTab === 'reports'
+                    ? 'bg-[#064D2B] text-white shadow-xs'
+                    : 'bg-white/75 text-[#325140] border border-[#DCE8DF]'
+                }`
+              : `px-4 py-2.5 font-bold text-sm rounded-t-xl transition whitespace-nowrap flex items-center gap-2 ${
+                  activeTab === 'reports'
+                    ? 'bg-[#064D2B] text-white shadow-sm'
+                    : 'text-gray-600 hover:text-gray-900 hover:bg-gray-100'
+                }`
+          }
         >
-          <FileText size={16} /> Daily Reports ({dailyReports.length})
+          <FileText size={mobileGlass ? 13 : 16} /> Reports ({dailyReports.length})
         </button>
         <button
           onClick={() => setActiveTab('leaderboard')}
-          className={`px-4 py-2.5 font-bold text-sm rounded-t-xl transition whitespace-nowrap flex items-center gap-2 ${
-            activeTab === 'leaderboard'
-              ? 'bg-[#064D2B] text-white shadow-sm'
-              : 'text-gray-600 hover:text-gray-900 hover:bg-gray-100'
-          }`}
+          className={
+            mobileGlass
+              ? `col-span-2 px-3 py-2 rounded-xl font-['Manrope'] font-bold text-[11px] transition flex items-center justify-center gap-1.5 cursor-pointer ${
+                  activeTab === 'leaderboard'
+                    ? 'bg-[#064D2B] text-white shadow-xs'
+                    : 'bg-white/75 text-[#325140] border border-[#DCE8DF]'
+                }`
+              : `px-4 py-2.5 font-bold text-sm rounded-t-xl transition whitespace-nowrap flex items-center gap-2 ${
+                  activeTab === 'leaderboard'
+                    ? 'bg-[#064D2B] text-white shadow-sm'
+                    : 'text-gray-600 hover:text-gray-900 hover:bg-gray-100'
+                }`
+          }
         >
-          <Trophy size={16} /> Points & Leaderboard
+          <Trophy size={mobileGlass ? 13 : 16} /> Points &amp; Leaderboard
         </button>
       </div>
 

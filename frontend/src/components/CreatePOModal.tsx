@@ -15,7 +15,6 @@ import {
   MapPin,
   Sparkles,
   ShieldCheck,
-  Camera,
   Upload,
   Image as ImageIcon,
   CheckCircle2,
@@ -50,6 +49,7 @@ export const CreatePOModal: React.FC<CreatePOModalProps> = ({ onClose, onSuccess
   const { user } = useAuth();
   const isEmployee = user?.role === 'EMPLOYEE';
   const isCD = mode === 'CD' || isEmployee;
+  const canUseFullItemized = !isCD && (user?.role === 'ADMIN' || user?.role === 'ACCOUNTANT');
 
   const [suppliers, setSuppliers] = useState<Supplier[]>([]);
   const [registeredVendors, setRegisteredVendors] = useState<any[]>([]);
@@ -489,7 +489,7 @@ export const CreatePOModal: React.FC<CreatePOModalProps> = ({ onClose, onSuccess
             </p>
           </div>
           <div className="flex items-center gap-2">
-            {!isCD && (
+            {canUseFullItemized && (
               <div className="inline-flex rounded-xl bg-gray-100 p-1 border border-gray-200 text-[11px] font-bold">
                 <button
                   type="button"
@@ -1241,11 +1241,11 @@ export const CreatePOModal: React.FC<CreatePOModalProps> = ({ onClose, onSuccess
                   </button>
                 </div>
 
-                {/* Upload & Camera Buttons or Preview */}
+                {/* Upload Payment Proof Button or Preview */}
                 {!cdProofFile && !cdProofPreview ? (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div className="grid grid-cols-1 gap-2.5">
                     {/* File Picker / Screenshot */}
-                    <label className="flex items-center justify-center gap-2 px-3 py-2.5 border border-dashed border-gray-400 hover:border-emerald-700 rounded-xl bg-gray-50/70 hover:bg-emerald-50/40 text-gray-800 cursor-pointer transition text-xs font-bold shadow-2xs">
+                    <label className="flex items-center justify-center gap-2 px-3 py-3 border border-dashed border-gray-400 hover:border-emerald-700 rounded-xl bg-gray-50/70 hover:bg-emerald-50/40 text-gray-800 cursor-pointer transition text-xs font-bold shadow-2xs">
                       <Upload size={15} className="text-[#064D2B] shrink-0" />
                       <span className="truncate">
                         Upload {paymentProofMode === 'PHONEPE' ? 'PhonePe Screenshot' : paymentProofMode === 'CASH' ? 'Cash Bill Photo' : 'Bank Slip'}
@@ -1253,20 +1253,6 @@ export const CreatePOModal: React.FC<CreatePOModalProps> = ({ onClose, onSuccess
                       <input
                         type="file"
                         accept="image/*,application/pdf"
-                        className="hidden"
-                        onChange={handleProofFileSelect}
-                        disabled={isProcessingImage}
-                      />
-                    </label>
-
-                    {/* Live Camera */}
-                    <label className="flex items-center justify-center gap-2 px-3 py-2.5 bg-gray-900 hover:bg-black text-white rounded-xl cursor-pointer transition text-xs font-bold shadow-xs active:scale-98">
-                      <Camera size={15} className="shrink-0" />
-                      <span>Take Photo (Camera)</span>
-                      <input
-                        type="file"
-                        accept="image/*"
-                        capture="environment"
                         className="hidden"
                         onChange={handleProofFileSelect}
                         disabled={isProcessingImage}

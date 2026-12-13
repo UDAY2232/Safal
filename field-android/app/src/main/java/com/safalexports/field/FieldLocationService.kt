@@ -37,8 +37,10 @@ class FieldLocationService : Service() {
 
     companion object {
         const val CHANNEL_ID = "safal_field_tracking"
+        const val ALERT_CHANNEL_ID = "safal_hub_geofence_alerts"
         const val NOTIFICATION_ID = 8001
         const val ALARM_REQUEST_CODE = 8002
+        const val ALERT_NOTIFICATION_ID = 8003
         const val ACTION_START = "com.safalexports.field.ACTION_START"
         const val ACTION_STOP = "com.safalexports.field.ACTION_STOP"
         const val ACTION_HEARTBEAT = "com.safalexports.field.ACTION_HEARTBEAT"
@@ -46,11 +48,15 @@ class FieldLocationService : Service() {
         const val EXTRA_API_BASE = "extra_api_base"
         const val EXTRA_SESSION_ID = "extra_session_id"
         const val EXTRA_AREA_NAME = "extra_area_name"
+        const val EXTRA_DUTY_MODE = "extra_duty_mode"
+        const val EXTRA_SHIFT_END = "extra_shift_end"
         const val PREFS_NAME = "safal_field_prefs"
         const val KEY_TOKEN = "active_auth_token"
         const val KEY_API_BASE = "active_api_base"
         const val KEY_SESSION_ID = "active_session_id"
         const val KEY_AREA_NAME = "active_area_name"
+        const val KEY_DUTY_MODE = "active_duty_mode"
+        const val KEY_SHIFT_END = "active_shift_end"
         const val DEFAULT_API_BASE = "https://safalexports.com/api"
         const val DEFAULT_WEB_URL = "https://safalexports.com"
     }
@@ -64,6 +70,9 @@ class FieldLocationService : Service() {
     private var activeApiBase: String = DEFAULT_API_BASE
     private var activeSessionId: String = ""
     private var activeAreaName: String = ""
+    private var activeDutyMode: Boolean = false
+    private var activeShiftEnd: String = ""
+    private var lastAlertType: String = ""
     private var lastBestLocation: Location? = null
     private var lastFixReceivedAtMs: Long = 0L
     private var lastSentAtMs: Long = 0L
@@ -106,13 +115,18 @@ class FieldLocationService : Service() {
         val apiFromIntent = intent?.getStringExtra(EXTRA_API_BASE)?.trim().orEmpty()
         val sessionFromIntent = intent?.getStringExtra(EXTRA_SESSION_ID)?.trim().orEmpty()
         val areaFromIntent = intent?.getStringExtra(EXTRA_AREA_NAME)?.trim().orEmpty()
+        val hasDutyExtra = intent?.hasExtra(EXTRA_DUTY_MODE) == true
+        val dutyFromIntent = if (hasDutyExtra) intent!!.getBooleanExtra(EXTRA_DUTY_MODE, false) else prefs.getBoolean(KEY_DUTY_MODE, false)
+        val shiftFromIntent = intent?.getStringExtra(EXTRA_SHIFT_END)?.trim().orEmpty()
 
         val nextToken = if (tokenFromIntent.isNotEmpty()) tokenFromIntent else prefs.getString(KEY_TOKEN, "").orEmpty()
         val tokenChanged = nextToken.isNotEmpty() && nextToken != activeAuthToken
         activeAuthToken = nextToken
         activeApiBase = if (apiFromIntent.isNotEmpty()) apiFromIntent else prefs.getString(KEY_API_BASE, DEFAULT_API_BASE).orEmpty()
         activeSessionId = if (sessionFromIntent.isNotEmpty()) sessionFromIntent else prefs.getString(KEY_SESSION_ID, "").orEmpty()
-        activeAreaName = if (areaFromIntent.isNotEmpty()) areaFromIntent else prefs.getString(KEY_AREA_NAME, "Assigned Territory").orEmpty()
+        activeAreaName = if (areaFromIntent.isNotEmpty()) areaFromIntent else prefs.getString(KEY_AREA_NAME, "SAFAL Hub Duty").orEmpty()
+        activeDutyMode = dutyFromIntent || activeSessionId.isBlank()
+        activeShiftEnd = if (shiftFromIntent.isNotEmpty()) shiftFromIntent else prefs.getString(KEY_SHIFT_END, "").orEmpty()
 
         if (activeAuthToken.isEmpty()) {
             stopSelf()
@@ -128,11 +142,14 @@ class FieldLocationService : Service() {
             .putString(KEY_API_BASE, activeApiBase)
             .putString(KEY_SESSION_ID, activeSessionId)
             .putString(KEY_AREA_NAME, activeAreaName)
+            .putBoolean(KEY_DUTY_MODE, activeDutyMode)
+            .putString(KEY_SHIFT_END, activeShiftEnd)
             .apply()
 
         createNotificationChannel()
-        val label = if (activeAreaName.isNotBlank()) activeAreaName else "Assigned Territory"
-        val notification = buildNotification("Live GPS Active ($label) • Screen-OFF tracking ON")
+        val label = if (activeAreaName.isNotBlank()) activeAreaName else "SAFAL Hub Duty"
+        val shiftSuffix = if (activeShiftEnd.isNotBlank()) " until $activeShiftEnd" else ""
+        val notification = buildNotification("Live GPS Active ($label)$shiftSuffix • Screen-OFF tracking ON")
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
         } else {
@@ -358,61 +375,195 @@ class FieldLocationService : Service() {
         val battery = getBatteryPercent()
 
         networkExecutor.execute {
-            var conn: HttpURLConnection? = null
-            try {
-                val url = URL("$apiBase/field/tracking/ping")
-                conn = (url.openConnection() as HttpURLConnection).apply {
-                    requestMethod = "POST"
-                    connectTimeout = 10_000
-                    readTimeout = 10_000
-                    doOutput = true
-                    setRequestProperty("Content-Type", "application/json")
-                    setRequestProperty("Authorization", "Bearer $authToken")
-                }
+            // 1. Always sync Daily Duty Attendance Location & 150m Hub Geofence when dutyMode is active
+            if (activeDutyMode) {
+                var dutyConn: HttpURLConnection? = null
+                try {
+                    val dutyUrl = URL("$apiBase/attendance/live-location")
+                    dutyConn = (dutyUrl.openConnection() as HttpURLConnection).apply {
+                        requestMethod = "POST"
+                        connectTimeout = 10_000
+                        readTimeout = 10_000
+                        doOutput = true
+                        setRequestProperty("Content-Type", "application/json")
+                        setRequestProperty("Authorization", "Bearer $authToken")
+                    }
+                    val dutyPayload = JSONObject().apply {
+                        put("lat", location.latitude)
+                        put("lng", location.longitude)
+                        put("accuracy", location.accuracy.toDouble())
+                        if (battery != null) put("batteryLevel", battery)
+                        put("source", "ANDROID_APK")
+                    }
+                    OutputStreamWriter(dutyConn.outputStream).use { writer ->
+                        writer.write(dutyPayload.toString())
+                        writer.flush()
+                    }
+                    val dCode = dutyConn.responseCode
+                    val dBody = if (dCode in 200..299) {
+                        dutyConn.inputStream.bufferedReader().use { it.readText() }
+                    } else {
+                        ""
+                    }
+                    if (dCode in 200..299 && dBody.isNotBlank()) {
+                        val json = JSONObject(dBody)
+                        val shouldStop = json.optBoolean("shouldStopService", false)
+                        if (shouldStop && activeSessionId.isBlank()) {
+                            heartbeatHandler.post {
+                                stopTrackingCleanly()
+                                stopSelf()
+                            }
+                            return@execute
+                        }
+                        val distM = json.optInt("distanceMeters", 0)
+                        val alertType = json.optString("alertType", "INSIDE_HUB")
+                        val warnSec = json.optInt("warningRemainingSec", 0)
+                        val outPenalty = json.optInt("unauthorizedOutPenalty", 0)
+                        val shiftEnd = json.optString("shiftEndTimeFormatted", activeShiftEnd)
+                        val timeStr = SimpleDateFormat("hh:mm:ss a", Locale.getDefault()).format(Date())
 
-                val payload = JSONObject().apply {
-                    if (activeSessionId.isNotBlank()) {
-                        put("sessionId", activeSessionId)
+                        when (alertType) {
+                            "WARNING_5MIN" -> {
+                                val remMin = Math.max(1, (warnSec + 59) / 60)
+                                updateNotificationText("OUTSIDE HUB (${distM}m) • Return within ${remMin}m!")
+                                if (lastAlertType != "WARNING_5MIN") {
+                                    lastAlertType = "WARNING_5MIN"
+                                    showGeofenceAlertNotification(
+                                        "Warning: Outside SAFAL Hub (${distM}m)",
+                                        "Return inside 150m within ${remMin} min or ₹100/hr Without-Permission Cut starts!"
+                                    )
+                                }
+                            }
+                            "PENALTY_ACTIVE" -> {
+                                val label = "WITHOUT PERMISSION OUT (${distM}m) • -₹${outPenalty} Cut"
+                                updateNotificationText(label)
+                                if (lastAlertType != "PENALTY_ACTIVE:$outPenalty") {
+                                    lastAlertType = "PENALTY_ACTIVE:$outPenalty"
+                                    showGeofenceAlertNotification(
+                                        "Without Permission Out: -₹$outPenalty Cut",
+                                        "You are ${distM}m outside 150m SAFAL Hub. ₹100/hr salary deduction is active."
+                                    )
+                                }
+                            }
+                            else -> {
+                                lastAlertType = alertType
+                                clearGeofenceAlertNotification()
+                                val untilStr = if (shiftEnd.isNotBlank()) " until $shiftEnd" else ""
+                                updateNotificationText("Inside SAFAL Hub (${distM}m)$untilStr • Sent $timeStr")
+                            }
+                        }
+                    } else if (dCode == 401 || dCode == 403) {
+                        consecutiveInvalidCount++
+                        if (consecutiveInvalidCount >= 3 && activeSessionId.isBlank()) {
+                            heartbeatHandler.post {
+                                stopTrackingCleanly()
+                                stopSelf()
+                            }
+                        }
                     }
-                    put("lat", location.latitude)
-                    put("lng", location.longitude)
-                    put("accuracy", location.accuracy.toDouble())
-                    if (location.hasSpeed() && location.speed > 0f) {
-                        put("speed", location.speed.toDouble())
-                    }
-                    if (location.hasBearing()) {
-                        put("bearing", location.bearing.toDouble())
-                    }
-                    if (battery != null) {
-                        put("batteryLevel", battery)
-                    }
-                    put("source", "ANDROID_APK")
+                } catch (_: Exception) {
+                    // Retry next heartbeat if offline
+                } finally {
+                    dutyConn?.disconnect()
                 }
+            }
 
-                OutputStreamWriter(conn.outputStream).use { writer ->
-                    writer.write(payload.toString())
-                    writer.flush()
-                }
-                val code = conn.responseCode
-                if (code in 200..299) {
-                    consecutiveInvalidCount = 0
-                    val timeStr = SimpleDateFormat("hh:mm:ss a", Locale.getDefault()).format(Date())
-                    val accStr = if (location.hasAccuracy()) "±${location.accuracy.toInt()}m" else "GPS"
-                    val areaPrefix = if (activeAreaName.isNotBlank()) "$activeAreaName • " else ""
-                    updateNotificationText("${areaPrefix}Live GPS ($accStr) • Sent $timeStr")
-                } else if (code == 401 || code == 403 || code == 404) {
-                    consecutiveInvalidCount++
-                    if (consecutiveInvalidCount >= 3) {
-                        stopTrackingCleanly()
-                        stopSelf()
+            // 2. Also sync Field Territory Tracking whenever an active Field Session exists
+            if (activeSessionId.isNotBlank() || !activeDutyMode) {
+                var conn: HttpURLConnection? = null
+                try {
+                    val url = URL("$apiBase/field/tracking/ping")
+                    conn = (url.openConnection() as HttpURLConnection).apply {
+                        requestMethod = "POST"
+                        connectTimeout = 10_000
+                        readTimeout = 10_000
+                        doOutput = true
+                        setRequestProperty("Content-Type", "application/json")
+                        setRequestProperty("Authorization", "Bearer $authToken")
                     }
+
+                    val payload = JSONObject().apply {
+                        if (activeSessionId.isNotBlank()) {
+                            put("sessionId", activeSessionId)
+                        }
+                        put("lat", location.latitude)
+                        put("lng", location.longitude)
+                        put("accuracy", location.accuracy.toDouble())
+                        if (location.hasSpeed() && location.speed > 0f) {
+                            put("speed", location.speed.toDouble())
+                        }
+                        if (location.hasBearing()) {
+                            put("bearing", location.bearing.toDouble())
+                        }
+                        if (battery != null) {
+                            put("batteryLevel", battery)
+                        }
+                        put("source", "ANDROID_APK")
+                    }
+
+                    OutputStreamWriter(conn.outputStream).use { writer ->
+                        writer.write(payload.toString())
+                        writer.flush()
+                    }
+                    val code = conn.responseCode
+                    if (code in 200..299) {
+                        consecutiveInvalidCount = 0
+                        if (!activeDutyMode) {
+                            val timeStr = SimpleDateFormat("hh:mm:ss a", Locale.getDefault()).format(Date())
+                            val accStr = if (location.hasAccuracy()) "±${location.accuracy.toInt()}m" else "GPS"
+                            val areaPrefix = if (activeAreaName.isNotBlank()) "$activeAreaName • " else ""
+                            updateNotificationText("${areaPrefix}Live GPS ($accStr) • Sent $timeStr")
+                        }
+                    } else if (code == 401 || code == 403 || code == 404) {
+                        if (!activeDutyMode) {
+                            consecutiveInvalidCount++
+                            if (consecutiveInvalidCount >= 3) {
+                                heartbeatHandler.post {
+                                    stopTrackingCleanly()
+                                    stopSelf()
+                                }
+                            }
+                        }
+                    }
+                } catch (_: Exception) {
+                    // Retry next cycle on transient mobile network outage
+                } finally {
+                    conn?.disconnect()
                 }
-            } catch (_: Exception) {
-                // Retry next cycle on transient mobile network outage
-            } finally {
-                conn?.disconnect()
             }
         }
+    }
+
+    private fun showGeofenceAlertNotification(title: String, message: String) {
+        try {
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            val openIntent = Intent(this, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            }
+            val pendingFlags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            } else {
+                PendingIntent.FLAG_UPDATE_CURRENT
+            }
+            val pi = PendingIntent.getActivity(this, 8004, openIntent, pendingFlags)
+            val alert = NotificationCompat.Builder(this, ALERT_CHANNEL_ID)
+                .setSmallIcon(android.R.drawable.ic_dialog_alert)
+                .setContentTitle(title)
+                .setContentText(message)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(message))
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setAutoCancel(true)
+                .setContentIntent(pi)
+                .build()
+            nm.notify(ALERT_NOTIFICATION_ID, alert)
+        } catch (_: Exception) {}
+    }
+
+    private fun clearGeofenceAlertNotification() {
+        try {
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            nm.cancel(ALERT_NOTIFICATION_ID)
+        } catch (_: Exception) {}
     }
 
     private fun updateNotificationText(text: String) {
@@ -426,6 +577,7 @@ class FieldLocationService : Service() {
         listenersStarted = false
         heartbeatHandler.removeCallbacks(heartbeatRunnable)
         cancelDozeAlarm()
+        clearGeofenceAlertNotification()
         try {
             locationManager?.removeUpdates(locationListener)
         } catch (_: Exception) {}
@@ -434,9 +586,14 @@ class FieldLocationService : Service() {
             .remove(KEY_TOKEN)
             .remove(KEY_SESSION_ID)
             .remove(KEY_AREA_NAME)
+            .remove(KEY_DUTY_MODE)
+            .remove(KEY_SHIFT_END)
             .apply()
         activeAuthToken = ""
         activeSessionId = ""
+        activeDutyMode = false
+        activeShiftEnd = ""
+        lastAlertType = ""
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
@@ -458,15 +615,24 @@ class FieldLocationService : Service() {
 
     private fun createNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             val channel = NotificationChannel(
                 CHANNEL_ID,
-                "SAFAL Field Staff Live GPS",
+                "SAFAL Staff Live GPS",
                 NotificationManager.IMPORTANCE_LOW
             ).apply {
-                description = "Keeps SAFAL field employee GPS tracking active in background when screen is off."
+                description = "Keeps SAFAL employee shift GPS active from morning attendance until shift end."
             }
-            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             nm.createNotificationChannel(channel)
+
+            val alertChannel = NotificationChannel(
+                ALERT_CHANNEL_ID,
+                "SAFAL Hub 150m Geofence Alerts",
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = "Alerts employees when leaving 150m SAFAL Hub boundary or starting ₹100/hr deduction."
+            }
+            nm.createNotificationChannel(alertChannel)
         }
     }
 

@@ -14,6 +14,8 @@ class FieldBootReceiver : BroadcastReceiver() {
             val savedApi = prefs.getString(FieldLocationService.KEY_API_BASE, FieldLocationService.DEFAULT_API_BASE).orEmpty()
             val savedSession = prefs.getString(FieldLocationService.KEY_SESSION_ID, "").orEmpty()
             val savedArea = prefs.getString(FieldLocationService.KEY_AREA_NAME, "").orEmpty()
+            val savedDuty = prefs.getBoolean(FieldLocationService.KEY_DUTY_MODE, false)
+            val savedShiftEnd = prefs.getString(FieldLocationService.KEY_SHIFT_END, "").orEmpty()
             if (savedToken.isNotEmpty()) {
                 val svc = Intent(context, FieldLocationService::class.java).apply {
                     this.action = FieldLocationService.ACTION_START
@@ -21,6 +23,8 @@ class FieldBootReceiver : BroadcastReceiver() {
                     putExtra(FieldLocationService.EXTRA_API_BASE, savedApi)
                     putExtra(FieldLocationService.EXTRA_SESSION_ID, savedSession)
                     putExtra(FieldLocationService.EXTRA_AREA_NAME, savedArea)
+                    putExtra(FieldLocationService.EXTRA_DUTY_MODE, savedDuty)
+                    putExtra(FieldLocationService.EXTRA_SHIFT_END, savedShiftEnd)
                 }
                 try {
                     ContextCompat.startForegroundService(context, svc)

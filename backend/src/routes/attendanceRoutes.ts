@@ -21,6 +21,9 @@ import {
   deleteWorkplace,
   getAttendancePolicy,
   updateAttendancePolicy,
+  recordEmployeeLiveLocation,
+  getAdminLiveEmployeeLocations,
+  setEmployeeOutOfHubPermission,
 } from '../controllers/attendanceController.js';
 import { authenticateToken } from '../middleware/auth.js';
 import { requireRole } from '../middleware/rbac.js';
@@ -38,6 +41,7 @@ router.get('/today', getTodayStatus);
 router.get('/my-history', getMyHistory);
 router.get('/summary/employee', getEmployeeAttendanceSummary);
 router.post('/correction-request', submitCorrectionRequest);
+router.post('/live-location', recordEmployeeLiveLocation);
 
 // Workplaces list for all authenticated employees (to know geofence boundaries)
 router.get('/workplaces', getWorkplaces);
@@ -45,6 +49,8 @@ router.get('/workplaces', getWorkplaces);
 // Management / Administrative overview & Roster
 router.get('/all', requireRole('ADMIN', 'ACCOUNTANT'), getAllAttendanceRecords);
 router.get('/admin/management', requireRole('ADMIN', 'ACCOUNTANT'), getAdminAttendanceManagement);
+router.get('/admin/live-locations', requireRole('ADMIN', 'ACCOUNTANT'), getAdminLiveEmployeeLocations);
+router.post('/admin/:recordId/hub-permission', requireRole('ADMIN'), setEmployeeOutOfHubPermission);
 router.get('/admin/penalties', requireRole('ADMIN', 'ACCOUNTANT'), getAdminPenaltyReports);
 router.get('/admin/monthly-report', requireRole('ADMIN', 'ACCOUNTANT'), getAdminMonthlyAttendanceReport);
 

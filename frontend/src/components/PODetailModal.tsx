@@ -41,6 +41,7 @@ interface PODetailModalProps {
   onRefresh: () => void;
   onNotify: (msg: string) => void;
   onOpenDuePayment?: (order: PurchaseOrder) => void;
+  onOpenVendorDispatch?: (order: PurchaseOrder) => void;
 }
 
 export const PODetailModal: React.FC<PODetailModalProps> = ({
@@ -49,9 +50,22 @@ export const PODetailModal: React.FC<PODetailModalProps> = ({
   onRefresh,
   onNotify,
   onOpenDuePayment,
+  onOpenVendorDispatch,
 }) => {
   const { user } = useAuth();
   const isVendor = user?.role === 'VENDOR';
+  const triggerVendorDispatch = () => {
+    if (onOpenVendorDispatch) {
+      onOpenVendorDispatch(order);
+    } else {
+      window.dispatchEvent(
+        new CustomEvent('safal_vendor_open_dispatch', {
+          detail: { orderId: order.id, poNumber: order.poNumber },
+        })
+      );
+    }
+    onClose();
+  };
   const [showRejectInput, setShowRejectInput] = useState(false);
   const [rejectReason, setRejectReason] = useState('');
   const [showFinancials, setShowFinancials] = useState(false);
@@ -1902,6 +1916,20 @@ export const PODetailModal: React.FC<PODetailModalProps> = ({
                     <Plus size={12} /> Enter / Edit Box Counts (4L / 5L / Roll)
                   </button>
                 )}
+                {!isCD &&
+                  isVendor &&
+                  order.status !== 'CLOSED' &&
+                  order.status !== 'CANCELLED' &&
+                  Boolean(order.dispatchVehicleNumber && order.dispatchVehicleNumber !== '-') &&
+                  order.dispatchStatus !== 'DELIVERED_AT_HUB' && (
+                    <button
+                      type="button"
+                      onClick={triggerVendorDispatch}
+                      className="px-2.5 py-1 bg-amber-400 hover:bg-amber-300 text-gray-950 rounded-lg text-[11px] font-black inline-flex items-center gap-1 cursor-pointer shadow-xs transition active:scale-95"
+                    >
+                      <Truck size={12} /> Load &amp; Sign Dispatch
+                    </button>
+                  )}
               </div>
               <span>
                 Total: ₹{(isEditing ? Number(editGrandTotal || 0) : order.grandTotal).toLocaleString('en-IN')}
@@ -2107,28 +2135,56 @@ export const PODetailModal: React.FC<PODetailModalProps> = ({
                     (order.items.some((i) => Number(i.quantity) > 0)
                       ? order.items.filter((i) => Number(i.quantity) > 0)
                       : order.items
-                    ).map((item, idx) => (
-                      <tr key={idx} className="hover:bg-emerald-50/40 transition">
-                        <td className="p-2.5 font-semibold text-gray-800 whitespace-nowrap">{item.fruitName}</td>
-                        <td className="p-2.5 text-gray-600 whitespace-nowrap">
-                          {item.varietyGrade} ({item.category})
-                        </td>
-                        <td className="p-2.5 text-right whitespace-nowrap font-medium text-gray-700">
-                          {item.quantity.toLocaleString('en-IN')} {item.unit}
-                        </td>
-                        {!isVendor && (
-                          <td className="p-2.5 text-right whitespace-nowrap text-gray-700">₹{item.ratePerUnit.toLocaleString('en-IN')}</td>
-                        )}
-                        {!isVendor && (
-                          <td className="p-2.5 text-right text-gray-500 whitespace-nowrap">
-                            -{item.discountPercent}% / +{item.taxPercent}%
+                    ).map((item, idx) => {
+                      const hasAllottedTruck = Boolean(order.dispatchVehicleNumber && order.dispatchVehicleNumber !== '-');
+                      const isPlaceholder =
+                        Number(item.quantity) === 0 &&
+                        /awaiting vehicle|route allotment requested/i.test(String(item.varietyGrade || ''));
+                      const displayVariety =
+                        hasAllottedTruck && isPlaceholder
+                          ? `Vehicle Allotted (${order.dispatchVehicleNumber}) · Pending Loading`
+                          : item.varietyGrade;
+                      return (
+                        <tr key={idx} className="hover:bg-emerald-50/40 transition">
+                          <td className="p-2.5 font-semibold text-gray-800 whitespace-nowrap">{item.fruitName}</td>
+                          <td className="p-2.5 text-gray-600 whitespace-nowrap">
+                            {displayVariety} ({item.category})
                           </td>
-                        )}
-                        <td className="p-2.5 text-right font-bold text-gray-900 whitespace-nowrap pr-4">
-                          ₹{item.lineTotal.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
-                        </td>
-                      </tr>
-                    ))
+                          <td className="p-2.5 text-right whitespace-nowrap font-medium text-gray-700">
+                            {Number(item.quantity) === 0 && hasAllottedTruck ? (
+                              <div className="inline-flex flex-col sm:flex-row sm:items-center gap-1.5 justify-end">
+                                <span className="text-amber-700 font-bold">Pending Loading</span>
+                                {isVendor &&
+                                  order.status !== 'CLOSED' &&
+                                  order.status !== 'CANCELLED' &&
+                                  order.dispatchStatus !== 'DELIVERED_AT_HUB' && (
+                                    <button
+                                      type="button"
+                                      onClick={triggerVendorDispatch}
+                                      className="px-2.5 py-1 rounded-lg bg-[#064D2B] hover:bg-[#087A3E] text-white text-[10.5px] font-extrabold inline-flex items-center gap-1 cursor-pointer shadow-2xs active:scale-95 transition"
+                                    >
+                                      <Truck size={11} /> Enter Load &amp; Boxes
+                                    </button>
+                                  )}
+                              </div>
+                            ) : (
+                              `${item.quantity.toLocaleString('en-IN')} ${item.unit}`
+                            )}
+                          </td>
+                          {!isVendor && (
+                            <td className="p-2.5 text-right whitespace-nowrap text-gray-700">₹{item.ratePerUnit.toLocaleString('en-IN')}</td>
+                          )}
+                          {!isVendor && (
+                            <td className="p-2.5 text-right text-gray-500 whitespace-nowrap">
+                              -{item.discountPercent}% / +{item.taxPercent}%
+                            </td>
+                          )}
+                          <td className="p-2.5 text-right font-bold text-gray-900 whitespace-nowrap pr-4">
+                            ₹{item.lineTotal.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                          </td>
+                        </tr>
+                      );
+                    })
                   ) : (
                     <tr>
                       <td colSpan={isVendor ? 4 : 6} className="p-4 text-center text-gray-400">

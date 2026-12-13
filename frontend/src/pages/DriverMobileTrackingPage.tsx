@@ -403,7 +403,7 @@ export const DriverMobileTrackingPage: React.FC<DriverMobileTrackingPageProps> =
       }
     }
 
-    if (isNativeDriverApp && !window.SafalNativeAndroid?.hasAllTimeLocation?.()) {
+    if (isNativeDriverApp && !window.SafalNativeAndroid?.hasLocationPermission?.()) {
       try {
         window.SafalNativeAndroid?.requestAllTimeLocation?.();
       } catch {}
@@ -794,20 +794,21 @@ export const DriverMobileTrackingPage: React.FC<DriverMobileTrackingPageProps> =
           </div>
         )}
         {!isNativeDriverApp && trip.status !== 'COMPLETED' && (
-          <div className="bg-emerald-950 text-white rounded-xl p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs shadow-sm">
-            <div className="min-w-0">
-              <strong className="block font-bold text-emerald-300">Screen-Off Background GPS Mode</strong>
-              <span className="text-[11px] text-emerald-100 block">
-                Use SAFAL Driver App so GPS continues automatically even when screen is locked or off.
-              </span>
+          <div className="bg-emerald-950 text-white rounded-2xl p-4 flex flex-col gap-3 text-xs shadow-md border border-emerald-700/60">
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <span className="inline-block px-2 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-[10px] font-black uppercase tracking-wider text-emerald-300 mb-1">
+                  Zero Login • Instant Trip Dashboard
+                </span>
+                <strong className="block font-bold text-sm text-white">
+                  Install SAFAL Driver App (Always-On GPS)
+                </strong>
+                <span className="text-[11px] text-emerald-100/90 block mt-0.5 leading-snug">
+                  Tap Install below → open Driver App → tap <strong>&ldquo;Allow all the time&rdquo;</strong> Location ONCE. Your trip opens automatically with zero login and tracks smoothly even when app is closed.
+                </span>
+              </div>
             </div>
-            <div className="flex items-center gap-2 shrink-0">
-              <a
-                href={`intent://safalexports.com/track/${encodeURIComponent(token)}#Intent;scheme=https;package=com.safalexports.driver;S.browser_fallback_url=${encodeURIComponent(`${window.location.origin}/api/tracking/driver/${encodeURIComponent(token)}/download-apk`)};end`}
-                className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-black text-[11px] whitespace-nowrap shadow-xs"
-              >
-                Open App
-              </a>
+            <div className="grid grid-cols-2 gap-2">
               <a
                 href={`/api/tracking/driver/${encodeURIComponent(token)}/download-apk`}
                 download="safal-driver.apk"
@@ -817,9 +818,15 @@ export const DriverMobileTrackingPage: React.FC<DriverMobileTrackingPageProps> =
                   } catch {}
                   api.driverReportApkStatus(token, 'DOWNLOAD_CLICKED').catch(() => {});
                 }}
-                className="px-3 py-1.5 rounded-lg bg-[#FC8019] hover:bg-[#ea700c] text-white font-black text-[11px] whitespace-nowrap shadow-xs"
+                className="py-2.5 px-3 rounded-xl bg-[#FC8019] hover:bg-[#ea700c] text-white font-black text-xs text-center shadow-xs"
               >
-                Install APK
+                1. Install Driver App
+              </a>
+              <a
+                href={`intent://safalexports.com/track/${encodeURIComponent(token)}#Intent;scheme=https;package=com.safalexports.driver;S.browser_fallback_url=${encodeURIComponent(`${window.location.origin}/api/tracking/driver/${encodeURIComponent(token)}/download-apk`)};end`}
+                className="py-2.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-black text-xs text-center shadow-xs"
+              >
+                2. Open Driver App
               </a>
             </div>
           </div>

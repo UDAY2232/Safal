@@ -36,4 +36,10 @@ field-android/.kotlin/
 field-android/build/
 field-android/app/build/
 field-android/local.properties
+safal-android/.gradle/
+safal-android/.kotlin/
+safal-android/build/
+safal-android/app/build/
+safal-android/local.properties
+frontend/public/downloads/*.aab
 

@@ -598,6 +598,14 @@ export async function submitPODispatch(req: AuthRequest, res: Response) {
       req.body.advanceAmount !== undefined && String(req.body.advanceAmount).trim() !== '';
     const finalDispatchAdv = hasCustomDispAdv ? Math.max(0, Number(req.body.advanceAmount) || 0) : existingAdv;
 
+    const isDeductRule = po.commissionSettlementRule === 'DEDUCTION_FROM_PAYABLE' || po.creatorRole === 'VENDOR';
+    const sRate = isDeductRule ? Number(po.safalCommissionRate || 5) : 0;
+    const aRate = isDeductRule ? Number(po.apmcCommissionRate || 1) : 0;
+    const sCommAmt = isDeductRule ? Math.round(calculatedGrandTotal * (sRate / 100) * 100) / 100 : 0;
+    const aCommAmt = isDeductRule ? Math.round(calculatedGrandTotal * (aRate / 100) * 100) / 100 : 0;
+    const totCommAmt = Math.round((sCommAmt + aCommAmt) * 100) / 100;
+    const computedNetPay = Math.max(0, Math.round((calculatedGrandTotal - totCommAmt) * 100) / 100);
+
     const updatedPO = await prisma.purchaseOrder.update({
       where: { id: po.id },
       data: {
@@ -607,6 +615,12 @@ export async function submitPODispatch(req: AuthRequest, res: Response) {
               grandTotal: calculatedGrandTotal,
               advanceAmount: finalDispatchAdv,
               pendingAmount: Math.max(0, calculatedGrandTotal - finalDispatchAdv),
+              safalCommissionRate: sRate,
+              apmcCommissionRate: aRate,
+              safalCommissionAmount: sCommAmt,
+              apmcCommissionAmount: aCommAmt,
+              totalCommissionAmount: totCommAmt,
+              netPayableAmount: computedNetPay,
             }
           : {}),
         dispatchVehicleNumber: dispatchVehicleNumber.trim().toUpperCase(),
@@ -2372,6 +2386,22 @@ export async function allotVendorPOVehicle(req: AuthRequest, res: Response) {
       transportBillUrl = `/uploads/${files['transportBill'][0].filename}`;
     }
 
+    // Clear stale "Awaiting Vehicle & Box Grading" placeholder once a vehicle is allotted
+    await prisma.purchaseOrderItem.updateMany({
+      where: {
+        purchaseOrderId: id,
+        quantity: 0,
+        OR: [
+          { varietyGrade: { startsWith: 'Awaiting Vehicle' } },
+          { varietyGrade: { startsWith: 'Route Allotment Requested' } },
+          { varietyGrade: { startsWith: 'Vehicle Allotted' } },
+        ],
+      },
+      data: {
+        varietyGrade: `Vehicle Allotted (${vehiclePlate}) — Ready for Loading`,
+      },
+    });
+
     const updatedPO = await prisma.purchaseOrder.update({
       where: { id },
       data: {
@@ -2588,6 +2618,18 @@ export async function removeVendorPOVehicle(req: AuthRequest, res: Response) {
     }
 
     const prevVehicle = po.dispatchVehicleNumber || 'Unassigned Vehicle';
+
+    // Reset placeholder label back to Awaiting Vehicle & Box Grading when vehicle is removed
+    await prisma.purchaseOrderItem.updateMany({
+      where: {
+        purchaseOrderId: id,
+        quantity: 0,
+        varietyGrade: { startsWith: 'Vehicle Allotted' },
+      },
+      data: {
+        varietyGrade: 'Awaiting Vehicle & Box Grading',
+      },
+    });
 
     const updatedPO = await prisma.purchaseOrder.update({
       where: { id },

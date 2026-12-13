@@ -560,14 +560,14 @@ export const LiveTrackingPage: React.FC<LiveTrackingPageProps> = ({
     const apkUrl = buildDriverApkUrl(token);
     const text = encodeURIComponent(
       `SAFAL EXPORT AND IMPORT PVT LTD\n\n` +
-      `New Trip Assigned: ${tripNum} (${veh})\n` +
+      `Trip Assigned: ${tripNum} (${veh})\n` +
       `Route: ${origin || 'Pickup'} -> ${dest || 'Drop Hub'}\n\n` +
-      `Install SAFAL Driver App (One-time): ${apkUrl}\n\n` +
-      `Easy 3 Steps:\n` +
-      `1. Open link & tap "Allow all the time" Location\n` +
-      `2. Tap "START TRIP"\n` +
-      `3. Tap "COMPLETE TRIP" when you reach hub\n\n` +
-      `Tracking Link: ${fullUrl}`
+      `Open Link -> Install Driver App -> Allow Location "All the time" (No Login Required):\n` +
+      `${fullUrl}\n\n` +
+      `Direct App APK (if not installed): ${apkUrl}\n\n` +
+      `1. Tap Link / Install App\n` +
+      `2. Tap "Allow all the time" Location once\n` +
+      `3. Tap "START LIVE TRACKING" — works automatically even when screen is off`
     );
     const cleanPhone = phone.replace(/[^0-9]/g, '');
     const targetPhone = cleanPhone.length === 10 ? `91${cleanPhone}` : cleanPhone;

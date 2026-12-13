@@ -169,6 +169,7 @@ model Employee {
   salesNotifications    SalesNotification[]
   attendanceHolidays    AttendanceHoliday[]
   fieldTrackingSessions EmployeeFieldSession[]
+  locationLogs          EmployeeLocationLog[]
   fieldWorkTargets      FieldWorkTarget[]
   inventoryTransactions InventoryTransaction[]
   createdAt    DateTime            @default(now())
@@ -661,9 +662,25 @@ model AttendanceRecord {
   penaltyWaived            Boolean                       @default(false)
   waiverReason             String?
 
-  // Relations to Payroll Deduction & Correction Requests
+  // Continuous Shift Live Location & 150m Hub Geofence Monitoring
+  lastLat                      Float?
+  lastLng                      Float?
+  lastAccuracyMeters           Float?
+  lastLocationAt               DateTime?
+  lastDistanceFromHubMeters    Int?
+  isInsideHub150m              Boolean                   @default(true)
+  outsideHubSince              DateTime?
+  outsideWarningSentAt         DateTime?
+  unauthorizedOutMinutes       Int                       @default(0)
+  unauthorizedOutPenalty       Decimal                   @default(0) @db.Decimal(10, 2)
+  outOfHubPermissionApproved   Boolean                   @default(false)
+  outOfHubPermissionNote       String?
+  gpsSource                    String?
+
+  // Relations to Payroll Deduction, Correction Requests & Live Location History
   payrollDeduction     AttendanceSalaryDeduction?
   correctionRequests   AttendanceCorrectionRequest[]
+  locationLogs         EmployeeLocationLog[]
 
   createdAt            DateTime                      @default(now())
   updatedAt            DateTime                      @updatedAt
@@ -674,6 +691,26 @@ model AttendanceRecord {
   @@index([employeeId])
   @@index([status])
   @@map("attendance_records")
+}
+
+model EmployeeLocationLog {
+  id                    String           @id @default(cuid())
+  attendanceRecordId    String
+  attendanceRecord      AttendanceRecord @relation(fields: [attendanceRecordId], references: [id], onDelete: Cascade)
+  employeeId            String?
+  employee              Employee?        @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  lat                   Float
+  lng                   Float
+  accuracy              Float?
+  distanceFromHubMeters Int
+  isInsideHub           Boolean          @default(true)
+  source                String?          @default("ANDROID_APK")
+  batteryLevel          Int?
+  recordedAt            DateTime         @default(now())
+
+  @@index([attendanceRecordId, recordedAt])
+  @@index([employeeId, recordedAt])
+  @@map("employee_location_logs")
 }
 
 model WorkplaceLocation {

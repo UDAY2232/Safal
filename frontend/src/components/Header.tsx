@@ -11,11 +11,19 @@ import {
   Menu,
   Megaphone,
   Smartphone,
+  Search,
+  Sparkles,
+  X,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { api } from '../services/api';
-import type { Notification as AppNotification } from '../types';
+import type { Notification as AppNotification, Role } from '../types';
 import { SendNoticeModal } from './SendNoticeModal';
+import {
+  GlobalSearchFeature,
+  getDashboardSuggestionsForRole,
+  searchAppFeatures,
+} from '../utils/globalSearchCatalog';
 import {
   getMobilePushStatus,
   requestMobileNotificationPermission,
@@ -35,6 +43,7 @@ interface HeaderProps {
   isSidebarCollapsed?: boolean;
   onToggleSidebar?: () => void;
   onOpenMobileMenu?: () => void;
+  onSwitchToApp?: () => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -45,6 +54,7 @@ export const Header: React.FC<HeaderProps> = ({
   isSidebarCollapsed = false,
   onToggleSidebar,
   onOpenMobileMenu,
+  onSwitchToApp,
 }) => {
   const { user, logout } = useAuth();
   const [showNotifications, setShowNotifications] = useState(false);
@@ -53,9 +63,33 @@ export const Header: React.FC<HeaderProps> = ({
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
   const [pushStatus, setPushStatus] = useState<PushPermissionStatus>('default');
+  const [desktopSearch, setDesktopSearch] = useState('');
+  const [showSearchDropdown, setShowSearchDropdown] = useState(false);
 
   const navRef = useRef<HTMLDivElement>(null);
   const lastNotifIdRef = useRef<string | null>(null);
+  const role: Role = (user?.role as Role) || 'EMPLOYEE';
+  const desktopSuggestions = React.useMemo(() => getDashboardSuggestionsForRole(role), [role]);
+  const desktopMatches = React.useMemo(() => searchAppFeatures(role, desktopSearch), [role, desktopSearch]);
+
+  const handleSelectDesktopFeature = (feat: GlobalSearchFeature) => {
+    setShowSearchDropdown(false);
+    setDesktopSearch('');
+    if (feat.action === 'OPEN_ANALYTICS') {
+      onNavigate('Dashboard');
+    } else if (feat.action === 'CREATE_PO') {
+      onNavigate(role === 'EMPLOYEE' ? 'Customer Due (CD)' : 'Purchase Order (PO)');
+    } else if (feat.action === 'DOWNLOAD_FIELD_APK') {
+      const a = document.createElement('a');
+      a.href = '/downloads/safal-field.apk';
+      a.download = 'safal-field.apk';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+    } else if (feat.page) {
+      onNavigate(feat.page);
+    }
+  };
 
   useEffect(() => {
     setPushStatus(getMobilePushStatus());
@@ -111,6 +145,7 @@ export const Header: React.FC<HeaderProps> = ({
       if (navRef.current && !navRef.current.contains(e.target as Node)) {
         setShowNotifications(false);
         setShowProfileMenu(false);
+        setShowSearchDropdown(false);
       }
     };
     document.addEventListener('mousedown', handleOutsideClick);
@@ -335,6 +370,84 @@ export const Header: React.FC<HeaderProps> = ({
           </div>
         </div>
 
+        {/* Center: Global Dashboard & Feature Search with Role Suggestions */}
+        <div className="hidden md:block relative flex-1 max-w-[340px] mx-2">
+          <div className="h-9 px-3 rounded-xl bg-[#F5FBF6] border border-[#CFE2D5] flex items-center gap-2 focus-within:ring-2 focus-within:ring-[#087A3E]/25">
+            <Search size={14} className="text-[#087A3E] shrink-0" />
+            <input
+              value={desktopSearch}
+              onFocus={() => setShowSearchDropdown(true)}
+              onChange={(e) => {
+                setDesktopSearch(e.target.value);
+                setShowSearchDropdown(true);
+              }}
+              placeholder="Search any SAFAL feature..."
+              className="flex-1 min-w-0 bg-transparent border-0 outline-none text-xs font-semibold text-[#12472D] placeholder-[#7B9484]"
+            />
+            {desktopSearch && (
+              <button
+                type="button"
+                onClick={() => setDesktopSearch('')}
+                className="text-gray-400 hover:text-gray-700 cursor-pointer"
+              >
+                <X size={12} />
+              </button>
+            )}
+          </div>
+
+          {showSearchDropdown && (
+            <div className="absolute left-0 right-0 top-11 z-50 rounded-2xl bg-white border border-[#CFE2D5] shadow-2xl p-3 space-y-2.5 max-h-[420px] overflow-y-auto">
+              {!desktopSearch.trim() && (
+                <div>
+                  <div className="flex items-center gap-1 text-[10px] font-extrabold uppercase tracking-wider text-[#087A3E] mb-1.5">
+                    <Sparkles size={10} /> Suggestions for your Dashboard
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {desktopSuggestions.map((s) => (
+                      <button
+                        key={s.id}
+                        type="button"
+                        onClick={() => handleSelectDesktopFeature(s)}
+                        className="px-2.5 py-1 rounded-full bg-[#EDF5EF] hover:bg-[#DDF0E3] border border-[#CFE2D5] text-[11px] font-bold text-[#064D2B] cursor-pointer"
+                      >
+                        {s.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div className="space-y-1">
+                <div className="text-[10px] font-extrabold uppercase tracking-wider text-gray-400">
+                  {desktopSearch.trim()
+                    ? `Matching Features (${desktopMatches.length})`
+                    : `All Permitted Modules (${desktopMatches.length})`}
+                </div>
+                {desktopMatches.length === 0 ? (
+                  <p className="text-xs text-gray-500 py-3 text-center">No matching app features.</p>
+                ) : (
+                  desktopMatches.slice(0, 10).map((feat) => (
+                    <button
+                      key={feat.id}
+                      type="button"
+                      onClick={() => handleSelectDesktopFeature(feat)}
+                      className="w-full text-left px-2.5 py-2 rounded-xl hover:bg-[#F4FAF6] flex items-center justify-between gap-2 cursor-pointer transition"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold text-[#12472D] truncate">{feat.label}</div>
+                        <div className="text-[10px] text-gray-500 truncate">
+                          {feat.group} · {feat.sub}
+                        </div>
+                      </div>
+                      <ArrowRight size={12} className="text-[#087A3E] shrink-0" />
+                    </button>
+                  ))
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+
         {/* Right: Operational Controls & User Profile */}
         <div className="flex items-center gap-1.5 sm:gap-2.5 flex-shrink-0">
 
@@ -549,6 +662,17 @@ export const Header: React.FC<HeaderProps> = ({
                     className="w-full flex items-center gap-2 px-3 py-2 text-xs text-gray-700 hover:bg-gray-50 rounded-lg text-left cursor-pointer transition mt-1"
                   >
                     <Shield size={14} /> Application Settings
+                  </button>
+                )}
+                {onSwitchToApp && (
+                  <button
+                    onClick={() => {
+                      setShowProfileMenu(false);
+                      onSwitchToApp();
+                    }}
+                    className="w-full flex items-center gap-2 px-3 py-2 text-xs text-[#064D2B] font-bold hover:bg-emerald-50 rounded-lg text-left cursor-pointer transition mt-1"
+                  >
+                    <Smartphone size={14} /> Open Mobile App UI
                   </button>
                 )}
                 <button
