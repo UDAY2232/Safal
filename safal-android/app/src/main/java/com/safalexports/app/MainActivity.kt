@@ -3,9 +3,13 @@ package com.safalexports.app
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.AlertDialog
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
@@ -15,6 +19,9 @@ import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
 import android.provider.Settings
+import android.text.Spannable
+import android.text.SpannableString
+import android.text.style.StyleSpan
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
@@ -37,6 +44,9 @@ import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.app.AppCompatDelegate
+import androidx.core.app.ActivityCompat
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
@@ -534,6 +544,13 @@ class MainActivity : AppCompatActivity() {
         }
 
         @JavascriptInterface
+        fun showBrandedNotification(title: String, message: String, type: String, linkUrl: String) {
+            runOnUiThread {
+                showSafalBrandedTrayNotification(title, message, linkUrl)
+            }
+        }
+
+        @JavascriptInterface
         fun startDutyTracking(authToken: String, apiBase: String, shiftEndLabel: String) {
             runOnUiThread {
                 val base = if (apiBase.isNotBlank()) apiBase else FieldLocationService.DEFAULT_API_BASE
@@ -557,5 +574,67 @@ class MainActivity : AppCompatActivity() {
                 stopForegroundFieldService()
             }
         }
+    }
+
+    private fun showSafalBrandedTrayNotification(rawTitle: String, rawMessage: String, linkUrl: String) {
+        val channelId = "safal_erp_alerts"
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val ch = NotificationChannel(
+                channelId,
+                "SAFAL Business Alerts & Notices",
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = "Instant PO, Dispatch, Attendance & Official SAFAL Notices"
+                enableVibration(true)
+                enableLights(true)
+                lightColor = Color.parseColor("#064D2B")
+            }
+            nm.createNotificationChannel(ch)
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ActivityCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            return
+        }
+
+        val cleanTitle = rawTitle.trim().ifEmpty { "Live Update" }
+        val cleanBody = rawMessage.trim().ifEmpty { "New update in your SAFAL account." }
+        val styledTitle = SpannableString("SAFAL Export & Import · $cleanTitle").apply {
+            setSpan(StyleSpan(Typeface.BOLD), 0, length, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+
+        val targetUrl = if (linkUrl.startsWith("http")) linkUrl else "https://safalexports.com/app"
+        val openIntent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            data = Uri.parse(targetUrl)
+        }
+        val piFlags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        } else {
+            PendingIntent.FLAG_UPDATE_CURRENT
+        }
+        val pi = PendingIntent.getActivity(this, (System.currentTimeMillis() % 10000).toInt(), openIntent, piFlags)
+        val largeLogo = try {
+            BitmapFactory.decodeResource(resources, R.mipmap.ic_launcher)
+        } catch (_: Exception) {
+            null
+        }
+
+        val notif = NotificationCompat.Builder(this, channelId)
+            .setSmallIcon(android.R.drawable.ic_popup_reminder)
+            .apply { if (largeLogo != null) setLargeIcon(largeLogo) }
+            .setColor(Color.parseColor("#064D2B"))
+            .setContentTitle(styledTitle)
+            .setContentText(cleanBody)
+            .setSubText("SAFAL Official Alert")
+            .setStyle(NotificationCompat.BigTextStyle().setBigContentTitle(styledTitle).bigText(cleanBody))
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setAutoCancel(true)
+            .setContentIntent(pi)
+            .build()
+
+        NotificationManagerCompat.from(this).notify((System.currentTimeMillis() % 900000).toInt() + 9000, notif)
     }
 }

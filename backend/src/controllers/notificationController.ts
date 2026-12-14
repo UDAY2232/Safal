@@ -3,6 +3,7 @@ import bcrypt from 'bcryptjs';
 import { prisma } from '../config/db.js';
 import { AuthRequest } from '../middleware/auth.js';
 import { createAuditLog } from '../services/auditService.js';
+import { notifyLiveSync } from '../services/liveSyncService.js';
 
 function getScopedNotificationWhere(userId?: string, role?: string) {
   if (role === 'VENDOR') {
@@ -42,6 +43,19 @@ function getScopedNotificationWhere(userId?: string, role?: string) {
       OR: [
         { userId: userId },
         { recipientRole: 'ACCOUNTANT', userId: null },
+        { recipientRole: 'ALL', userId: null },
+      ],
+    };
+  }
+
+  if (role === 'BUYER') {
+    if (!userId) {
+      return { id: '__none__' };
+    }
+    return {
+      OR: [
+        { userId: userId },
+        { recipientRole: 'BUYER', userId: null },
         { recipientRole: 'ALL', userId: null },
       ],
     };
@@ -234,6 +248,12 @@ export async function sendNotification(req: AuthRequest, res: Response) {
         ipAddress: req.ip,
       });
 
+      notifyLiveSync({
+        type: 'NOTIFICATION_CREATED',
+        entityId: notification.id,
+        metadata: { userId: targetUser.id, title: formattedTitle },
+      });
+
       return res.status(201).json({
         message: `Notice sent to ${targetUser.name} successfully`,
         notification,
@@ -262,6 +282,12 @@ export async function sendNotification(req: AuthRequest, res: Response) {
       entityId: notification.id,
       details: `Broadcast notice sent to ${recipientRole === 'EMPLOYEE' ? 'all employees' : 'everyone'} by ${sender.name}: "${trimmedTitle}"`,
       ipAddress: req.ip,
+    });
+
+    notifyLiveSync({
+      type: 'NOTIFICATION_CREATED',
+      entityId: notification.id,
+      metadata: { recipientRole, title: formattedTitle },
     });
 
     return res.status(201).json({

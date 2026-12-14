@@ -5,6 +5,7 @@ import {
   Bell,
   Boxes,
   BriefcaseBusiness,
+  CheckCheck,
   CheckCircle2,
   ClipboardCheck,
   Clock,
@@ -14,6 +15,7 @@ import {
   LayoutGrid,
   LogOut,
   MapPin,
+  Megaphone,
   Monitor,
   Package,
   PackageMinus,
@@ -28,6 +30,7 @@ import {
   ShieldCheck,
   ShoppingBag,
   ShoppingCart,
+  Smartphone,
   Sparkles,
   Star,
   TrendingUp,
@@ -53,7 +56,14 @@ import { api } from '../../services/api';
 import { PurchaseOrder, Role } from '../../types';
 import { PODetailModal } from '../PODetailModal';
 import { SubmitDuePaymentModal } from '../SubmitDuePaymentModal';
+import { SendNoticeModal } from '../SendNoticeModal';
 import { StatusBadge } from '../StatusBadge';
+import {
+  getMobilePushStatus,
+  PushPermissionStatus,
+  requestMobileNotificationPermission,
+  showNativeMobileNotification,
+} from '../../utils/mobilePush';
 import { getDestinationHub } from '../../utils/hubHelpers';
 import { MobilePOWorkspace } from './MobilePOWorkspace';
 import { MobileVendorsWorkspace } from './MobileVendorsWorkspace';
@@ -269,7 +279,109 @@ export const MobileAppShell: React.FC<MobileAppShellProps> = ({
   const [invRefs, setInvRefs] = useState<any>({ inwardEntries: [], warehouses: [], purchaseOrders: [] });
   const [orders, setOrders] = useState<any[]>([]);
   const [todayAtt, setTodayAtt] = useState<any>(null);
+  const [notifications, setNotifications] = useState<any[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
+  const [showNotificationsSheet, setShowNotificationsSheet] = useState(false);
+  const [showSendNoticeModal, setShowSendNoticeModal] = useState(false);
+  const [pushStatus, setPushStatus] = useState<PushPermissionStatus>(() => getMobilePushStatus());
+  const lastNotifIdRef = useRef<string | null>(null);
+
+  const loadNotifications = useCallback(async () => {
+    try {
+      const res = await api.getNotifications();
+      const list = Array.isArray(res) ? res : res?.notifications || [];
+      const count = typeof res?.unreadCount === 'number' ? res.unreadCount : list.filter((n: any) => !n.isRead).length;
+      setNotifications(list);
+      setUnreadCount(count);
+
+      if (list.length > 0 && typeof window !== 'undefined') {
+        const top = list[0];
+        const lastSeenId = localStorage.getItem('safal_last_notified_id');
+        if (!top.isRead && top.id && top.id !== lastSeenId && top.id !== lastNotifIdRef.current) {
+          lastNotifIdRef.current = top.id;
+          localStorage.setItem('safal_last_notified_id', top.id);
+          await showNativeMobileNotification({
+            title: top.title || 'SAFAL Alert',
+            body: top.message || 'New activity on your SAFAL workspace.',
+            tag: top.id,
+            url: top.linkUrl || '/app',
+          });
+        }
+      }
+    } catch {
+      // silent
+    }
+  }, []);
+
+  useEffect(() => {
+    loadNotifications();
+    const iv = setInterval(loadNotifications, 15000);
+    return () => clearInterval(iv);
+  }, [loadNotifications]);
+
+  const handleMarkAllRead = async () => {
+    try {
+      await api.markAllNotificationsRead();
+      setUnreadCount(0);
+      setNotifications((prev) => prev.map((n) => ({ ...n, isRead: true })));
+      onNotify('All notifications marked as read');
+    } catch {}
+  };
+
+  const handleNotificationTap = async (n: any) => {
+    if (!n.isRead) {
+      try {
+        await api.markNotificationRead(n.id);
+        setNotifications((prev) => prev.map((item) => (item.id === n.id ? { ...item, isRead: true } : item)));
+        setUnreadCount((c) => Math.max(0, c - 1));
+      } catch {}
+    }
+
+    setShowNotificationsSheet(false);
+    setShowClassicDash(false);
+    setShowFullDesktopAnalytics(false);
+    setShowFullVendorPortal(false);
+
+    const title = String(n.title || '');
+    const message = String(n.message || '');
+    const linkUrl = String(n.linkUrl || '');
+    const cdMatch = title.match(/CD\/SF\/\d{4}\/\d+/i) || message.match(/CD\/SF\/\d{4}\/\d+/i);
+    const poMatch = title.match(/PO\/SF\/\d{4}\/\d+/i) || message.match(/PO\/SF\/\d{4}\/\d+/i);
+    const expMatch = title.match(/EXP\/SF\/\d{4}\/\d+/i) || message.match(/EXP\/SF\/\d{4}\/\d+/i);
+
+    const isCD = Boolean(cdMatch) || linkUrl.includes('type=CD') || /customer due/i.test(title + message);
+    const isVendorConsignment =
+      linkUrl.includes('/vendors') ||
+      linkUrl.includes('vendor') ||
+      /vehicle allotment|truck dispatch|weighbridge|consignment/i.test(title + message);
+    const isPO = !isVendorConsignment && (Boolean(poMatch) || (!isCD && (linkUrl.includes('purchase-order') || /\bpo\b/i.test(title))));
+    const isExpense = Boolean(expMatch) || linkUrl.includes('expenses') || /expense|claim/i.test(title + message);
+    const isAttendance = linkUrl.includes('attendance') || /attendance|150m|hub|without permission/i.test(title + message);
+    const isTracking = linkUrl.includes('track') || /live tracking|gps|route/i.test(title + message);
+
+    const orderNumber = cdMatch ? cdMatch[0] : poMatch ? poMatch[0] : undefined;
+
+    if (role === 'VENDOR') {
+      const isDispatch = /vehicle|allot|bilty|dispatch/i.test(title + message);
+      onNavigate(isDispatch ? 'Ready for Dispatch' : 'Supply Consignments', { orderNumber, openDispatch: isDispatch });
+      return;
+    }
+    if (isTracking) {
+      onNavigate('Live Truck Tracking');
+    } else if (isVendorConsignment) {
+      onNavigate('Vendors (KYC)', { orderNumber });
+    } else if (isCD) {
+      onNavigate('Customer Due (CD)', { orderNumber });
+    } else if (isPO) {
+      onNavigate('Purchase Order (PO)', { orderNumber });
+    } else if (isExpense) {
+      onNavigate('Employee Expenses');
+    } else if (isAttendance) {
+      onNavigate('Attendance');
+    } else {
+      onNavigate('Dashboard');
+    }
+  };
 
   const loadLiveAppData = useCallback(async () => {
     setLoading(true);
@@ -294,7 +406,12 @@ export const MobileAppShell: React.FC<MobileAppShellProps> = ({
       if (attRes.status === 'fulfilled' && attRes.value) setTodayAtt(attRes.value);
       if (notifRes.status === 'fulfilled' && notifRes.value) {
         const list = Array.isArray(notifRes.value) ? notifRes.value : notifRes.value?.notifications || [];
-        setUnreadCount(list.filter((n: any) => !n.isRead).length);
+        const count =
+          typeof notifRes.value?.unreadCount === 'number'
+            ? notifRes.value.unreadCount
+            : list.filter((n: any) => !n.isRead).length;
+        setNotifications(list);
+        setUnreadCount(count);
       }
     } finally {
       setLoading(false);
@@ -310,6 +427,7 @@ export const MobileAppShell: React.FC<MobileAppShellProps> = ({
   // Listen to live sync events and global Vendor load/dispatch trigger
   useEffect(() => {
     const syncHandler = () => {
+      loadNotifications();
       if (activePage === 'Dashboard') loadLiveAppData();
     };
     const openVendorDispatchHandler = (ev: Event) => {
@@ -725,13 +843,12 @@ export const MobileAppShell: React.FC<MobileAppShellProps> = ({
           <button
             type="button"
             onClick={() => {
-              setShowClassicDash(false);
-              onNavigate('Dashboard');
-              loadLiveAppData();
-              onNotify('Synced latest live records');
+              loadNotifications();
+              setShowNotificationsSheet(true);
             }}
-            className="relative w-10 h-10 rounded-[14px] bg-white/90 hover:bg-white border border-[#D4E6D9] text-[#12472D] shadow-2xs flex items-center justify-center cursor-pointer transition"
-            title="Refresh & Alerts"
+            className="relative w-10 h-10 rounded-[14px] bg-white/95 hover:bg-white border border-[#D4E6D9] text-[#12472D] shadow-2xs flex items-center justify-center cursor-pointer active:scale-95 transition"
+            title="Open Notifications"
+            aria-label="Open Notifications"
           >
             {loading ? <RefreshCw size={16} className="animate-spin text-[#087A3E]" /> : <Bell size={17} />}
             {unreadCount > 0 && (
@@ -1783,6 +1900,175 @@ export const MobileAppShell: React.FC<MobileAppShellProps> = ({
             setDuePaymentOrder(null);
             loadLiveAppData();
             onNotify(msg || 'Payment recorded');
+          }}
+        />
+      )}
+
+      {/* Branded Notifications & Broadcast Notices Bottom-Sheet */}
+      {showNotificationsSheet && (
+        <div
+          className="fixed inset-0 z-50 bg-[#0B1F14]/55 backdrop-blur-xs flex items-end justify-center p-2.5"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setShowNotificationsSheet(false);
+          }}
+        >
+          <div className="w-full max-w-[462px] safal-glass-chrome border border-white/95 rounded-[26px] shadow-2xl max-h-[86vh] flex flex-col overflow-hidden">
+            {/* Sheet Header */}
+            <div className="p-4 border-b border-[#E4EFE7] bg-white/95 flex items-center justify-between gap-2 shrink-0">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-9 h-9 rounded-xl bg-[#EDF5EF] border border-[#CFE2D5] p-1.5 flex items-center justify-center shrink-0">
+                  <img src="/safal-globe-logo.png" alt="SAFAL" className="w-full h-full object-contain" />
+                </div>
+                <div className="min-w-0">
+                  <div className="font-editorial text-[16px] font-bold text-[#12472D] leading-tight flex items-center gap-1.5">
+                    <span>SAFAL Alerts</span>
+                    {unreadCount > 0 && (
+                      <span className="px-2 py-0.5 rounded-full bg-[#de3e3f] text-white font-['Manrope'] text-[10px] font-extrabold">
+                        {unreadCount} new
+                      </span>
+                    )}
+                  </div>
+                  <div className="text-[10px] font-['Manrope'] font-semibold text-[#6B8275] truncate">
+                    Live ERP, 150m Hub &amp; Notice Feed
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-1.5 shrink-0">
+                {unreadCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={handleMarkAllRead}
+                    className="px-2.5 py-1.5 rounded-xl bg-[#EDF5EF] hover:bg-[#DCEEE2] text-[#064D2B] text-[10.5px] font-['Manrope'] font-bold border border-[#CFE2D5] inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <CheckCheck size={12} /> Read All
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setShowNotificationsSheet(false)}
+                  className="w-8 h-8 rounded-full bg-[#F4FAF6] text-[#12472D] flex items-center justify-center border-0 cursor-pointer"
+                >
+                  <X size={16} />
+                </button>
+              </div>
+            </div>
+
+            {/* Mobile Push Enable + Admin Broadcast Notice Bar */}
+            <div className="px-4 py-2.5 bg-[#F4FAF6] border-b border-[#E4EFE7] flex items-center justify-between gap-2 flex-wrap shrink-0">
+              <button
+                type="button"
+                onClick={async () => {
+                  const res = await requestMobileNotificationPermission();
+                  setPushStatus(res);
+                  if (res === 'granted') {
+                    await showNativeMobileNotification({
+                      title: 'Test SAFAL Phone Notification',
+                      body: 'Branded SAFAL alerts with logo & sound are active on your device!',
+                      tag: `safal-test-${Date.now()}`,
+                      url: '/app',
+                    });
+                    onNotify('Branded phone alert sent!');
+                  } else {
+                    onNotify('Please allow Notifications in your browser/app settings.');
+                  }
+                }}
+                className={`px-3 py-1.5 rounded-xl text-[11px] font-['Manrope'] font-bold inline-flex items-center gap-1.5 cursor-pointer border ${
+                  pushStatus === 'granted'
+                    ? 'bg-emerald-50 text-[#064D2B] border-emerald-200'
+                    : 'bg-amber-50 text-amber-900 border-amber-300'
+                }`}
+              >
+                <Smartphone size={13} />
+                <span>{pushStatus === 'granted' ? 'Phone Alerts Active · Test' : 'Enable Phone Alerts'}</span>
+              </button>
+
+              {(role === 'ADMIN' || role === 'ACCOUNTANT') && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowNotificationsSheet(false);
+                    setShowSendNoticeModal(true);
+                  }}
+                  className="px-3 py-1.5 rounded-xl bg-[#064D2B] hover:bg-[#087A3E] text-white text-[11px] font-['Manrope'] font-extrabold inline-flex items-center gap-1.5 shadow-2xs border-0 cursor-pointer"
+                >
+                  <Megaphone size={12} /> Send Notice
+                </button>
+              )}
+            </div>
+
+            {/* Scrollable Notification Items */}
+            <div className="flex-1 overflow-y-auto p-3.5 space-y-2.5 bg-[#F7FBF8]">
+              {notifications.length === 0 ? (
+                <div className="py-10 text-center space-y-2">
+                  <div className="w-12 h-12 rounded-2xl bg-[#EDF5EF] text-[#087A3E] flex items-center justify-center mx-auto">
+                    <Bell size={20} />
+                  </div>
+                  <div className="font-editorial text-sm font-bold text-[#12472D]">All Caught Up</div>
+                  <p className="text-xs text-[#6B8275] m-0">No notifications on your account yet.</p>
+                </div>
+              ) : (
+                notifications.map((n: any) => (
+                  <button
+                    key={n.id}
+                    type="button"
+                    onClick={() => handleNotificationTap(n)}
+                    className={`w-full text-left rounded-2xl p-3 border transition cursor-pointer flex items-start gap-2.5 ${
+                      !n.isRead
+                        ? 'bg-white border-[#087A3E]/40 shadow-[0_6px_16px_rgba(6,77,43,0.08)]'
+                        : 'bg-white/75 border-[#E4EFE7] opacity-85'
+                    }`}
+                  >
+                    <div className="w-8 h-8 rounded-xl bg-[#EDF5EF] border border-[#CFE2D5] p-1 shrink-0 mt-0.5 flex items-center justify-center relative">
+                      <img src="/safal-globe-logo.png" alt="SAFAL" className="w-full h-full object-contain" />
+                      {!n.isRead && (
+                        <span className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-[#de3e3f] border border-white" />
+                      )}
+                    </div>
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="font-editorial text-[13.5px] font-bold text-[#12472D] leading-snug">
+                          {n.title || 'SAFAL Notification'}
+                        </div>
+                        <span className="text-[9.5px] font-mono font-semibold text-[#6B8275] shrink-0">
+                          {n.createdAt
+                            ? new Date(n.createdAt).toLocaleTimeString('en-IN', {
+                                hour: '2-digit',
+                                minute: '2-digit',
+                              })
+                            : ''}
+                        </span>
+                      </div>
+                      <p className="text-[11.5px] font-['Manrope'] text-[#325140] leading-relaxed m-0">
+                        {n.message}
+                      </p>
+                      <div className="flex items-center justify-between pt-0.5 text-[10px] font-['Manrope'] font-bold text-[#087A3E]">
+                        <span>
+                          {n.createdAt
+                            ? new Date(n.createdAt).toLocaleDateString('en-IN', {
+                                day: '2-digit',
+                                month: 'short',
+                              })
+                            : ''}
+                        </span>
+                        <span>Open →</span>
+                      </div>
+                    </div>
+                  </button>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showSendNoticeModal && (
+        <SendNoticeModal
+          onClose={() => setShowSendNoticeModal(false)}
+          onSuccess={() => {
+            setShowSendNoticeModal(false);
+            loadNotifications();
+            onNotify('Notice dispatched with mobile alerts!');
           }}
         />
       )}

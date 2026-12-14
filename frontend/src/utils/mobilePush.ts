@@ -29,7 +29,11 @@ export async function registerSafalServiceWorker(): Promise<ServiceWorkerRegistr
  * Gets the current notification permission state.
  */
 export function getMobilePushStatus(): PushPermissionStatus {
-  if (typeof window === 'undefined' || !('Notification' in window)) {
+  if (typeof window === 'undefined') return 'unsupported';
+  if ((window as any).SafalFieldBridge?.showBrandedNotification) {
+    return 'granted';
+  }
+  if (!('Notification' in window)) {
     return 'unsupported';
   }
   return Notification.permission as PushPermissionStatus;
@@ -40,7 +44,18 @@ export function getMobilePushStatus(): PushPermissionStatus {
  * Automatically registers the Service Worker and sends a welcome alert upon approval.
  */
 export async function requestMobileNotificationPermission(): Promise<PushPermissionStatus> {
-  if (typeof window === 'undefined' || !('Notification' in window)) {
+  if (typeof window === 'undefined') return 'unsupported';
+  if ((window as any).SafalFieldBridge?.showBrandedNotification) {
+    triggerMobileVibration([150, 70, 150]);
+    await showNativeMobileNotification({
+      title: 'SAFAL Mobile Alerts Active ✓',
+      body: 'Orders, dispatches, 150m hub alerts & official notices will now notify your phone with SAFAL branding.',
+      tag: 'safal-welcome-alert',
+      url: '/app',
+    });
+    return 'granted';
+  }
+  if (!('Notification' in window)) {
     return 'unsupported';
   }
 
@@ -89,7 +104,21 @@ export async function showNativeMobileNotification({
   tag?: string;
   url?: string;
 }): Promise<boolean> {
-  if (typeof window === 'undefined' || !('Notification' in window)) {
+  if (typeof window === 'undefined') {
+    return false;
+  }
+
+  // Native SAFAL Android App Tray Notification (Brand Globe Logo + Editorial Header)
+  try {
+    const nativeBridge = (window as any).SafalFieldBridge;
+    if (nativeBridge?.showBrandedNotification) {
+      triggerMobileVibration([200, 100, 200]);
+      nativeBridge.showBrandedNotification(title, body, 'ALERT', url || '/app');
+      return true;
+    }
+  } catch {}
+
+  if (!('Notification' in window)) {
     return false;
   }
 
@@ -99,9 +128,10 @@ export async function showNativeMobileNotification({
 
   triggerMobileVibration([200, 100, 200]);
 
+  const formattedTitle = title.includes('SAFAL') ? title : `SAFAL Export & Import · ${title}`;
   const options: NotificationOptions = {
     body,
-    icon: '/favicon-192x192.png',
+    icon: '/safal-globe-logo.png',
     badge: '/favicon-96x96.png',
     tag: tag || `safal-${Date.now()}`,
     renotify: true,
@@ -116,7 +146,7 @@ export async function showNativeMobileNotification({
     }
 
     if (reg && 'showNotification' in reg) {
-      await reg.showNotification(title, options);
+      await reg.showNotification(formattedTitle, options);
       return true;
     }
   } catch (swErr) {
@@ -125,7 +155,7 @@ export async function showNativeMobileNotification({
 
   // Fallback to standard Notification constructor
   try {
-    new Notification(title, options);
+    new Notification(formattedTitle, options);
     return true;
   } catch (err) {
     console.warn('Native notification constructor failed:', err);

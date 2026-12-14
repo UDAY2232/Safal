@@ -16,12 +16,12 @@ self.addEventListener('activate', (event) => {
 // Handle incoming push events from backend or local triggers
 self.addEventListener('push', (event) => {
   let data = {
-    title: 'SAFAL Alert',
+    title: 'SAFAL Export & Import',
     body: 'New notification from SAFAL Enterprise.',
-    icon: '/favicon-192x192.png',
+    icon: '/safal-globe-logo.png',
     badge: '/favicon-96x96.png',
     tag: 'safal-alert',
-    url: '/',
+    url: '/app',
   };
 
   if (event.data) {
@@ -34,7 +34,7 @@ self.addEventListener('push', (event) => {
 
   const options = {
     body: data.body,
-    icon: data.icon || '/favicon-192x192.png',
+    icon: data.icon || '/safal-globe-logo.png',
     badge: data.badge || '/favicon-96x96.png',
     tag: data.tag || 'safal-notification',
     renotify: true,
